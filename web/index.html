@@ -1,0 +1,736 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="color-scheme" content="dark">
+<title>Bumblebee</title>
+<style>
+:root{--bg:#0f1012;--panel:#1a1c20;--field:#24272d;--line:#33373f;--text:#fff;--lime:#32cd32;--orange:#ffb347;--gray:#808080;--bad:#ff6b6b;--blue:#4da6ff;--red:#ff3b3b}
+*{box-sizing:border-box}
+body{margin:0;font-family:system-ui,Segoe UI,Roboto,sans-serif;background:var(--bg);color:var(--text)}
+header{display:flex;align-items:center;gap:16px;padding:8px 20px;background:#000;border-bottom:2px solid var(--lime);flex-wrap:wrap}
+h1{margin:0;line-height:0}
+h1 svg{height:48px;width:168px}
+nav{display:flex;gap:4px;flex-wrap:wrap}
+nav button{background:none;border:0;color:var(--text);padding:8px 14px;border-radius:6px;cursor:pointer;font-size:15px;opacity:.75}
+nav button.on{background:var(--field);opacity:1;box-shadow:inset 0 -2px 0 var(--orange)}
+main{max-width:1000px;margin:0 auto;padding:20px}
+section{display:none}
+section.on{display:block}
+.card{background:var(--panel);border:1px solid var(--line);border-radius:8px;padding:16px;margin-bottom:16px}
+h2{margin:0 0 12px;font-size:15px;display:flex;gap:10px;align-items:center;flex-wrap:wrap}
+.l{font-size:13px;opacity:.75}
+.freq{font-size:52px;font-weight:600;font-variant-numeric:tabular-nums;line-height:1.1}
+.freq small{font-size:20px;opacity:.75;margin-left:8px}
+.tags{display:flex;gap:10px;margin-top:10px;flex-wrap:wrap}
+.tag{font-size:22px;font-weight:600;padding:2px 12px;border-radius:6px;border:1px solid}
+.tag:empty{display:none}
+.band{color:var(--lime)}
+.mode{color:var(--orange)}
+.rxa{color:var(--blue)}
+.txa{color:var(--red)}
+.sl.tx{border-color:var(--red);box-shadow:0 0 0 1px var(--red)}
+.ptt{width:12px;height:12px;border-radius:50%;background:var(--gray);flex:none}
+.ptt.on{background:var(--red);box-shadow:0 0 6px var(--red)}
+.hs{border-color:var(--red);color:var(--red);font-weight:600}
+.sls{display:flex;gap:8px}
+.sls label{display:flex;gap:3px;align-items:center;font-size:13px}
+.sls input{width:auto;margin:0}
+#rulesCard:not(.nofreq) .bo{display:none}
+.wa{width:112px}
+select.rxs{color:var(--blue)}
+select.txs{color:var(--red)}
+select.rxs option,select.txs option{color:var(--text)}
+tr.bad td{background:#ff6b6b1a}
+tr.bad td:first-child{box-shadow:inset 3px 0 0 var(--bad)}
+tr:has(+ .hintrow:not([hidden])) td{border-bottom:0}
+.hintrow td{padding-top:0}
+.hint{font-size:12px}
+.tw{overflow-x:auto}
+#rulesCard th{white-space:nowrap}
+#rules .num{min-width:92px}
+#rules select{min-width:104px}
+#rules .wu input{min-width:120px}
+.b{display:inline-block;padding:2px 10px;border-radius:12px;font-size:13px;font-weight:600;border:1px solid}
+.connected{color:var(--lime)}
+.connecting{color:var(--orange)}
+.disconnected{color:var(--gray)}
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:16px}
+table{width:100%;border-collapse:collapse}
+th,td{padding:6px;text-align:left;border-bottom:1px solid var(--line)}
+th{font-weight:500;font-size:13px;opacity:.75}
+tr.act td{background:#32cd321f}
+tr.act td:first-child{box-shadow:inset 3px 0 0 var(--lime)}
+input,select{width:100%;background:var(--field);border:1px solid var(--line);color:var(--text);padding:7px 8px;border-radius:5px;font-size:14px}
+input:focus,select:focus{outline:0;border-color:var(--orange)}
+.bad-in{border-color:var(--bad)}
+button.x{background:var(--field);border:1px solid var(--line);color:var(--text);padding:7px 14px;border-radius:5px;cursor:pointer;font-size:14px;white-space:nowrap}
+button.x,nav button{transition:background .15s,border-color .15s,filter .15s,opacity .15s,transform .05s}
+button.x:hover:not(:disabled){border-color:var(--orange);filter:brightness(1.2)}
+button.x:active:not(:disabled){transform:translateY(1px)}
+button.x:disabled{opacity:.4;cursor:default}
+button.p{background:var(--lime);border-color:var(--lime);color:var(--bg);font-weight:600}
+button.p:hover:not(:disabled){border-color:var(--lime);filter:brightness(1.12)}
+button.f{color:var(--orange);border-color:var(--orange)}
+button.f:hover:not(:disabled){background:rgba(255,140,0,.15)}
+button.d{color:var(--bad);border-color:var(--bad)}
+button.d:hover:not(:disabled){border-color:var(--bad);background:rgba(255,80,80,.15)}
+nav button:hover:not(.on){opacity:1;background:var(--field)}
+.row{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-top:12px}
+.form{display:grid;grid-template-columns:140px 1fr;gap:8px 12px;align-items:center;max-width:520px}
+.msg{min-height:20px;margin-top:8px;font-size:14px}
+.ok{color:var(--lime)}
+.warn{color:var(--orange)}
+.err{color:var(--bad)}
+.w1{width:1%}
+.wf{width:100px}
+.wb{width:110px}
+.br{word-break:break-all}
+.nofreq .fq{display:none}
+.chk{display:flex;gap:8px;align-items:center}
+.chk input{width:auto}
+input:disabled{opacity:.4}
+.info{display:inline-flex;width:20px;height:20px;border-radius:50%;align-items:center;justify-content:center;font:italic 700 13px Georgia,serif;color:var(--bg);background:var(--gray);cursor:pointer;user-select:none}
+.info.ok{background:var(--lime)}
+.info.bad{background:var(--bad)}
+.fi{font-size:13px;opacity:.85;white-space:pre-line}
+.fb{display:flex;gap:6px}
+.wn{width:150px}
+.fh>div{padding:6px 0;border-bottom:1px solid var(--line)}
+.fh>div:last-child{border-bottom:0}
+.fh .u{word-break:break-all;font-size:13px;opacity:.75}
+.dot{display:inline-block;width:9px;height:9px;border-radius:50%;margin-right:8px;background:var(--lime)}
+.dot.bad{background:var(--bad)}
+</style>
+</head>
+<body>
+<header>
+  <h1><svg viewBox="0 0 350 100" role="img" aria-label="Bumblebee" fill="#32cd32">
+    <g fill="none" stroke="#32cd32" stroke-width="3" stroke-linecap="round"><ellipse cx="32" cy="35" rx="13" ry="8" transform="rotate(-20 32 35)"/><ellipse cx="48" cy="33" rx="11" ry="7" transform="rotate(20 48 33)"/><path d="M72 50 80 30"/><path d="M87 22a11 11 0 0 1 0 16M93 16a19 19 0 0 1 0 28" stroke-width="2.5"/></g>
+    <circle cx="80" cy="30" r="3.5"/><path d="M16 52 4 58l12 6z"/><rect x="14" y="44" width="48" height="28" rx="14"/><circle cx="71" cy="58" r="9"/><path d="M28 44h6v28h-6zm13 0h6v28h-6z" fill="#000"/>
+    <text x="112" y="60" font-family="Segoe UI,Arial,sans-serif" font-weight="700" font-size="42" textLength="232" lengthAdjust="spacingAndGlyphs">bumblebee</text>
+    <path d="M114 80h120" stroke="#32cd32" stroke-width="2"/>
+    <text id="srcTag" x="344" y="86" text-anchor="end" font-family="Arial,sans-serif" font-weight="700" font-size="16" letter-spacing="6">FLEX</text>
+  </svg></h1>
+  <nav>
+    <button data-tab="status" class="on">Status</button>
+    <button data-tab="rules">Rules</button>
+    <button data-tab="connect">Connect</button>
+    <button data-tab="settings">Settings</button>
+  </nav>
+  <span id="hdrLink" class="b disconnected">disconnected</span>
+  <span id="live" class="b disconnected">offline</span>
+</header>
+<main>
+  <section id="tab-status" class="on">
+    <div class="card hs" id="hotSwitch" hidden><h2>Hotswitch protect</h2>PTT is pressed: a rule was held back and will not fire.</div>
+    <div id="slices"></div>
+    <div class="card" id="noSlice"><h2><span id="noSliceText">Radio disconnected</span></h2></div>
+    <div class="grid">
+      <div class="card"><div class="l">Active rules</div><div id="actRule">-</div></div>
+    </div>
+    <div class="card"><div class="l">Fired URLs (rules, last 10)</div><div id="fires" class="fh">-</div></div>
+  </section>
+
+  <section id="tab-rules">
+    <div class="card" id="phCard">
+      <h2>Placeholders</h2>
+      <p class="l">A placeholder stands for a part of a URL. Use it in ON and OFF URLs as [name], e.g. [relay]/set1/0/1. Upper and lower case do not matter. Renaming a placeholder renames it in all rules; a placeholder in use cannot be deleted. Saved with the rules.</p>
+      <table>
+        <thead><tr><th class="wn">Name</th><th>Value</th><th class="w1"></th></tr></thead>
+        <tbody id="phs"></tbody>
+      </table>
+      <div class="row">
+        <button class="x" id="addPh">+ Add placeholder</button>
+        <span class="l" id="phCount"></span>
+      </div>
+    </div>
+    <div class="card" id="rulesCard">
+      <h2>Rules</h2>
+      <p class="l" id="rulesHelp"></p>
+      <div class="tw"><table>
+        <thead><tr><th class="w1">#</th><th class="wb bo">Band</th><th class="wf fq">From (MHz)</th><th class="wf fq">To (MHz)</th><th class="w1">Slices</th><th class="wa fq">RX ant</th><th class="wa fq">TX ant</th><th>ON URL</th><th>OFF URL</th><th class="w1"></th><th class="w1"></th><th class="w1"></th></tr></thead>
+        <tbody id="rules"></tbody>
+      </table></div>
+      <div class="row">
+        <button class="x" id="add">+ Add rule</button>
+        <button class="x" id="defaults">Default</button>
+        <button class="x d" id="clear">Clear</button>
+        <button class="x p" id="save">Save rules</button>
+        <span class="l" id="count"></span>
+      </div>
+      <div class="msg" id="rulesMsg"></div>
+    </div>
+  </section>
+
+  <section id="tab-connect">
+    <div class="card">
+      <h2><span id="srcName">FlexRadio</span> <span id="connLink" class="b disconnected">disconnected</span></h2>
+      <div class="form">
+        <label for="host">IP address</label><input id="host" placeholder="e.g. 192.168.1.50 (empty = disabled)">
+        <label for="port">Port</label><input id="port" type="number" min="1" max="65535" value="4992">
+      </div>
+      <div class="row"><button class="x p" id="saveConn">Save &amp; connect</button></div>
+      <div class="msg" id="connMsg"></div>
+    </div>
+    <div class="card">
+      <h2>Connection</h2>
+      <table><tbody id="conn"></tbody></table>
+    </div>
+  </section>
+
+  <section id="tab-settings">
+    <div class="card">
+      <h2>Device</h2>
+      <table><tbody id="dev"></tbody></table>
+    </div>
+    <div class="card">
+      <h2>Network</h2>
+      <div class="form">
+        <label for="dhcp">DHCP</label><label class="chk"><input id="dhcp" type="checkbox"> get the address automatically</label>
+        <label for="nip">IP address</label><input id="nip" class="st" placeholder="e.g. 192.168.97.158">
+        <label for="nmask">Subnet mask</label><input id="nmask" class="st" placeholder="e.g. 255.255.255.0">
+        <label for="ngw">Gateway</label><input id="ngw" class="st" placeholder="e.g. 192.168.97.40">
+        <label for="ndns">DNS server</label><input id="ndns" class="st" placeholder="empty = gateway">
+      </div>
+      <div class="row"><button class="x p" id="saveNet">Save &amp; reboot</button></div>
+      <div class="msg" id="netMsg"></div>
+    </div>
+    <div class="card">
+      <h2>Hotswitch protect</h2>
+      <label class="chk"><input type="checkbox" id="hsp"> Show the PTT state in front of each slice and never fire rules while transmitting</label>
+      <p class="l">A rule that settles while PTT is pressed is dropped; it does not fire after release either.</p>
+      <div class="msg" id="hspMsg"></div>
+    </div>
+    <div class="card">
+      <h2>Web login</h2>
+      <div class="form">
+        <label for="user">User</label><input id="user" maxlength="32">
+        <label for="apass">New password</label><input id="apass" type="password" maxlength="64">
+      </div>
+      <div class="row"><button class="x p" id="saveAuth">Save</button></div>
+      <div class="msg" id="authMsg"></div>
+    </div>
+    <div class="card">
+      <h2>Backup</h2>
+      <p class="l">Contains the rules, placeholders, the radio address and hotswitch protect. Network settings and login are not included.</p>
+      <div class="row">
+        <button class="x" id="backup">Download backup</button>
+        <button class="x" id="restore">Restore backup...</button>
+        <input type="file" id="file" accept=".json,application/json" hidden>
+      </div>
+      <div class="msg" id="backupMsg"></div>
+    </div>
+    <div class="card">
+      <h2>System</h2>
+      <div class="row"><button class="x" id="reboot">Reboot</button><button class="x d" id="reset">Factory reset</button></div>
+      <div class="msg" id="sysMsg"></div>
+    </div>
+  </section>
+</main>
+<script>
+const $ = id => document.getElementById(id);
+const el = (tag, props, ...kids) => { const e = Object.assign(document.createElement(tag), props); e.append(...kids); return e; };
+let state = null, rules = [], bands = [], maxRules = 32, maxUrl = 100, sliceCount = 4, freqRules = true, dirty = false, tab = 'status';
+let placeholders = [], phEls = [], phMax = {count: 20, name: 10, value: 100, url: 200};
+
+const fmt = hz => { const s = String(hz).padStart(7, '0'); return s.slice(0, -6) + '.' + s.slice(-6); };
+const fmtShort = hz => fmt(hz).replace(/0{1,3}$/, '');
+function parse(text) {
+  text = String(text).trim().replace(',', '.');
+  if (!/^(\d+(\.\d*)?|\.\d+)$/.test(text)) return null;
+  const [w, f = ''] = text.split('.');
+  const hz = Number(w || '0') * 1e6 + Number((f + '000000').slice(0, 6));
+  return hz > 4294967295 ? null : hz;
+}
+const bandFor = hz => hz === null ? null : bands.find(b => hz >= b.minHz && hz <= b.maxHz) || null;
+function msg(id, text, kind) { const m = $(id); m.textContent = text; m.className = 'msg ' + (kind || ''); }
+function setLink(e, link, text) { e.textContent = text || link; e.className = 'b ' + link; }
+async function api(path, body) {
+  const ctrl = new AbortController(), timer = setTimeout(() => ctrl.abort(), 8000);
+  const opts = body === undefined ? {} : {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(body)};
+  try {
+    const res = await fetch(path, {...opts, signal: ctrl.signal});
+    let data = {};
+    try { data = await res.json(); } catch (e) {}
+    if (!res.ok || data.ok === false) throw new Error(data.error || 'HTTP ' + res.status);
+    return data;
+  } finally { clearTimeout(timer); }
+}
+const fill = (tbody, pairs) => tbody.replaceChildren(...pairs.map(([k, v]) => el('tr', {}, el('td', {className: 'l', textContent: k}), el('td', {className: 'br', textContent: v}))));
+const action = (id, fn) => $(id).addEventListener('click', fn);
+
+document.querySelectorAll('nav button').forEach(btn => btn.addEventListener('click', () => {
+  tab = btn.dataset.tab;
+  document.querySelectorAll('nav button').forEach(b => b.classList.toggle('on', b === btn));
+  document.querySelectorAll('section').forEach(s => s.classList.toggle('on', s.id === 'tab-' + tab));
+  if (tab === 'connect') loadConn(true);
+  if (tab === 'settings') loadSettings();
+}));
+
+/* live state */
+const sliceCards = new Map();
+function sliceCard(index) {
+  let c = sliceCards.get(index);
+  if (c) return c;
+  const span = cls => el('span', {className: cls});
+  c = {ptt: span('ptt'), name: span(''), freq: span(''), band: span('tag band'), mode: span('tag mode'), rx: span('tag rxa'), tx: span('tag txa')};
+  c.ptt.title = 'PTT';
+  c.root = el('div', {className: 'card sl'}, el('h2', {}, c.ptt, c.name),
+    el('div', {className: 'freq'}, c.freq, el('small', {textContent: 'MHz'})),
+    el('div', {className: 'tags'}, c.band, c.mode, c.rx, c.tx));
+  sliceCards.set(index, c);
+  return c;
+}
+function applySlices(r, hs) {
+  const open = r.link === 'connected' ? r.slices : [];
+  const keep = new Set(open.map(sl => sl.index));
+  sliceCards.forEach((c, i) => { if (!keep.has(i)) { c.root.remove(); sliceCards.delete(i); } });
+  open.forEach(sl => {
+    const c = sliceCard(sl.index);
+    c.root.classList.toggle('tx', sl.tx);
+    c.ptt.hidden = !hs.enabled;
+    c.ptt.classList.toggle('on', sl.tx && r.ptt);
+    c.name.textContent = 'Slice ' + sl.name;
+    c.freq.textContent = sl.hasFrequency && freqRules ? fmt(sl.frequencyHz) : '-';
+    c.band.textContent = sl.hasFrequency ? sl.band || 'out of band' : '';
+    c.mode.textContent = sl.mode;
+    c.rx.textContent = sl.rxAnt && 'RX ' + sl.rxAnt;
+    c.tx.textContent = sl.txAnt && 'TX ' + sl.txAnt;
+    $('slices').append(c.root);
+  });
+  $('noSlice').hidden = open.length > 0;
+  $('noSliceText').textContent = r.link === 'connected' ? 'No slice open' : r.source + ' ' + r.link;
+}
+function ruleText(i) {
+  const saved = i >= 0 && !dirty ? rules[i] : null;
+  if (!saved) return i >= 0 ? '#' + (i + 1) : 'none';
+  const b = bandFor(parse(saved.from));
+  return '#' + (i + 1) + (b ? '  ' + b.name : '') + (freqRules ? '  ' + saved.from + ' - ' + saved.to + ' MHz' : '');
+}
+function applyState(s) {
+  state = s;
+  const r = s.radio;
+  $('srcTag').textContent = r.tag;
+  $('srcName').textContent = r.source;
+  setLink($('hdrLink'), r.link, r.source + ' ' + r.link);
+  setLink($('connLink'), r.link);
+  applySlices(r, s.hotSwitch);
+  $('hotSwitch').hidden = !(s.hotSwitch.enabled && s.hotSwitch.holding);
+  if (r.rxAntennas || r.txAntennas) {
+    const key = r.rxAntennas + '|' + r.txAntennas;
+    if (key !== antKey) {
+      antKey = key;
+      antLists.rx = r.rxAntennas ? r.rxAntennas.split(',') : [];
+      antLists.tx = r.txAntennas ? r.txAntennas.split(',') : [];
+      render();
+      return;
+    }
+  }
+
+  const open = r.link === 'connected' ? r.slices : [];
+  $('actRule').replaceChildren(...open.length ? open.map(sl => el('div', {textContent: 'Slice ' + sl.name + ':  ' + ruleText(sl.activeRule)})) : ['none']);
+  const active = new Set(open.map(sl => sl.activeRule));
+  rowEls.forEach((row, i) => row.tr.classList.toggle('act', !dirty && active.has(i)));
+
+  if (s.fireSeq !== fireSeq) { fireSeq = s.fireSeq; loadFires(); }
+  else showFires();
+}
+
+/* fired URLs */
+let fires = {recent: [], urls: {}}, fireSeq, firesBusy = false;
+async function loadFires() {
+  if (firesBusy) return;
+  firesBusy = true;
+  try { fires = await api('/api/fires'); }
+  catch (e) {}
+  firesBusy = false;
+  if (state && state.fireSeq !== fireSeq) { fireSeq = state.fireSeq; return loadFires(); }
+  showFires();
+}
+function ago(at) {
+  const s = Math.max(0, (state ? state.uptimeS : fires.uptimeS) - at);
+  return s < 60 ? s + ' s ago' : s < 3600 ? Math.floor(s / 60) + ' min ago' : Math.floor(s / 3600) + ' h ' + Math.floor(s % 3600 / 60) + ' min ago';
+}
+const fireResult = f => f.error.startsWith('skipped') ? f.error
+  : (f.ok ? 'HTTP ' + f.code : f.error ? 'failed: ' + f.error : 'failed: HTTP ' + f.code) + ', ' + f.ms + ' ms';
+function showFires() {
+  $('fires').replaceChildren(...fires.recent.length ? fires.recent.map(f => el('div', {},
+    el('div', {}, el('span', {className: 'dot' + (f.ok ? '' : ' bad')}), ago(f.atUptimeS) + '  \u00b7  Slice ' + f.slice + '  \u00b7  #' + (f.rule + 1) + ' ' + (f.off ? 'OFF' : 'ON') + '  \u00b7  ' + fireResult(f)),
+    el('div', {className: 'u', textContent: f.url}))) : ['nothing fired yet']);
+  rowEls.forEach(showInfo);
+}
+function showInfo(row) {
+  const parts = [['ON', row.rule.url], ['OFF', row.rule.off]].map(([kind, text]) => {
+    const url = expanded(text), f = url ? fires.urls[url] : null;
+    return {f, text: kind + ': ' + (!text.trim() ? 'no URL' : !url ? 'URL invalid' : !f ? 'not fired since the device started'
+      : 'last fired ' + ago(f.atUptimeS) + ' by slice ' + f.slice + ', ' + fireResult(f))};
+  });
+  const seen = parts.filter(p => p.f);
+  row.info.className = 'info' + (!seen.length ? '' : seen.some(p => !p.f.ok) ? ' bad' : ' ok');
+  row.info.title = parts.map(p => p.text).join('\n');
+  row.fi.textContent = row.infoOpen ? row.info.title : '';
+  row.hintRow.hidden = !row.hint.textContent && !row.fi.textContent;
+}
+
+let poll = null;
+function startPoll() {
+  if (poll) return;
+  poll = setInterval(() => api('/api/state').then(s => { applyState(s); setLink($('live'), 'connecting', 'polling'); }).catch(() => setLink($('live'), 'disconnected', 'offline')), 1000);
+}
+function socket() {
+  const ws = new WebSocket('ws://' + location.host + '/ws');
+  let alive = 0;
+  const watch = () => { clearTimeout(alive); alive = setTimeout(() => ws.close(), 5000); };
+  ws.onopen = () => { clearInterval(poll); poll = null; setLink($('live'), 'connected', 'live'); watch(); };
+  ws.onmessage = e => { watch(); try { applyState(JSON.parse(e.data)); } catch (err) {} };
+  ws.onclose = () => { clearTimeout(alive); startPoll(); setTimeout(socket, 5000); };
+}
+
+/* rules */
+function bandSelect(rule, from, to) {
+  const sel = el('select');
+  if (freqRules) sel.append(el('option', {value: '', textContent: 'Custom'}));
+  bands.forEach(b => sel.append(el('option', {value: b.name, textContent: b.name})));
+  const sync = () => { const b = bandFor(parse(rule.from)); sel.value = b ? b.name : ''; };
+  sel.addEventListener('change', () => {
+    const b = bands.find(x => x.name === sel.value);
+    if (!b) return;
+    rule.from = from.value = fmtShort(b.minHz);
+    rule.to = to.value = fmtShort(b.maxHz);
+    from.classList.remove('bad-in'); to.classList.remove('bad-in');
+    markDirty();
+  });
+  sync();
+  return {sel, sync};
+}
+const antLists = {rx: [], tx: []};
+let antKey = '';
+function antennaSelect(rule, key, cls) {
+  const list = antLists[key], value = rule[key];
+  const sel = el('select', {className: cls, title: key.toUpperCase() + ' antenna'}, el('option', {value: '', textContent: 'Any'}),
+    ...list.map(a => el('option', {value: a, textContent: a})));
+  if (value && !list.includes(value)) sel.append(el('option', {value, textContent: value + ' (not reported)'}));
+  sel.value = value;
+  sel.addEventListener('change', () => { rule[key] = sel.value; markDirty(); });
+  return sel;
+}
+const sliceNames = mask => Array.from({length: sliceCount}, (_, s) => mask & (1 << s) ? String.fromCharCode(65 + s) : '').join('');
+const urlOk = url => !url || /^http:\/\/[^\s/?#@:]+(:\d{1,5})?([/?#]\S*)?$/i.test(url);
+
+/* placeholders */
+const phFind = name => placeholders.find(p => p.name.trim().toLowerCase() === name.toLowerCase());
+// Same rules as the device: [name] is replaced by its value; unknown names and a lone "[" are errors.
+function expand(text) {
+  let out = '', pos = 0;
+  for (;;) {
+    const open = text.indexOf('[', pos);
+    if (open < 0) return {url: out + text.slice(pos)};
+    const close = text.indexOf(']', open + 1);
+    if (close < 0) return {error: '"[" without "]"'};
+    const name = text.slice(open + 1, close), p = phFind(name);
+    if (!p) return {error: 'unknown placeholder [' + name + ']'};
+    out += text.slice(pos, open) + p.value.trim();
+    pos = close + 1;
+  }
+}
+const expanded = text => { const e = expand(text.trim()); return text.trim() && !e.error ? e.url : ''; };
+const phUses = name => {
+  const tag = '[' + name.trim().toLowerCase() + ']';
+  return rules.map((r, i) => (r.url + ' ' + r.off).toLowerCase().includes(tag) ? i + 1 : 0).filter(Boolean);
+};
+function checkPlaceholders() {
+  return placeholders.map((p, i) => {
+    const errors = [], name = p.name.trim(), value = p.value.trim();
+    if (!/^[A-Za-z0-9_-]+$/.test(name)) errors.push(name ? 'name may only contain letters, digits, _ and -' : 'enter a name');
+    else if (placeholders.findIndex(q => q.name.trim().toLowerCase() === name.toLowerCase()) !== i) errors.push('[' + name + '] exists twice');
+    if (!value) errors.push('enter a value');
+    else if (/[\s[\]]/.test(value)) errors.push('value must not contain spaces or brackets');
+    return errors;
+  });
+}
+function renamePlaceholder(p) {
+  const from = p.committed, to = p.name.trim();
+  p.committed = to;
+  if (!from || !to || from.toLowerCase() === to.toLowerCase() || !/^[A-Za-z0-9_-]+$/.test(to)) return;
+  const tag = new RegExp('\\[' + from.replace(/[-]/g, '\\-') + '\\]', 'gi');
+  let changed = false;
+  rules.forEach(r => ['url', 'off'].forEach(key => {
+    const next = r[key].replace(tag, '[' + to + ']');
+    if (next !== r[key]) { r[key] = next; changed = true; }
+  }));
+  if (changed) render();
+}
+function renderPlaceholders() {
+  phEls = [];
+  $('phs').replaceChildren(...placeholders.length ? [] : [el('tr', {}, el('td', {colSpan: 3, className: 'l', textContent: 'No placeholders.'}))], ...placeholders.map((p, i) => {
+    const name = el('input', {value: p.name, placeholder: 'relay', maxLength: phMax.name});
+    const value = el('input', {value: p.value, placeholder: 'http://192.168.0.104:59', maxLength: phMax.value});
+    name.addEventListener('input', () => { p.name = name.value; markDirty(); });
+    name.addEventListener('change', () => renamePlaceholder(p));
+    value.addEventListener('input', () => { p.value = value.value; markDirty(); });
+    const del = el('button', {className: 'x d', textContent: '\u2212', onclick: () => { placeholders.splice(i, 1); markDirty(); renderPlaceholders(); }});
+    const hint = el('div', {className: 'hint err'}), hintRow = el('tr', {className: 'hintrow bad', hidden: true}, el('td', {colSpan: 3}, hint));
+    const tr = el('tr', {}, el('td', {className: 'wn'}, name), el('td', {}, value), el('td', {className: 'w1'}, del));
+    phEls.push({tr, hintRow, hint, del, p});
+    return [tr, hintRow];
+  }).flat());
+  $('addPh').disabled = placeholders.length >= phMax.count;
+  $('phCount').textContent = placeholders.length + ' / ' + phMax.count;
+  showChecks();
+}
+action('addPh', () => {
+  if (placeholders.length >= phMax.count) return;
+  placeholders.push({name: '', value: '', committed: ''});
+  dirty = true;
+  renderPlaceholders();
+  phEls[phEls.length - 1].tr.querySelector('input').focus();
+});
+function showPlaceholderChecks() {
+  const res = checkPlaceholders();
+  phEls.forEach((row, i) => {
+    const errors = res[i] || [], uses = phUses(row.p.name);
+    row.tr.classList.toggle('bad', errors.length > 0);
+    row.hint.textContent = errors.join('; ');
+    row.hintRow.hidden = !errors.length;
+    row.del.disabled = uses.length > 0 && !!row.p.name.trim();
+    row.del.title = row.del.disabled ? 'Used by rule #' + uses.join(', #') : 'Delete placeholder';
+  });
+  return res.filter(e => e.length).length;
+}
+
+// Mirrors the device's checks so conflicts show while editing.
+function checkRules() {
+  const res = rules.map(() => ({errors: [], warnings: [], from: false, to: false}));
+  const hz = rules.map(r => ({min: parse(r.from), max: parse(r.to)}));
+  rules.forEach((r, i) => {
+    const c = res[i], {min, max} = hz[i];
+    const bad = (text, what) => !freqRules ? 'choose a band' : (text.trim() ? 'invalid' : 'enter') + ' "' + what + '" frequency';
+    if (min === null) { c.from = true; c.errors.push(bad(r.from, 'from')); }
+    if (max === null) { c.to = true; c.errors.push(bad(r.to, 'to')); }
+    if (min !== null && max !== null && min >= max) { c.from = c.to = true; c.errors.push('"from" must be lower than "to"'); }
+    if (!freqRules && min !== null && !bands.some(b => b.minHz === min && b.maxHz === max)) c.errors.push('choose a band');
+    [['ON', r.url], ['OFF', r.off]].forEach(([kind, text]) => {
+      text = text.trim();
+      if (!text) return;
+      const e = expand(text);
+      if (e.error) c.errors.push(kind + ' URL: ' + e.error);
+      else if (e.url.length > phMax.url) c.errors.push(kind + ' URL is longer than ' + phMax.url + ' characters with placeholders replaced');
+      else if (!urlOk(e.url)) c.errors.push(kind + ' URL must look like http://host/path' + (e.url !== text ? ' (is ' + e.url + ')' : ''));
+    });
+    if (r.off.trim() && !r.url.trim()) c.warnings.push('OFF URL without ON URL is never called');
+    if (!r.mask) c.warnings.push('no slice checked, never fires');
+  });
+  for (let i = 0; i < rules.length; i++) {
+    for (let j = i + 1; j < rules.length; j++) {
+      const a = hz[i], b = hz[j], shared = rules[i].mask & rules[j].mask;
+      if (!shared || a.min === null || a.max === null || b.min === null || b.max === null) continue;
+      if (a.min > b.max || b.min > a.max) continue;
+      const on = ' on slice ' + sliceNames(shared).split('').join(', ');
+      res[i].errors.push('overlaps #' + (j + 1) + on);
+      res[j].errors.push('overlaps #' + (i + 1) + on);
+    }
+  }
+  return res;
+}
+let rowEls = [];
+function showChecks() {
+  const res = checkRules();
+  let errors = 0, warnings = 0;
+  res.forEach((c, i) => {
+    const row = rowEls[i];
+    if (!row) return;
+    row.tr.classList.toggle('bad', c.errors.length > 0);
+    row.hintRow.classList.toggle('bad', c.errors.length > 0);
+    row.from.classList.toggle('bad-in', c.from);
+    row.to.classList.toggle('bad-in', c.to);
+    row.hint.textContent = [...c.errors, ...c.warnings].join('; ');
+    row.hint.className = 'hint ' + (c.errors.length ? 'err' : 'warn');
+    row.urlIn.title = expanded(row.rule.url);
+    row.offIn.title = expanded(row.rule.off);
+    showInfo(row);
+    if (c.errors.length) errors++;
+    else if (c.warnings.length) warnings++;
+  });
+  const phErrors = showPlaceholderChecks();
+  $('save').disabled = errors > 0 || phErrors > 0;
+  if (phErrors) msg('rulesMsg', phErrors + (phErrors === 1 ? ' placeholder has' : ' placeholders have') + ' errors. Fix them to save.', 'err');
+  else if (errors) msg('rulesMsg', errors + (errors === 1 ? ' rule has' : ' rules have') + ' conflicts. Fix the marked rules to save.', 'err');
+  else if (dirty) msg('rulesMsg', 'Unsaved changes' + (warnings ? ' (' + warnings + ' with hints)' : ''), 'warn');
+  else msg('rulesMsg', '');
+  return errors === 0 && phErrors === 0;
+}
+function render() {
+  $('rulesCard').classList.toggle('nofreq', !freqRules);
+  $('rulesHelp').textContent = (freqRules
+    ? 'When a checked slice settles inside a range with the chosen RX and TX antenna, its ON URL is called (HTTP GET); switching the antenna counts like tuning. It is not called again while another checked slice is already in that rule. Frequencies in MHz; ranges of rules sharing a slice must not overlap, whatever their antennas. "Any" matches every antenna.'
+    : 'This radio only reports the band. When it changes to a band with a rule, its ON URL is called (HTTP GET).')
+    + ' Before that, the OFF URL of the rule switched on last (on any slice) is called; if it fails, the ON URL is not called. Rules without ON URL call nothing.';
+  rowEls = [];
+  // Spanning hidden columns would add phantom columns: count only the visible ones.
+  const columns = freqRules ? 11 : 8;
+  $('rules').replaceChildren(...rules.length ? [] : [el('tr', {}, el('td', {colSpan: columns, className: 'l', textContent: 'No rules. Press Default to create one rule per band, or + Add rule.'}))], ...rules.map((rule, i) => {
+    const input = (key, ph, max) => {
+      const e = el('input', {value: rule[key], placeholder: ph});
+      if (max) e.maxLength = max;
+      e.addEventListener('input', () => { rule[key] = e.value; markDirty(); });
+      return e;
+    };
+    const from = input('from', '14.000'), to = input('to', '14.350');
+    const url = input('url', 'empty = no action', maxUrl), off = input('off', 'empty = no OFF', maxUrl);
+    from.className = to.className = 'num';
+    const band = bandSelect(rule, from, to);
+    from.addEventListener('input', band.sync);
+    const btn = (text, cls, fn) => el('button', {className: 'x ' + cls, textContent: text, onclick: fn});
+    const onBtn = btn('ON', 'f', () => fire(rule.url)), offBtn = btn('OFF', 'f', () => fire(rule.off));
+    onBtn.title = 'Call the ON URL now'; offBtn.title = 'Call the OFF URL now';
+    const noUrl = () => { onBtn.disabled = !rule.url.trim(); offBtn.disabled = !rule.off.trim(); };
+    url.addEventListener('input', noUrl);
+    off.addEventListener('input', noUrl);
+    noUrl();
+    const slices = el('div', {className: 'sls'}, ...Array.from({length: sliceCount}, (_, s) => {
+      const bit = 1 << s, box = el('input', {type: 'checkbox', checked: (rule.mask & bit) !== 0});
+      box.addEventListener('change', () => { rule.mask = box.checked ? rule.mask | bit : rule.mask & ~bit; markDirty(); });
+      return el('label', {}, box, String.fromCharCode(65 + s));
+    }));
+    const hint = el('div', {className: 'hint'}), fi = el('div', {className: 'fi'});
+    const hintRow = el('tr', {className: 'hintrow', hidden: true}, el('td'), el('td', {colSpan: columns - 1}, hint, fi));
+    const info = el('span', {className: 'info', textContent: 'i'});
+    const row = {tr: null, hintRow, from, to, hint, fi, info, rule, infoOpen: false, urlIn: url, offIn: off};
+    info.addEventListener('click', () => { row.infoOpen = !row.infoOpen; showInfo(row); });
+    const tr = el('tr', {}, el('td', {className: 'w1 l', textContent: i + 1}), el('td', {className: 'bo'}, band.sel), el('td', {className: 'fq'}, from), el('td', {className: 'fq'}, to),
+      el('td', {className: 'w1'}, slices),
+      el('td', {className: 'fq wa'}, antennaSelect(rule, 'rx', 'rxs')), el('td', {className: 'fq wa'}, antennaSelect(rule, 'tx', 'txs')),
+      el('td', {className: 'wu'}, url), el('td', {className: 'wu'}, off),
+      el('td', {className: 'w1'}, el('div', {className: 'fb'}, onBtn, offBtn)),
+      el('td', {className: 'w1'}, info),
+      el('td', {className: 'w1'}, btn('\u2212', 'd', () => { rules.splice(i, 1); markDirty(); render(); })));
+    row.tr = tr;
+    url.addEventListener('input', () => showInfo(row));
+    off.addEventListener('input', () => showInfo(row));
+    rowEls.push(row);
+    return [tr, hintRow];
+  }).flat());
+  $('add').disabled = rules.length >= maxRules || (!freqRules && !freeBand());
+  $('clear').disabled = !rules.length;
+  $('count').textContent = rules.length + ' / ' + maxRules;
+  showChecks();
+  if (state) applyState(state);
+}
+function markDirty() { dirty = true; showChecks(); }
+async function loadRules() {
+  try {
+    const d = await api('/api/rules');
+    ({maxRules, bands, frequencyRules: freqRules} = d);
+    maxUrl = d.maxUrlLength;
+    sliceCount = d.sliceCount;
+    if (d.maxPlaceholders) phMax = {count: d.maxPlaceholders, name: d.maxPlaceholderName, value: d.maxPlaceholderValue, url: d.maxExpandedUrlLength};
+    placeholders = (d.placeholders || []).map(p => ({name: p.name, value: p.value, committed: p.name}));
+    rules = d.rules.map(r => ({from: fmtShort(r.minHz), to: fmtShort(r.maxHz), url: r.url, off: r.offUrl || '', mask: r.sliceMask, rx: r.rxAnt, tx: r.txAnt}));
+    dirty = false;
+    render();
+    renderPlaceholders();
+  } catch (e) { msg('rulesMsg', 'Loading rules failed: ' + e.message, 'err'); }
+}
+async function saveRules() {
+  if (!showChecks()) return;
+  const out = rules.map(r => ({minHz: parse(r.from), maxHz: parse(r.to), url: r.url.trim(), offUrl: r.off.trim(), sliceMask: r.mask, rxAnt: r.rx, txAnt: r.tx}));
+  const phs = placeholders.map(p => ({name: p.name.trim(), value: p.value.trim()}));
+  try { await api('/api/rules', {placeholders: phs, rules: out}); await loadRules(); loadFires(); msg('rulesMsg', 'Rules saved', 'ok'); }
+  catch (e) { msg('rulesMsg', e.message, 'err'); }
+}
+async function fire(text) {
+  const e = expand(text.trim());
+  if (e.error) return msg('rulesMsg', e.error, 'err');
+  try { await api('/api/fire', {url: e.url}); msg('rulesMsg', 'Fired ' + e.url, 'ok'); }
+  catch (err) { msg('rulesMsg', err.message, 'err'); }
+}
+const freeBand = () => bands.find(b => !rules.some(r => parse(r.from) === b.minHz));
+const bandRule = b => ({from: fmtShort(b.minHz), to: fmtShort(b.maxHz), url: '', off: '', mask: 1, rx: '', tx: ''});
+const setRules = list => { rules = list; dirty = true; render(); };
+action('add', () => {
+  const free = freqRules ? null : freeBand();
+  if (rules.length < maxRules) setRules([...rules, free ? bandRule(free) : {from: '', to: '', url: '', off: '', mask: 1, rx: '', tx: ''}]);
+});
+action('defaults', () => {
+  if (!rules.length || confirm('Replace the ' + rules.length + ' rules with one rule per band?')) setRules(bands.map(bandRule));
+});
+action('clear', () => setRules([]));
+action('save', saveRules);
+addEventListener('beforeunload', e => { if (dirty) e.preventDefault(); });
+
+/* connect */
+let connBusy = false;
+async function loadConn(form) {
+  if (connBusy) return;
+  connBusy = true;
+  try {
+    const d = await api('/api/connection');
+    if (form) { $('host').value = d.host; $('port').value = d.port; }
+    setLink($('connLink'), d.link);
+    fill($('conn'), d.info);
+  } catch (e) { msg('connMsg', 'Loading connection failed: ' + e.message, 'err'); }
+  finally { connBusy = false; }
+}
+action('saveConn', async () => {
+  try {
+    await api('/api/connection', {host: $('host').value.trim(), port: Number($('port').value)});
+    msg('connMsg', 'Saved', 'ok');
+    setTimeout(() => loadConn(false), 1000);
+  } catch (e) { msg('connMsg', e.message, 'err'); }
+});
+setInterval(() => { if (tab === 'connect' && !document.hidden) loadConn(false); }, 5000);
+
+/* settings */
+async function loadSettings() {
+  try {
+    const d = await api('/api/settings'), s = d.system;
+    const c = d.netConfig;
+    fill($('dev'), [['Firmware', d.version], ['Hostname', d.hostname + '.local'], ['Network', d.network + (d.link ? ', ' + d.link : '')],
+      ['Address mode', c.dhcp ? 'DHCP' : 'static'], ['IP address', d.ip || '-'], ['DNS server', d.dnsServer || '-'], ['MAC address', d.mac || '-'],
+      ['Uptime', Math.floor(s.uptimeS / 3600) + ' h ' + Math.floor(s.uptimeS % 3600 / 60) + ' min'],
+      ['Free heap', s.freeHeap + ' bytes (min ' + s.minFreeHeap + ', largest block ' + s.maxFreeBlock + ', fragmentation ' + s.heapFragmentation + ' %)'],
+      ...s.cpu ? [['CPU load', 'core 0: ' + s.cpu.core0 + ' %, core 1: ' + s.cpu.core1 + ' % (last second); longest loop pass ' + s.cpu.maxLoopMs + ' ms (last 1-2 min)']] : [],
+      ['Last reset', s.resetReason]]);
+    $('dhcp').checked = c.dhcp;
+    $('nip').value = c.ip; $('nmask').value = c.subnet; $('ngw').value = c.gateway; $('ndns').value = c.dns;
+    syncDhcp();
+    $('hsp').checked = d.hotSwitchProtect;
+    $('user').value = d.authUser;
+  } catch (e) { msg('netMsg', 'Loading settings failed: ' + e.message, 'err'); }
+}
+const syncDhcp = () => document.querySelectorAll('.st').forEach(e => e.disabled = $('dhcp').checked);
+$('dhcp').addEventListener('change', syncDhcp);
+const post = (id, path, body, text) => api(path, body).then(() => msg(id, text, 'ok')).catch(e => msg(id, e.message, 'err'));
+action('saveNet', () => post('netMsg', '/api/network', {dhcp: $('dhcp').checked, ip: $('nip').value, subnet: $('nmask').value, gateway: $('ngw').value, dns: $('ndns').value},
+  'Saved. Bumblebee reboots; with a new address, open it under that address.'));
+$('hsp').addEventListener('change', () => post('hspMsg', '/api/options', {hotSwitchProtect: $('hsp').checked},
+  $('hsp').checked ? 'Hotswitch protect is on' : 'Hotswitch protect is off: rules also fire while transmitting'));
+action('saveAuth', () => post('authMsg', '/api/auth', {user: $('user').value, password: $('apass').value}, 'Saved. Your browser will ask for the new login.'));
+action('reboot', () => confirm('Reboot Bumblebee?') && post('sysMsg', '/api/reboot', {}, 'Rebooting...'));
+action('reset', () => {
+  if (prompt('Factory reset deletes network settings, login, radio address and all rules.\nType RESET to confirm.') !== 'RESET') return;
+  post('sysMsg', '/api/factory-reset', {confirm: 'RESET'}, 'Resetting. Bumblebee restarts with DHCP; login admin / bumblebee.');
+});
+action('backup', () => { location.href = '/api/backup'; });
+action('restore', () => $('file').click());
+$('file').addEventListener('change', async e => {
+  const file = e.target.files[0];
+  e.target.value = '';
+  if (!file) return;
+  try {
+    const data = JSON.parse(await file.text());
+    if (!confirm('Replace all ' + rules.length + ' rules with ' + (data.rules || []).length + ' rules from the backup?')) return;
+    await api('/api/backup', data);
+    await loadRules();
+    msg('backupMsg', 'Backup restored', 'ok');
+  } catch (err) { msg('backupMsg', 'Restore failed: ' + err.message, 'err'); }
+});
+
+loadRules();
+api('/api/state').then(applyState).catch(() => {});
+socket();
+</script>
+</body>
+</html>

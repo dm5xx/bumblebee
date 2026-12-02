@@ -1,0 +1,57 @@
+#pragma once
+
+#include <cstdint>
+#include <string>
+
+namespace bumblebee {
+
+// Who asked for a URL call: a rule fired by a slice, or a button in the UI (rule < 0).
+struct FireOrigin {
+  int rule = -1;
+  int slice = -1;
+  bool off = false;  // the OFF URL of the rule
+
+  bool manual() const { return rule < 0; }
+};
+
+// A rule switching on: the OFF URL of the rule currently on is called first, then onUrl.
+struct SwitchJob {
+  int rule = -1;
+  int slice = -1;
+  std::string onUrl;
+  std::string offUrl;  // called before the next rule switches on
+};
+
+class IUrlTrigger {
+ public:
+  virtual ~IUrlTrigger() = default;
+  // Must not block; implementations queue the request.
+  virtual void fire(const std::string& url, const FireOrigin& origin = FireOrigin()) = 0;
+  virtual void switchTo(const SwitchJob& job) = 0;
+};
+
+struct FireResult {
+  uint32_t sequence = 0;  // 0 = nothing fired yet
+  std::string url;
+  FireOrigin origin;
+  int httpCode = 0;  // HTTP status; 0 when error is set
+  std::string error;
+  uint32_t atUptimeS = 0;
+  uint32_t durationMs = 0;
+
+  // Unreachable, timed out or HTTP 400 and above count as failed.
+  bool ok() const { return error.empty() && httpCode > 0 && httpCode < 400; }
+};
+
+class FireHistory;
+
+class IFireLog {
+ public:
+  virtual ~IFireLog() = default;
+  virtual const FireResult& lastResult() const = 0;
+  virtual bool busy() const = 0;
+  // Calls made by rules only.
+  virtual const FireHistory& history() const = 0;
+};
+
+}  // namespace bumblebee

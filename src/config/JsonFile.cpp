@@ -1,0 +1,84 @@
+#include "config/JsonFile.h"
+
+#include <LittleFS.h>
+
+#include "util/Log.h"
+
+namespace bumblebee {
+
+bool readJsonFile(const char* path, JsonDocument& doc) {
+  if (!LittleFS.exists(path)) return false;
+  File file = LittleFS.open(path, "r");
+  if (!file) return false;
+  const DeserializationError error = deserializeJson(doc, file);
+  file.close();
+  if (error) {
+    BB_LOG("Cannot parse %s: %s", path, error.c_str());
+    return false;
+  }
+  return true;
+}
+
+namespace {
+
+// ArduinoJson writer that compares the serialized output with the stored file byte by byte.
+class FileCompareWriter {
+ public:
+  explicit FileCompareWriter(File& file) : file_(file) {}
+  size_t write(uint8_t c) {
+    if (same_) same_ = file_.read() == c;
+    return 1;
+  }
+  size_t write(const uint8_t* data, size_t length) {
+    for (size_t i = 0; i < length && same_; ++i) write(data[i]);
+    return length;
+  }
+  bool same() const { return same_; }
+
+ private:
+  File& file_;
+  bool same_ = true;
+};
+
+bool fileMatches(const char* path, const JsonDocument& doc) {
+  if (!LittleFS.exists(path)) return false;
+  File file = LittleFS.open(path, "r");
+  if (!file) return false;
+  bool same = file.size() == measureJson(doc);
+  if (same) {
+    FileCompareWriter writer(file);
+    serializeJson(doc, writer);
+    same = writer.same();
+  }
+  file.close();
+  return same;
+}
+
+}  // namespace
+
+bool writeJsonFile(const char* path, const JsonDocument& doc) {
+  if (fileMatches(path, doc)) {
+    BB_LOG("%s unchanged, not written", path);
+    return true;
+  }
+  const String tempPath = String(path) + ".tmp";
+  File file = LittleFS.open(tempPath, "w");
+  if (!file) {
+    BB_LOG("Cannot open %s for writing", tempPath.c_str());
+    return false;
+  }
+  const size_t written = serializeJson(doc, file);
+  file.close();
+  if (written == 0) {
+    BB_LOG("Writing %s failed", tempPath.c_str());
+    LittleFS.remove(tempPath);
+    return false;
+  }
+  if (!LittleFS.rename(tempPath, path)) {
+    BB_LOG("Renaming %s failed", tempPath.c_str());
+    return false;
+  }
+  return true;
+}
+
+}  // namespace bumblebee

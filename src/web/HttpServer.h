@@ -1,0 +1,69 @@
+#pragma once
+
+#include <ArduinoJson.h>
+#include "net/Mongoose.h"
+
+#include <functional>
+#include <vector>
+
+#include "config/Settings.h"
+
+namespace bumblebee {
+
+// One HTTP request inside a Mongoose MG_EV_HTTP_MSG event, with response helpers.
+class HttpRequest {
+ public:
+  HttpRequest(mg_connection* connection, mg_http_message* message) : connection_(connection), message_(message) {}
+
+  mg_connection* connection() const { return connection_; }
+  mg_http_message* message() const { return message_; }
+  mg_str body() const { return message_->body; }
+  bool headerEquals(const char* name, const char* value) const;
+
+  void send(int code, const char* contentType, const void* body, size_t length, const char* extraHeaders = "");
+  void sendText(int code, const char* text);
+  void sendJson(const JsonDocument& doc, int code = 200, const char* extraHeaders = "");
+  void sendOk(bool rebooting = false);
+  void sendError(const char* message, int code = 400);
+
+ private:
+  mg_connection* connection_;
+  mg_http_message* message_;
+};
+
+// HTTP server on port 80 with Basic auth on every route and the UI page on "/".
+class HttpServer {
+ public:
+  using Handler = std::function<void(HttpRequest&)>;
+
+  HttpServer(const Settings& settings, mg_mgr& manager) : settings_(settings), manager_(manager) {}
+
+  // Exact path match; register all routes before begin().
+  void on(const char* method, const char* path, Handler handler);
+  void begin();
+
+  // Accepted HTTP and WebSocket connections that are still open.
+  int openConnections() const { return openConnections_; }
+
+ private:
+  static constexpr int kMaxConnections = 8;
+
+  struct Route {
+    const char* method;
+    const char* path;
+    Handler handler;
+  };
+
+  static void onEvent(mg_connection* connection, int event, void* eventData);
+  void handleEvent(mg_connection* connection, int event, void* eventData);
+  void handleRequest(HttpRequest& request);
+  bool authorized(mg_http_message* message) const;
+  void serveIndex(HttpRequest& request);
+
+  const Settings& settings_;
+  mg_mgr& manager_;
+  std::vector<Route> routes_;
+  int openConnections_ = 0;
+};
+
+}  // namespace bumblebee

@@ -1,0 +1,173 @@
+#include "net/HttpUrlTrigger.h"
+
+#include <Arduino.h>
+
+#include "util/Log.h"
+
+namespace bumblebee {
+
+HttpUrlTrigger::HttpUrlTrigger(const INetworkStatus& network, mg_mgr& manager, uint32_t timeoutMs)
+    : network_(network), manager_(manager), timeoutMs_(timeoutMs) {}
+
+void HttpUrlTrigger::fire(const std::string& url, const FireOrigin& origin) {
+  Request request;
+  request.url = url;
+  request.origin = origin;
+  enqueue(std::move(request));
+}
+
+void HttpUrlTrigger::switchTo(const SwitchJob& job) {
+  Request request;
+  request.isSwitch = true;
+  request.job = job;
+  enqueue(std::move(request));
+}
+
+void HttpUrlTrigger::enqueue(Request request) {
+  if (queue_.size() >= kQueueSize) {
+    const Request& dropped = queue_.front();
+    BB_LOG("Fire queue full, dropping %s", (dropped.isSwitch ? dropped.job.onUrl : dropped.url).c_str());
+    queue_.pop_front();
+  }
+  queue_.push_back(std::move(request));
+}
+
+void HttpUrlTrigger::loop() {
+  if (connection_ != nullptr) {
+    if (millis() - startedMs_ >= timeoutMs_) finish(0, "timeout");
+    return;
+  }
+  if (next_.valid) {
+    const SwitchSequencer::Step step = next_;
+    next_ = SwitchSequencer::Step();
+    start(step);
+    return;
+  }
+  if (queue_.empty()) return;
+  const Request request = queue_.front();
+  queue_.pop_front();
+  inSwitch_ = request.isSwitch;
+  if (request.isSwitch) {
+    start(sequencer_.begin(request.job));
+  } else {
+    SwitchSequencer::Step step;
+    step.valid = true;
+    step.url = request.url;
+    step.origin = request.origin;
+    start(step);
+  }
+}
+
+void HttpUrlTrigger::start(const SwitchSequencer::Step& step) {
+  current_ = step;
+  startedMs_ = millis();
+
+  if (!network_.isConnected()) {
+    finish(0, "network not connected");
+    return;
+  }
+  std::string error;
+  if (!parseHttpUrl(current_.url, target_, error)) {
+    finish(0, "invalid URL");
+    return;
+  }
+
+  const std::string address = "tcp://" + target_.host + ":" + std::to_string(target_.port);
+  connection_ = mg_connect(&manager_, address.c_str(), &HttpUrlTrigger::onEvent, this);
+  if (connection_ == nullptr) finish(0, "connect failed");
+}
+
+void HttpUrlTrigger::onEvent(mg_connection* connection, int event, void* eventData) {
+  static_cast<HttpUrlTrigger*>(connection->fn_data)->handleEvent(connection, event, eventData);
+}
+
+void HttpUrlTrigger::handleEvent(mg_connection* connection, int event, void* eventData) {
+  if (connection != connection_) return;
+
+  switch (event) {
+    case MG_EV_CONNECT:
+      if (target_.port == 80) {
+        mg_printf(connection,
+                  "GET %s HTTP/1.1\r\nHost: %s\r\nUser-Agent: Bumblebee/" BUMBLEBEE_VERSION
+                  "\r\nConnection: close\r\n\r\n",
+                  target_.path.c_str(), target_.host.c_str());
+      } else {
+        mg_printf(connection,
+                  "GET %s HTTP/1.1\r\nHost: %s:%u\r\nUser-Agent: Bumblebee/" BUMBLEBEE_VERSION
+                  "\r\nConnection: close\r\n\r\n",
+                  target_.path.c_str(), target_.host.c_str(), static_cast<unsigned>(target_.port));
+      }
+      break;
+
+    case MG_EV_READ: {
+      // Only the status line matters, so the body is never buffered.
+      const int length = mg_http_get_request_len(connection->recv.buf, connection->recv.len);
+      if (length < 0) {
+        finish(0, "invalid HTTP response");
+      } else if (length > 0) {
+        mg_http_message response;
+        if (mg_http_parse(reinterpret_cast<const char*>(connection->recv.buf), connection->recv.len, &response) < 0) {
+          finish(0, "invalid HTTP response");
+        } else {
+          finish(mg_http_status(&response), nullptr);
+        }
+      }
+      break;
+    }
+
+    case MG_EV_ERROR:
+      finish(0, static_cast<const char*>(eventData));
+      break;
+
+    case MG_EV_CLOSE:
+      connection_ = nullptr;
+      finish(0, "connection closed before response");
+      break;
+
+    default:
+      break;
+  }
+}
+
+void HttpUrlTrigger::finish(int httpCode, const char* error) {
+  if (connection_ != nullptr) {
+    connection_->is_closing = 1;
+    connection_ = nullptr;
+  }
+
+  last_.sequence++;
+  last_.url = current_.url;
+  last_.origin = current_.origin;
+  last_.httpCode = error == nullptr ? httpCode : 0;
+  last_.error = error == nullptr ? "" : error;
+  last_.atUptimeS = millis() / 1000;
+  last_.durationMs = millis() - startedMs_;
+  if (!current_.origin.manual()) history_.record(last_);
+  const char* kind = current_.origin.off ? "OFF " : "";
+  if (error == nullptr) {
+    BB_LOG("Fired %s%s -> HTTP %d (%lu ms)", kind, current_.url.c_str(), httpCode,
+           static_cast<unsigned long>(last_.durationMs));
+  } else {
+    BB_LOG("Firing %s%s failed: %s", kind, current_.url.c_str(), error);
+  }
+
+  if (!inSwitch_) return;
+  next_ = sequencer_.finished(last_.ok());
+  if (next_.valid) return;
+  inSwitch_ = false;
+  if (sequencer_.onSkipped()) recordSkippedOn();
+}
+
+void HttpUrlTrigger::recordSkippedOn() {
+  const SwitchJob& job = sequencer_.job();
+  FireResult skipped;
+  skipped.sequence = last_.sequence;
+  skipped.url = job.onUrl;
+  skipped.origin = FireOrigin{job.rule, job.slice, false};
+  skipped.error = "skipped, OFF of #" + std::to_string(sequencer_.offRule() + 1) + " failed";
+  skipped.atUptimeS = millis() / 1000;
+  history_.record(skipped);
+  BB_LOG("Not firing %s: OFF of rule %d failed", job.onUrl.c_str(), sequencer_.offRule() + 1);
+}
+
+}  // namespace bumblebee

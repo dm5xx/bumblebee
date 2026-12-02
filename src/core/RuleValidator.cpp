@@ -1,0 +1,106 @@
+#include "core/RuleValidator.h"
+
+#include <algorithm>
+
+#include "core/BandPlan.h"
+#include "core/FrequencyFormat.h"
+#include "core/HttpUrl.h"
+
+namespace bumblebee {
+
+bool isValidHttpUrl(const std::string& url, std::string& error) {
+  if (url.size() > kMaxUrlLength) {
+    error = "URL is longer than " + std::to_string(kMaxUrlLength) + " characters";
+    return false;
+  }
+  HttpUrl parsed;
+  return parseHttpUrl(url, parsed, error);
+}
+
+bool isValidAntennaName(const std::string& name) {
+  if (name.size() > kMaxAntennaLength) return false;
+  for (const char c : name) {
+    const bool ok = (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '_' || c == '-';
+    if (!ok) return false;
+  }
+  return true;
+}
+
+namespace {
+
+bool isValidRuleUrl(const std::string& url, const PlaceholderList& placeholders, std::string& error) {
+  if (url.empty()) return true;
+  if (url.size() > kMaxRuleUrlLength) {
+    error = "longer than " + std::to_string(kMaxRuleUrlLength) + " characters";
+    return false;
+  }
+  std::string expanded;
+  if (!expandPlaceholders(url, placeholders, expanded, error)) return false;
+  if (expanded.size() > kMaxUrlLength) {
+    error = "longer than " + std::to_string(kMaxUrlLength) + " characters with placeholders replaced";
+    return false;
+  }
+  return isValidHttpUrl(expanded, error);
+}
+
+}  // namespace
+
+bool validateRules(const RuleList& rules, std::string& error, bool bandsOnly, const PlaceholderList& placeholders) {
+  if (rules.size() > kMaxRules) {
+    error = "At most " + std::to_string(kMaxRules) + " rules are allowed";
+    return false;
+  }
+
+  for (size_t i = 0; i < rules.size(); ++i) {
+    const Rule& rule = rules[i];
+    const std::string prefix = "Rule " + std::to_string(i + 1) + ": ";
+    if (rule.minHz >= rule.maxHz) {
+      error = prefix + "'from' must be lower than 'to'";
+      return false;
+    }
+    if ((rule.sliceMask & ~kAllSlicesMask) != 0) {
+      error = prefix + "unknown slice";
+      return false;
+    }
+    if (!isValidAntennaName(rule.rxAntenna) || !isValidAntennaName(rule.txAntenna)) {
+      error = prefix + "invalid antenna name";
+      return false;
+    }
+    std::string urlError;
+    if (!isValidRuleUrl(rule.url, placeholders, urlError)) {
+      error = prefix + "ON URL: " + urlError;
+      return false;
+    }
+    if (!isValidRuleUrl(rule.offUrl, placeholders, urlError)) {
+      error = prefix + "OFF URL: " + urlError;
+      return false;
+    }
+    if (bandsOnly) {
+      const Band* band = findBand(rule.minHz);
+      if (band == nullptr || band->minHz != rule.minHz || band->maxHz != rule.maxHz) {
+        error = prefix + "choose a band";
+        return false;
+      }
+    }
+  }
+
+  // Ranges may overlap only for rules that share no slice.
+  std::vector<size_t> order(rules.size());
+  for (size_t i = 0; i < order.size(); ++i) order[i] = i;
+  std::sort(order.begin(), order.end(), [&rules](size_t a, size_t b) { return rules[a].minHz < rules[b].minHz; });
+
+  for (size_t i = 0; i < order.size(); ++i) {
+    const Rule& previous = rules[order[i]];
+    for (size_t j = i + 1; j < order.size() && rules[order[j]].minHz <= previous.maxHz; ++j) {
+      const Rule& current = rules[order[j]];
+      if ((previous.sliceMask & current.sliceMask) == 0) continue;
+      error = "Rule " + std::to_string(order[i] + 1) + " (" + formatMHz(previous.minHz) + " - " +
+              formatMHz(previous.maxHz) + ") overlaps rule " + std::to_string(order[j] + 1) + " (" +
+              formatMHz(current.minHz) + " - " + formatMHz(current.maxHz) + ") for the same slice";
+      return false;
+    }
+  }
+  return true;
+}
+
+}  // namespace bumblebee

@@ -1,0 +1,10 @@
+# Honoured by ripgrep (Grep/Glob tools) even without git: keeps vendored, generated and binary folders out of searches.
+lib/mongoose/
+.pio/
+web-tests/node_modules/
+web-tests/test-results/
+web-tests/playwright-report/
+src/web/IndexHtml.h
+design/
+compile_commands.json
+.serena/

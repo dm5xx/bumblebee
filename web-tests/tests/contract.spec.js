@@ -1,0 +1,256 @@
+// Contract tests: the mocks used by every other spec must match the real firmware.
+// The firmware sources (C++) are parsed by mock/firmware.js; a changed JSON field, route, limit, band or serial
+// command makes one of these tests fail until the mocks (mock/*.js) and, if needed, the UI are updated.
+const fs = require('fs');
+const path = require('path');
+const { test, expect, openTab, fw, ruleRows } = require('./fixtures');
+const { makeDevice } = require('../mock/device');
+const { defaultSerialInfo, serialReboots } = require('../mock/serialInfo');
+const installSerial = require('../mock/serial');
+
+const root = path.resolve(__dirname, '../..');
+const indexHtml = fs.readFileSync(path.join(root, 'web/index.html'), 'utf8');
+const serialHtml = fs.readFileSync(path.join(root, 'tools/serial-config.html'), 'utf8');
+
+// Flat set of field names used in a mock payload. Keys of "urls" are URLs (data), so only their values count.
+function fields(value, out = new Set()) {
+  if (Array.isArray(value)) value.forEach(v => fields(v, out));
+  else if (value && typeof value === 'object') {
+    for (const [key, v] of Object.entries(value)) {
+      out.add(key);
+      if (key === 'urls') Object.values(v).forEach(x => fields(x, out));
+      else fields(v, out);
+    }
+  }
+  return out;
+}
+const sorted = set => [...set].sort();
+const sameFields = (actual, expected, what) => expect(sorted(actual), what + ' (mock vs firmware)').toEqual([...expected].sort());
+
+// A device whose every collection has an entry, so all nested field names show up.
+function fullDevice() {
+  const dev = makeDevice();
+  const fire = dev.makeFire();
+  dev.fires.recent = [fire];
+  dev.fires.urls = { [fire.url]: fire };
+  return dev;
+}
+const get = (dev, p) => { const r = dev.respond(p, 'GET'); expect(r, p).not.toBeNull(); expect(r.status).toBe(200); return r.json; };
+
+test.describe('responses: mock vs firmware JSON', () => {
+  test('GET /api/state (also the WebSocket message)', () => {
+    sameFields(fields(get(fullDevice(), '/api/state')), fw.response.state, 'state');
+  });
+  test('GET /api/rules', () => sameFields(fields(get(fullDevice(), '/api/rules')), fw.response.rules, 'rules'));
+  test('GET /api/fires', () => sameFields(fields(get(fullDevice(), '/api/fires')), fw.response.fires, 'fires'));
+  test('GET /api/connection', () => sameFields(fields(get(fullDevice(), '/api/connection')), fw.response.connection, 'connection'));
+  test('GET /api/settings', () => sameFields(fields(get(fullDevice(), '/api/settings')), fw.response.settings, 'settings'));
+  test('GET /api/backup', () => sameFields(fields(get(fullDevice(), '/api/backup')), fw.response.backup, 'backup'));
+
+  test('POST answers {ok, reboot}; errors answer {ok:false, error}', () => {
+    const dev = fullDevice();
+    sameFields(fields(dev.respond('/api/reboot', 'POST', {}).json), fw.response.ok, 'ok reply');
+    const err = dev.respond('/api/factory-reset', 'POST', {});
+    expect(err.status).toBe(400);
+    expect(err.json).toEqual({ ok: false, error: expect.any(String) });
+  });
+
+  test('rebooting endpoints say so', () => {
+    const dev = fullDevice();
+    expect(dev.respond('/api/network', 'POST', {}).json.reboot).toBe(true);
+    expect(dev.respond('/api/reboot', 'POST', {}).json.reboot).toBe(true);
+    expect(dev.respond('/api/factory-reset', 'POST', { confirm: fw.factoryResetWord }).json.reboot).toBe(true);
+    expect(dev.respond('/api/rules', 'POST', { rules: [] }).json.reboot).toBe(false);
+  });
+
+  test('field types of the live state match what the page reads', () => {
+    const s = get(fullDevice(), '/api/state');
+    expect(typeof s.uptimeS).toBe('number');
+    expect(typeof s.radio.ptt).toBe('boolean');
+    expect(typeof s.radio.rxAntennas).toBe('string');
+    for (const sl of s.radio.slices) {
+      expect(typeof sl.name).toBe('string');
+      expect(sl.name).toHaveLength(1);
+      expect(typeof sl.frequencyHz).toBe('number');
+      expect(Number.isInteger(sl.activeRule)).toBe(true);
+    }
+    expect(typeof s.lastFire.slice).toBe('string');
+  });
+});
+
+test.describe('routes, limits and constants', () => {
+  test('the mock implements exactly the routes of the firmware', () => {
+    expect(makeDevice().routes).toEqual(fw.routes);
+  });
+
+  test('every API path the pages call exists in the firmware', () => {
+    const firmwarePaths = new Set(fw.routes.map(r => r.split(' ')[1]));
+    const called = new Set([...indexHtml.matchAll(/'(\/api\/[\w-]+)'/g)].map(m => m[1]));
+    expect(called.size).toBeGreaterThan(5);
+    for (const p of called) expect(firmwarePaths, p + ' is called by web/index.html').toContain(p);
+  });
+
+  test('every firmware API path is used by the page (no dead endpoints)', () => {
+    const called = new Set([...indexHtml.matchAll(/'(\/api\/[\w-]+)'/g)].map(m => m[1]));
+    for (const r of fw.routes) expect(called, r + ' is never called by web/index.html').toContain(r.split(' ')[1]);
+  });
+
+  test('limits and band plan are the firmware ones', () => {
+    const rules = get(makeDevice(), '/api/rules');
+    expect(rules.maxRules).toBe(fw.limits.maxRules);
+    expect(rules.maxUrlLength).toBe(fw.limits.maxUrlLength);
+    expect(rules.maxExpandedUrlLength).toBe(fw.limits.maxExpandedUrlLength);
+    expect(rules.maxPlaceholders).toBe(fw.limits.maxPlaceholders);
+    expect(rules.maxPlaceholderName).toBe(fw.limits.maxPlaceholderName);
+    expect(rules.maxPlaceholderValue).toBe(fw.limits.maxPlaceholderValue);
+    expect(rules.sliceCount).toBe(fw.limits.sliceCount);
+    expect(rules.bands).toEqual(fw.bands);
+    expect(fw.bands.length).toBeGreaterThan(5);
+  });
+
+  test('rules in the mock carry the band the firmware would compute', () => {
+    const rules = get(makeDevice(), '/api/rules').rules;
+    expect(rules.map(r => r.band)).toEqual(['20m', '40m']);
+  });
+
+  test('the page does not hard-code a different slice count or band names', () => {
+    // UI derives slices from the device; guard against a hard-coded copy of the band plan.
+    for (const band of fw.bands) expect(indexHtml, band.name + ' hard-coded in web/index.html').not.toContain("'" + band.name + "'");
+  });
+});
+
+test.describe('backup', () => {
+  test('a downloaded backup restores cleanly (round trip)', () => {
+    const dev = fullDevice();
+    dev.rules.push({ minHz: 3500000, maxHz: 3800000, url: 'http://x/y', offUrl: '', sliceMask: 2, rxAnt: '', txAnt: '' });
+    const file = get(dev, '/api/backup');
+    expect(file.type).toBe(fw.backup.type);
+    expect(file.version).toBe(fw.backup.version);
+    const other = makeDevice();
+    const res = other.respond('/api/backup', 'POST', JSON.parse(JSON.stringify(file)));
+    expect(res.status).toBe(200);
+    expect(other.rules.map(r => r.minHz)).toEqual(dev.rules.map(r => r.minHz));
+  });
+
+  test('the device refuses files that are not its backup', () => {
+    const dev = makeDevice();
+    expect(dev.respond('/api/backup', 'POST', { rules: [] }).status).toBe(400);
+    expect(dev.respond('/api/backup', 'POST', { type: fw.backup.type, version: fw.backup.version + 1, rules: [] }).status).toBe(400);
+  });
+});
+
+test.describe('requests: what the UI sends vs what the firmware reads', () => {
+  const keysOf = obj => Object.keys(obj).sort();
+
+  test('POST /api/rules: body, rules and placeholders', async ({ app }) => {
+    const { page, dev } = app;
+    await openTab(page, 'rules');
+    await expect(ruleRows(page)).toHaveCount(2);
+    await page.locator('#save').click();
+    await expect(page.locator('#rulesMsg')).toHaveText('Rules saved');
+    const body = dev.lastBody('/api/rules');
+    expect(keysOf(body)).toEqual(['placeholders', 'rules']);
+    for (const rule of body.rules) expect(keysOf(rule), 'rule').toEqual(fw.request.rule);
+    for (const ph of body.placeholders) expect(keysOf(ph), 'placeholder').toEqual(fw.request.placeholder);
+    for (const rule of body.rules) {
+      expect(Number.isInteger(rule.minHz) && Number.isInteger(rule.maxHz) && Number.isInteger(rule.sliceMask)).toBe(true);
+      expect(typeof rule.url).toBe('string');
+    }
+  });
+
+  test('POST /api/connection', async ({ app }) => {
+    const { page, dev } = app;
+    await openTab(page, 'connect');
+    await expect(page.locator('#host')).toHaveValue(/./);
+    await page.locator('#saveConn').click();
+    await expect(page.locator('#connMsg')).toHaveText('Saved');
+    const body = dev.lastBody('/api/connection');
+    expect(keysOf(body)).toEqual(fw.request.connection);
+    expect(typeof body.port).toBe('number');
+  });
+
+  test('POST /api/network, /api/auth, /api/options', async ({ app }) => {
+    const { page, dev } = app;
+    await openTab(page, 'settings');
+    await expect(page.locator('#user')).toHaveValue(/./);
+    await page.locator('#saveNet').click();
+    await expect(page.locator('#netMsg')).toHaveClass(/ok/);
+    expect(keysOf(dev.lastBody('/api/network'))).toEqual(fw.request.network);
+    await page.locator('#saveAuth').click();
+    await expect(page.locator('#authMsg')).toHaveClass(/ok/);
+    expect(keysOf(dev.lastBody('/api/auth'))).toEqual(fw.request.auth);
+    await page.locator('#hsp').uncheck();
+    await expect(page.locator('#hspMsg')).toHaveClass(/ok/);
+    expect(keysOf(dev.lastBody('/api/options'))).toEqual(fw.request.options);
+    expect(typeof dev.lastBody('/api/options').hotSwitchProtect).toBe('boolean');
+  });
+
+  test('POST /api/fire and /api/factory-reset', async ({ app }) => {
+    const { page, dev } = app;
+    await openTab(page, 'rules');
+    await ruleRows(page).nth(0).locator('button.f').first().click();
+    await expect(page.locator('#rulesMsg')).toHaveClass(/ok/);
+    expect(keysOf(dev.lastBody('/api/fire'))).toEqual(fw.request.fire);
+
+    await openTab(page, 'settings');
+    page.once('dialog', d => d.accept(fw.factoryResetWord));
+    await page.locator('#reset').click();
+    await expect(page.locator('#sysMsg')).toHaveClass(/ok/);
+    expect(keysOf(dev.lastBody('/api/factory-reset'))).toEqual(fw.request.factoryReset);
+  });
+
+  test('the UI uses the HTTP methods the firmware registers', async ({ app }) => {
+    const { page, dev } = app;
+    await openTab(page, 'rules');
+    await openTab(page, 'connect');
+    await openTab(page, 'settings');
+    await page.locator('#hsp').uncheck();
+    await expect(page.locator('#hspMsg')).toHaveClass(/ok/);
+    const registered = new Set(fw.routes);
+    for (const c of dev.calls) expect(registered, `${c.method} ${c.path}`).toContain(`${c.method} ${c.path}`);
+  });
+});
+
+test.describe('serial: mock vs firmware', () => {
+  test('info line has the same fields as SerialConfigService::sendInfo', () => {
+    sameFields(fields(defaultSerialInfo), fw.response.serialInfo, 'serial info');
+  });
+
+  test('the page sends exactly the commands the firmware knows', () => {
+    const sent = new Set([...serialHtml.matchAll(/cmd: '(\w+)'/g)].map(m => m[1]));
+    expect(sorted(sent)).toEqual(fw.serialCommands);
+  });
+
+  test('every command that reboots is known to the mock', () => {
+    expect(Object.keys(serialReboots).sort()).toEqual(fw.serialCommands.filter(c => c !== 'get'));
+  });
+
+  test('commands carry the fields the firmware reads', async ({ page }) => {
+    await page.addInitScript(installSerial, { info: defaultSerialInfo, reboots: serialReboots });
+    await page.goto('/serial-config.html');
+    await page.locator('#connect').click();
+    await expect(page.locator('#portBadge')).toHaveText('connected');
+    await page.locator('#saveNet').click();
+    await expect(page.locator('#netMsg')).toHaveClass(/ok/);
+    await page.locator('#saveFlex').click();
+    await expect(page.locator('#flexMsg')).toHaveClass(/ok/);
+    await page.locator('#saveAuth').click();
+    await expect(page.locator('#authMsg')).toHaveClass(/ok/);
+    const sent = await page.evaluate(() => window.__serial.sent);
+    const body = name => { const { cmd, ...rest } = sent.find(c => c.cmd === name); return Object.keys(rest).sort(); };
+    expect(body('setNetwork')).toEqual(fw.request.serialNetwork);
+    expect(body('setFlex')).toEqual(fw.request.serialFlex);
+    expect(body('setAuth')).toEqual(fw.request.serialAuth);
+  });
+
+  test('the page understands the firmware reply format', async ({ page }) => {
+    // sendOk() -> {type:"ok", cmd, reboot}; sendError() -> {type:"error", message}
+    await page.addInitScript(installSerial, { info: defaultSerialInfo, reboots: serialReboots });
+    await page.goto('/serial-config.html');
+    await page.locator('#connect').click();
+    await expect(page.locator('#portBadge')).toHaveText('connected');
+    await page.evaluate(() => { window.__serial.fail = { setAuth: 'invalid user' }; });
+    await page.locator('#saveAuth').click();
+    await expect(page.locator('#authMsg')).toHaveText('invalid user');
+  });
+});

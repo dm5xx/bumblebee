@@ -1,0 +1,8 @@
+{
+  "name": "mongoose",
+  "version": "7.24.0",
+  "description": "Cesanta Mongoose networking library (mongoose.c/.h from tag 7.24)",
+  "license": "GPL-2.0-only",
+  "frameworks": "*",
+  "platforms": "*"
+}

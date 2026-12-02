@@ -1,0 +1,11 @@
+{
+  "permissions": {
+    "deny": [
+      "Read(./src/web/IndexHtml.h)",
+      "Read(./.pio/**)",
+      "Read(./web-tests/node_modules/**)",
+      "Read(./web-tests/test-results/**)",
+      "Read(./compile_commands.json)"
+    ]
+  }
+}

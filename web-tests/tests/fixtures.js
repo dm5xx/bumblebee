@@ -1,0 +1,38 @@
+const base = require('@playwright/test');
+const { makeDevice, fw } = require('../mock/device');
+
+exports.test = base.test.extend({
+  // Option {fn: dev => ...} run before the page loads, to customise the mock device. Use withDevice(fn).
+// (A bare function would be mistaken for a fixture by Playwright.)
+  deviceSetup: [null, { option: true }],
+  // Option: install a fake clock so timers (poll, reconnect, refresh) can be fast-forwarded.
+  useClock: [false, { option: true }],
+
+  dev: async ({ deviceSetup }, use) => {
+    const dev = makeDevice();
+    if (deviceSetup) deviceSetup.fn(dev);
+    await use(dev);
+  },
+
+  app: async ({ page, dev, useClock }, use) => {
+    const errors = [];
+    page.on('pageerror', e => errors.push(e.message));
+    if (useClock) await page.clock.install();
+    await dev.install(page);
+    await page.goto('/');
+    // Wait until the page has opened its WebSocket, so dev.push() reaches it.
+    if (dev.wsEnabled) await base.expect(page.locator('#live')).toHaveText('live');
+    await use({ page, dev, calls: dev.calls, errors });
+  },
+});
+exports.expect = base.expect;
+
+// Helpers shared by the specs.
+exports.openTab = (page, name) => page.locator(`nav button[data-tab="${name}"]`).click();
+exports.ruleRows = page => page.locator('#rules tr:has(input.num)');
+exports.hintOf = (page, i) => page.locator('#rules tr.hintrow').nth(i).locator('.hint');
+exports.phRows = page => page.locator('#phs tr:has(input)');
+exports.withDevice = fn => ({ deviceSetup: { fn } });
+exports.fw = fw;
+// Same formatting as the page: MHz with at least 3 decimals, e.g. 1810000 -> '1.810'.
+exports.fmtShort = hz => String(hz).padStart(7, '0').replace(/(\d{6})$/, '.$1').replace(/0{1,3}$/, '');

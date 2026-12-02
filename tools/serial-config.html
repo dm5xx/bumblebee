@@ -1,0 +1,291 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Bumblebee – Serial setup</title>
+<style>
+:root{--bg:#0f1012;--panel:#1a1c20;--field:#24272d;--line:#33373f;--text:#fff;--lime:#32cd32;--orange:#ffb347;--gray:#808080;--bad:#ff6b6b}
+*{box-sizing:border-box}
+body{margin:0;font-family:system-ui,Segoe UI,Roboto,sans-serif;background:var(--bg);color:var(--text)}
+header{padding:14px 20px;background:var(--panel);border-bottom:2px solid var(--lime);display:flex;gap:16px;align-items:center;flex-wrap:wrap}
+header h1{margin:0;font-size:20px;color:var(--lime)}
+main{max-width:760px;margin:0 auto;padding:20px}
+.card{background:var(--panel);border:1px solid var(--line);border-radius:8px;padding:16px;margin-bottom:16px}
+.card h2{margin:0 0 12px;font-size:15px;font-weight:600}
+.form{display:grid;grid-template-columns:140px 1fr;gap:8px 12px;align-items:center}
+input{width:100%;background:var(--field);border:1px solid var(--line);color:var(--text);padding:7px 8px;border-radius:5px;font-size:14px}
+input:focus{outline:none;border-color:var(--orange)}
+button{background:var(--field);border:1px solid var(--line);color:var(--text);padding:8px 16px;border-radius:5px;cursor:pointer;font-size:14px}
+button{transition:background .15s,border-color .15s,filter .15s,transform .05s}
+button:hover:not(:disabled){border-color:var(--orange);filter:brightness(1.2)}
+button:active:not(:disabled){transform:translateY(1px)}
+button.primary{background:var(--lime);border-color:var(--lime);color:#0f1012;font-weight:600}
+button.primary:hover:not(:disabled){border-color:var(--lime);filter:brightness(1.12)}
+button:disabled{opacity:.4;cursor:default}
+.row{display:flex;gap:8px;margin-top:12px;flex-wrap:wrap;align-items:center}
+.badge{display:inline-block;padding:2px 10px;border-radius:12px;font-size:13px;font-weight:600;border:1px solid var(--orange);color:var(--orange)}
+.badge.ok{border-color:var(--lime);color:var(--lime)}
+.badge.bad,.badge.idle{border-color:var(--gray);color:var(--gray)}
+.msg{min-height:20px;margin-top:8px;font-size:14px}
+.msg.ok{color:var(--lime)} .msg.bad{color:var(--bad)}
+table{width:100%;border-collapse:collapse}
+td{padding:5px 6px;border-bottom:1px solid var(--line)}
+td:first-child{opacity:.75;width:160px}
+a{color:var(--lime)}
+pre{background:var(--field);border:1px solid var(--line);border-radius:5px;padding:8px;height:200px;overflow:auto;font-size:12px;margin:0;white-space:pre-wrap}
+.hidden{display:none}
+.check{display:flex;gap:8px;align-items:center}
+.check input{width:auto}
+input:disabled{opacity:.4}
+</style>
+</head>
+<body>
+<header>
+  <h1>Bumblebee serial setup</h1>
+  <button class="primary" id="connect">Connect via COM port</button>
+  <span class="badge idle" id="portBadge">not connected</span>
+</header>
+<main>
+  <div class="card hidden" id="unsupported">
+    This page needs the Web Serial API. Open it in Google Chrome or Microsoft Edge on a desktop computer.
+  </div>
+
+  <div class="card">
+    <h2>Device</h2>
+    <table><tbody id="info"><tr><td>Status</td><td>Connect the Bumblebee via USB and press "Connect via COM port".</td></tr></tbody></table>
+    <div class="row" id="openRow"></div>
+  </div>
+
+  <div class="card">
+    <h2>Network (Ethernet)</h2>
+    <div class="form">
+      <label for="dhcp">DHCP</label><label class="check"><input id="dhcp" type="checkbox" checked> get the address automatically</label>
+      <label for="ip">IP address</label><input id="ip" class="static" placeholder="e.g. 192.168.97.158">
+      <label for="subnet">Subnet mask</label><input id="subnet" class="static" placeholder="e.g. 255.255.255.0">
+      <label for="gateway">Gateway</label><input id="gateway" class="static" placeholder="e.g. 192.168.97.40">
+      <label for="dns">DNS server</label><input id="dns" class="static" placeholder="empty = gateway">
+    </div>
+    <div class="row"><button class="primary" id="saveNet" disabled>Save &amp; reboot</button></div>
+    <div class="msg" id="netMsg"></div>
+  </div>
+
+  <div class="card">
+    <h2>FlexRadio</h2>
+    <div class="form">
+      <label for="flexHost">IP address</label><input id="flexHost" placeholder="e.g. 192.168.0.118 (empty = disabled)">
+      <label for="flexPort">Port</label><input id="flexPort" type="number" min="1" max="65535" value="4992">
+    </div>
+    <div class="row"><button class="primary" id="saveFlex" disabled>Save &amp; connect</button></div>
+    <div class="msg" id="flexMsg"></div>
+  </div>
+
+  <div class="card">
+    <h2>Web login</h2>
+    <div class="form">
+      <label for="user">User</label><input id="user" maxlength="32">
+      <label for="authPass">New password</label><input id="authPass" type="password" maxlength="64">
+    </div>
+    <div class="row"><button class="primary" id="saveAuth" disabled>Save</button><button id="reboot" disabled>Reboot</button><button id="reset" disabled>Factory reset</button></div>
+    <div class="msg" id="authMsg"></div>
+  </div>
+
+  <div class="card">
+    <h2>Log</h2>
+    <pre id="log"></pre>
+  </div>
+</main>
+<script>
+const $ = id => document.getElementById(id);
+let port = null, writer = null, reader = null, readDone = null, closing = false, infoTimer = null, pending = null;
+
+function log(text) {
+  const el = $('log');
+  el.textContent += text + '\n';
+  if (el.textContent.length > 20000) el.textContent = el.textContent.slice(-15000);
+  el.scrollTop = el.scrollHeight;
+}
+function showMsg(id, text, ok) { const el = $(id); el.textContent = text; el.className = 'msg ' + (ok ? 'ok' : 'bad'); }
+function setControls(enabled) { ['saveNet', 'saveFlex', 'saveAuth', 'reboot', 'reset'].forEach(id => $(id).disabled = !enabled); }
+const syncDhcp = () => document.querySelectorAll('.static').forEach(e => e.disabled = $('dhcp').checked);
+$('dhcp').addEventListener('change', syncDhcp);
+syncDhcp();
+let formFilled = false;
+function setBadge(text, cls) { const b = $('portBadge'); b.textContent = text; b.className = 'badge ' + (cls || ''); }
+
+async function send(obj) {
+  if (!writer) throw new Error('Not connected');
+  await writer.write(new TextEncoder().encode(JSON.stringify(obj) + '\n'));
+}
+// Sends a command and resolves with the next "ok"/"error" reply.
+function command(obj) {
+  return new Promise((resolve, reject) => {
+    pending = {resolve, reject, timer: setTimeout(() => { pending = null; reject(new Error('No reply from Bumblebee')); }, 4000)};
+    send(obj).catch(e => { clearTimeout(pending.timer); pending = null; reject(e); });
+  });
+}
+
+function showInfo(d) {
+  const c = d.netConfig;
+  const rows = [['Firmware', d.version], ['Hostname', d.hostname + '.local'], ['Network', d.network + (d.link ? ', ' + d.link : '')],
+    ['Address mode', c.dhcp ? 'DHCP' : 'static'], ['IP address', d.ip || '-'], ['DNS server', d.dnsServer || '-'], ['MAC address', d.mac || '-'],
+    ['FlexRadio', d.flex.host ? d.flex.host + ':' + d.flex.port : 'not configured'], ['Web user', d.authUser]];
+  $('info').replaceChildren(...rows.map(([k, v]) => {
+    const tr = document.createElement('tr');
+    const a = document.createElement('td'); a.textContent = k;
+    const b = document.createElement('td'); b.textContent = v;
+    tr.append(a, b);
+    return tr;
+  }));
+  // Fill the forms once per connection so the periodic info does not overwrite what is being typed.
+  if (!formFilled) {
+    formFilled = true;
+    $('dhcp').checked = c.dhcp;
+    $('ip').value = c.ip; $('subnet').value = c.subnet; $('gateway').value = c.gateway; $('dns').value = c.dns;
+    $('flexHost').value = d.flex.host; $('flexPort').value = d.flex.port;
+    $('user').value = d.authUser;
+    syncDhcp();
+  }
+
+  const row = $('openRow');
+  row.replaceChildren();
+  if (d.network === 'connected' && d.ip) {
+    for (const url of ['http://' + d.ip + '/', 'http://' + d.hostname + '.local/']) {
+      const link = document.createElement('a'); link.href = url; link.target = '_blank'; link.textContent = 'Open ' + url;
+      row.append(link);
+    }
+  } else if (d.network === 'no link') {
+    row.textContent = 'No Ethernet link. Check the network cable.';
+  } else {
+    row.textContent = c.dhcp ? 'Waiting for an address from DHCP...' : 'Waiting for the network...';
+  }
+}
+
+function handleLine(line) {
+  line = line.trim();
+  if (!line) return;
+  if (line[0] !== '{') { log(line); return; }
+  let msg;
+  try { msg = JSON.parse(line); } catch (e) { log(line); return; }
+
+  if (msg.type === 'info') {
+    showInfo(msg);
+    setControls(true);
+    setBadge('connected', 'ok');
+  } else if ((msg.type === 'ok' || msg.type === 'error') && pending) {
+    clearTimeout(pending.timer);
+    const p = pending; pending = null;
+    msg.type === 'ok' ? p.resolve(msg) : p.reject(new Error(msg.message));
+  } else if (msg.type === 'error') {
+    log('Error: ' + msg.message);
+  }
+}
+
+async function readLoop() {
+  const decoder = new TextDecoder();
+  let buffer = '';
+  while (port && port.readable && !closing) {
+    reader = port.readable.getReader();
+    try {
+      for (;;) {
+        const {value, done} = await reader.read();
+        if (done) break;
+        buffer += decoder.decode(value, {stream: true});
+        let nl;
+        while ((nl = buffer.indexOf('\n')) >= 0) {
+          handleLine(buffer.slice(0, nl));
+          buffer = buffer.slice(nl + 1);
+        }
+        if (buffer.length > 4096) buffer = '';
+      }
+    } catch (e) {
+      if (!closing) log('Serial read error: ' + e.message);
+    } finally {
+      reader.releaseLock();
+      reader = null;
+    }
+  }
+}
+
+async function disconnect(reason) {
+  if (closing) return;
+  closing = true;
+  clearInterval(infoTimer);
+  setControls(false);
+  // The port only closes once the read loop has released its reader and the writer lock is gone.
+  try { if (reader) await reader.cancel(); } catch (e) {}
+  try { await readDone; } catch (e) {}
+  try { if (writer) { await writer.close(); } } catch (e) {}
+  try { if (writer) writer.releaseLock(); } catch (e) {}
+  writer = null;
+  try { if (port) await port.close(); } catch (e) { log('Closing port failed: ' + e.message); }
+  port = null;
+  closing = false;
+  formFilled = false;
+  setBadge(reason || 'not connected', 'idle');
+  $('connect').textContent = 'Connect via COM port';
+  log('COM port released');
+}
+
+$('connect').addEventListener('click', async () => {
+  if (port) { await disconnect(); return; }
+  try {
+    port = await navigator.serial.requestPort();
+    await port.open({baudRate: 115200});
+    // DTR/RTS low keeps an auto-reset circuit on the USB serial adapter from resetting or entering the bootloader.
+    try { await port.setSignals({dataTerminalReady: false, requestToSend: false}); } catch (e) {}
+    writer = port.writable.getWriter();
+    $('connect').textContent = 'Disconnect';
+    setBadge('waiting for Bumblebee...');
+    readDone = readLoop();
+    readDone.then(() => { if (port && !closing) disconnect('connection lost'); });
+    const ask = () => send({cmd: 'get'}).catch(() => {});
+    setTimeout(ask, 300);
+    infoTimer = setInterval(ask, 3000);
+  } catch (e) {
+    log('Cannot open port: ' + e.message);
+    await disconnect('error');
+  }
+});
+
+$('saveNet').addEventListener('click', async () => {
+  try {
+    await command({cmd: 'setNetwork', dhcp: $('dhcp').checked, ip: $('ip').value, subnet: $('subnet').value,
+      gateway: $('gateway').value, dns: $('dns').value});
+    showMsg('netMsg', 'Saved. Bumblebee reboots, the link to the web UI appears above.', true);
+    setBadge('rebooting...');
+    formFilled = false;
+  } catch (e) { showMsg('netMsg', e.message, false); }
+});
+$('saveFlex').addEventListener('click', async () => {
+  try {
+    await command({cmd: 'setFlex', host: $('flexHost').value.trim(), port: Number($('flexPort').value)});
+    showMsg('flexMsg', 'Saved. Bumblebee connects to the radio.', true);
+  } catch (e) { showMsg('flexMsg', e.message, false); }
+});
+$('saveAuth').addEventListener('click', async () => {
+  try {
+    await command({cmd: 'setAuth', user: $('user').value, password: $('authPass').value});
+    showMsg('authMsg', 'Login saved.', true);
+  } catch (e) { showMsg('authMsg', e.message, false); }
+});
+$('reboot').addEventListener('click', async () => {
+  try { await command({cmd: 'reboot'}); showMsg('authMsg', 'Rebooting...', true); }
+  catch (e) { showMsg('authMsg', e.message, false); }
+});
+
+$('reset').addEventListener('click', async () => {
+  if (prompt('Factory reset deletes network settings, login, radio address and all rules.\nType RESET to confirm.') !== 'RESET') return;
+  try { await command({cmd: 'factoryReset'}); showMsg('authMsg', 'Resetting. Bumblebee restarts with DHCP; login admin / bumblebee.', true); formFilled = false; }
+  catch (e) { showMsg('authMsg', e.message, false); }
+});
+
+if (!('serial' in navigator)) {
+  $('unsupported').classList.remove('hidden');
+  $('connect').disabled = true;
+} else {
+  navigator.serial.addEventListener('disconnect', e => { if (e.target === port) disconnect('USB unplugged'); });
+}
+</script>
+</body>
+</html>
