@@ -4,7 +4,7 @@
 
 #include "util/Log.h"
 
-namespace bumblebee {
+namespace bumblebxx {
 
 namespace {
 
@@ -55,4 +55,4 @@ void HealthMonitor::loop() {
   }
 }
 
-}  // namespace bumblebee
+}  // namespace bumblebxx

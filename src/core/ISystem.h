@@ -3,7 +3,7 @@
 #include <cstdint>
 #include <string>
 
-namespace bumblebee {
+namespace bumblebxx {
 
 enum class NetworkState { NoLink, WaitingForAddress, Connected };
 
@@ -26,4 +26,4 @@ class ISystemControl {
   virtual void scheduleReboot(uint32_t delayMs) = 0;
 };
 
-}  // namespace bumblebee
+}  // namespace bumblebxx

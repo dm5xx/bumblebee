@@ -5,7 +5,7 @@
 
 #include "util/Log.h"
 
-namespace bumblebee {
+namespace bumblebxx {
 
 namespace {
 
@@ -24,8 +24,10 @@ IPAddress toAddress(const String& text) {
 }  // namespace
 
 void EthernetManager::begin() {
+  // WiFi is never started, so this is a no-op that keeps it off. Bluetooth: do not call btStop() or
+  // any other bt* function here; linking esp32-hal-bt.c makes btInUse() true, and initArduino() then
+  // keeps the BT controller memory instead of returning it to the heap.
   WiFi.mode(WIFI_OFF);
-  btStop();
 
   // The hostname can only be set once the interface exists, i.e. on ETH_START.
   WiFi.onEvent(
@@ -102,4 +104,4 @@ std::string EthernetManager::dnsServer() const {
   return static_cast<uint32_t>(dns) == 0 ? "" : dns.toString().c_str();
 }
 
-}  // namespace bumblebee
+}  // namespace bumblebxx

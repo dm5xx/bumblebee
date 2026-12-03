@@ -6,7 +6,7 @@
 #include "core/FrequencyFormat.h"
 #include "core/HttpUrl.h"
 
-namespace bumblebee {
+namespace bumblebxx {
 
 bool isValidHttpUrl(const std::string& url, std::string& error) {
   if (url.size() > kMaxUrlLength) {
@@ -45,7 +45,8 @@ bool isValidRuleUrl(const std::string& url, const PlaceholderList& placeholders,
 
 }  // namespace
 
-bool validateRules(const RuleList& rules, std::string& error, bool bandsOnly, const PlaceholderList& placeholders) {
+bool validateRules(const RuleList& rules, std::string& error, ChannelMask bandOnlyChannels,
+                   const PlaceholderList& placeholders, ChannelMask allowedChannels) {
   if (rules.size() > kMaxRules) {
     error = "At most " + std::to_string(kMaxRules) + " rules are allowed";
     return false;
@@ -58,8 +59,8 @@ bool validateRules(const RuleList& rules, std::string& error, bool bandsOnly, co
       error = prefix + "'from' must be lower than 'to'";
       return false;
     }
-    if ((rule.sliceMask & ~kAllSlicesMask) != 0) {
-      error = prefix + "unknown slice";
+    if ((rule.channelMask & ~(kAllChannelsMask & allowedChannels)) != 0) {
+      error = prefix + "slice or VFO not available for the active source";
       return false;
     }
     if (!isValidAntennaName(rule.rxAntenna) || !isValidAntennaName(rule.txAntenna)) {
@@ -75,7 +76,7 @@ bool validateRules(const RuleList& rules, std::string& error, bool bandsOnly, co
       error = prefix + "OFF URL: " + urlError;
       return false;
     }
-    if (bandsOnly) {
+    if ((rule.channelMask & bandOnlyChannels) != 0) {
       const Band* band = findBand(rule.minHz);
       if (band == nullptr || band->minHz != rule.minHz || band->maxHz != rule.maxHz) {
         error = prefix + "choose a band";
@@ -84,7 +85,7 @@ bool validateRules(const RuleList& rules, std::string& error, bool bandsOnly, co
     }
   }
 
-  // Ranges may overlap only for rules that share no slice.
+  // Ranges may overlap only for rules that share no channel.
   std::vector<size_t> order(rules.size());
   for (size_t i = 0; i < order.size(); ++i) order[i] = i;
   std::sort(order.begin(), order.end(), [&rules](size_t a, size_t b) { return rules[a].minHz < rules[b].minHz; });
@@ -93,7 +94,7 @@ bool validateRules(const RuleList& rules, std::string& error, bool bandsOnly, co
     const Rule& previous = rules[order[i]];
     for (size_t j = i + 1; j < order.size() && rules[order[j]].minHz <= previous.maxHz; ++j) {
       const Rule& current = rules[order[j]];
-      if ((previous.sliceMask & current.sliceMask) == 0) continue;
+      if ((previous.channelMask & current.channelMask) == 0) continue;
       error = "Rule " + std::to_string(order[i] + 1) + " (" + formatMHz(previous.minHz) + " - " +
               formatMHz(previous.maxHz) + ") overlaps rule " + std::to_string(order[j] + 1) + " (" +
               formatMHz(current.minHz) + " - " + formatMHz(current.maxHz) + ") for the same slice";
@@ -103,4 +104,4 @@ bool validateRules(const RuleList& rules, std::string& error, bool bandsOnly, co
   return true;
 }
 
-}  // namespace bumblebee
+}  // namespace bumblebxx

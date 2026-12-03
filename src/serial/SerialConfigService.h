@@ -8,7 +8,7 @@
 #include "core/INetworkEndpoint.h"
 #include "core/ISystem.h"
 
-namespace bumblebee {
+namespace bumblebxx {
 
 // Line based JSON protocol on the USB serial port, used by tools/serial-config.html.
 //   {"cmd":"get"}
@@ -49,4 +49,4 @@ class SerialConfigService {
   bool overflow_ = false;
 };
 
-}  // namespace bumblebee
+}  // namespace bumblebxx

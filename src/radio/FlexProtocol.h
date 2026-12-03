@@ -14,7 +14,7 @@
 //   M<code>|<text>                   message
 // All functions work on views into the caller's line buffer and never allocate,
 // except parseKeyValues, which copies into the InfoList.
-namespace bumblebee {
+namespace bumblebxx {
 namespace flex {
 
 enum class LineType { Version, Handle, Response, Status, Message, Unknown };
@@ -70,4 +70,4 @@ bool parseInterlockStatus(std::string_view body, bool& transmitting);
 void parseKeyValues(std::string_view text, char separator, InfoList& out);
 
 }  // namespace flex
-}  // namespace bumblebee
+}  // namespace bumblebxx

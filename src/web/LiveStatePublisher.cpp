@@ -2,7 +2,7 @@
 
 #include <Arduino.h>
 
-namespace bumblebee {
+namespace bumblebxx {
 
 LiveStatePublisher::LiveStatePublisher(mg_mgr& manager, const StateJsonBuilder& state, uint32_t intervalMs)
     : manager_(manager), state_(state), intervalMs_(intervalMs) {}
@@ -47,4 +47,4 @@ void LiveStatePublisher::loop() {
   }
 }
 
-}  // namespace bumblebee
+}  // namespace bumblebxx

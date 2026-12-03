@@ -5,7 +5,7 @@
 #include "config/Settings.h"
 #include "core/ISystem.h"
 
-namespace bumblebee {
+namespace bumblebxx {
 
 // Wired Ethernet of the WT32-ETH01 (LAN8720 PHY) with DHCP or a static address.
 // WiFi and Bluetooth stay off.
@@ -34,4 +34,4 @@ class EthernetManager : public INetworkStatus {
   uint32_t lastPollMs_ = 0;
 };
 
-}  // namespace bumblebee
+}  // namespace bumblebxx

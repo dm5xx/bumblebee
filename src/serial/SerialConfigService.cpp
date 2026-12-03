@@ -3,7 +3,7 @@
 #include "config/SettingsValidator.h"
 #include "web/StateJson.h"
 
-namespace bumblebee {
+namespace bumblebxx {
 
 SerialConfigService::SerialConfigService(Stream& io, Settings& settings, ISaveScheduler& saver,
                                          const INetworkStatus& network, INetworkEndpoint& radioEndpoint,
@@ -151,4 +151,4 @@ void SerialConfigService::send(const JsonDocument& reply) {
   io_.println();
 }
 
-}  // namespace bumblebee
+}  // namespace bumblebxx

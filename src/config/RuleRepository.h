@@ -3,7 +3,7 @@
 #include "core/Placeholder.h"
 #include "core/Rule.h"
 
-namespace bumblebee {
+namespace bumblebxx {
 
 class IRuleRepository {
  public:
@@ -23,4 +23,4 @@ class LittleFsRuleRepository : public IRuleRepository {
   const char* path_;
 };
 
-}  // namespace bumblebee
+}  // namespace bumblebxx

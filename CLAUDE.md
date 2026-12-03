@@ -1,4 +1,4 @@
-# Bumblebee
+# Bumblebxx
 
 ESP32 firmware for the WT32-ETH01 (PlatformIO, Arduino, C++17, `src/`): follows a FlexRadio's slices and calls HTTP
 URLs by frequency rules. Web UI `web/index.html` (embedded into the firmware), USB setup page
@@ -10,6 +10,8 @@ URLs by frequency rules. Web UI `web/index.html` (embedded into the firmware), U
 2. `.claude/context/code-index.md` - generated map: every header's types, public methods, constants, UI functions.
    Use it to find where something lives, then open only that file (Grep, or Read with offset/limit).
 3. `.claude/context/workflows.md` - build, flash, test commands and gotchas. Read when building or testing.
+4. `.claude/context/roadmap.md` - user decisions for the next steps (CI-V source, simulator, bridge mode). Read before
+   working on sources, rules model or bridge. Protocol facts: `.claude/context/knowledge/INDEX.md`.
 
 Never read: `src/web/IndexHtml.h` (generated), `compile_commands.json` (2 MB), `lib/mongoose/` (vendored), `.pio/`,
 `web-tests/node_modules/`. Serena (MCP, C++ via clangd) knows the symbols: prefer it for "where is X / who calls X / edit
@@ -32,6 +34,8 @@ Run `cd web-tests && npm test` before reporting work as done when you touched an
 - `web/index.html`, `tools/serial-config.html` -> add or adjust specs in `web-tests/tests/`, including error and edge cases.
 - New endpoint, field or serial command -> handler in `mock/device.js` or `mock/serial.js`, entry in `mock/firmware.js`
   if fields must be compared, case in `tests/contract.spec.js`.
+- REST paths/fields used by the load test (`web-tests/load/`: rules, connection, backup, options, sim, settings,
+  state, ws) -> keep `load/` and `tests/load-tools.spec.js` in step.
 - Added, removed or renamed files, types or public methods -> `python tools/gen_context.py` (`npm test` fails when stale).
 - Changed data flow, runtime model, persistence, hardware or domain rules -> edit `architecture.md`.
 - Changed commands, tools or gotchas -> edit `workflows.md`.
@@ -39,5 +43,5 @@ Run `cd web-tests && npm test` before reporting work as done when you touched an
 
 ## Tests at a glance
 
-UI: Playwright against mocks, `cd web-tests && npm test` (~30 s). Firmware: `pio test -e native` needs a native gcc
-that is not installed on the dev PC, so ask before trying it. Details: `workflows.md`.
+UI: Playwright against mocks, `cd web-tests && npm test` (~30 s). Firmware: `pio test -e native` (~12 s, MSYS2 gcc).
+Run both when touching `src/core/` or `radio/FlexProtocol.cpp`. Details: `workflows.md`.

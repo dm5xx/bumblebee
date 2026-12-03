@@ -2,7 +2,7 @@
 
 #include "util/Log.h"
 
-namespace bumblebee {
+namespace bumblebxx {
 
 namespace {
 
@@ -51,4 +51,4 @@ void NetworkServices::onConnected() {
   }
 }
 
-}  // namespace bumblebee
+}  // namespace bumblebxx

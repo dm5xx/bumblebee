@@ -4,7 +4,7 @@
 
 #include "core/ISystem.h"
 
-namespace bumblebee {
+namespace bumblebxx {
 
 // Reboots from loop() so pending HTTP or serial replies can still be sent.
 class SystemControl : public ISystemControl {
@@ -26,4 +26,4 @@ class SystemControl : public ISystemControl {
   uint32_t rebootAtMs_ = 0;
 };
 
-}  // namespace bumblebee
+}  // namespace bumblebxx

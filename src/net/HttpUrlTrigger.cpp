@@ -2,9 +2,11 @@
 
 #include <Arduino.h>
 
+#include <utility>
+
 #include "util/Log.h"
 
-namespace bumblebee {
+namespace bumblebxx {
 
 HttpUrlTrigger::HttpUrlTrigger(const INetworkStatus& network, mg_mgr& manager, uint32_t timeoutMs)
     : network_(network), manager_(manager), timeoutMs_(timeoutMs) {}
@@ -44,7 +46,7 @@ void HttpUrlTrigger::loop() {
     return;
   }
   if (queue_.empty()) return;
-  const Request request = queue_.front();
+  const Request request = std::move(queue_.front());
   queue_.pop_front();
   inSwitch_ = request.isSwitch;
   if (request.isSwitch) {
@@ -88,12 +90,12 @@ void HttpUrlTrigger::handleEvent(mg_connection* connection, int event, void* eve
     case MG_EV_CONNECT:
       if (target_.port == 80) {
         mg_printf(connection,
-                  "GET %s HTTP/1.1\r\nHost: %s\r\nUser-Agent: Bumblebee/" BUMBLEBEE_VERSION
+                  "GET %s HTTP/1.1\r\nHost: %s\r\nUser-Agent: Bumblebxx/" BUMBLEBXX_VERSION
                   "\r\nConnection: close\r\n\r\n",
                   target_.path.c_str(), target_.host.c_str());
       } else {
         mg_printf(connection,
-                  "GET %s HTTP/1.1\r\nHost: %s:%u\r\nUser-Agent: Bumblebee/" BUMBLEBEE_VERSION
+                  "GET %s HTTP/1.1\r\nHost: %s:%u\r\nUser-Agent: Bumblebxx/" BUMBLEBXX_VERSION
                   "\r\nConnection: close\r\n\r\n",
                   target_.path.c_str(), target_.host.c_str(), static_cast<unsigned>(target_.port));
       }
@@ -163,11 +165,11 @@ void HttpUrlTrigger::recordSkippedOn() {
   FireResult skipped;
   skipped.sequence = last_.sequence;
   skipped.url = job.onUrl;
-  skipped.origin = FireOrigin{job.rule, job.slice, false};
+  skipped.origin = FireOrigin{job.rule, job.channel, false};
   skipped.error = "skipped, OFF of #" + std::to_string(sequencer_.offRule() + 1) + " failed";
   skipped.atUptimeS = millis() / 1000;
   history_.record(skipped);
   BB_LOG("Not firing %s: OFF of rule %d failed", job.onUrl.c_str(), sequencer_.offRule() + 1);
 }
 
-}  // namespace bumblebee
+}  // namespace bumblebxx

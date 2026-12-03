@@ -22,9 +22,10 @@ def honeycomb(suffix):
         '<path d="M47 31Q44 23 39 21M53 31Q56 23 61 21" stroke-width="2.5" stroke-linecap="round"/></g>'
         f'<circle cx="50" cy="35" r="6" fill="{LIME}"/><ellipse cx="50" cy="58" rx="12" ry="17" fill="{LIME}"/>'
         '<path d="M36 51h28v4H36zm0 9h28v4H36z" fill="#000"/>'
-        f'<text x="104" y="56" {WORD} font-size="34" fill="{LIME}" textLength="236" lengthAdjust="spacingAndGlyphs">BUMBLEBEE</text>'
-        f'<rect x="104" y="66" width="72" height="22" rx="3" fill="{LIME}"/>'
-        f'<text x="140" y="82" text-anchor="middle" font-family="Arial,sans-serif" font-weight="700" font-size="14" letter-spacing="4" fill="#000">{suffix}</text>'
+        f'<text x="104" y="56" {WORD} font-size="34" fill="{LIME}" textLength="236" lengthAdjust="spacingAndGlyphs">'
+        f'BUMBLEB<tspan fill="none" stroke="{LIME}" stroke-width="1.6">XX</tspan></text>'
+        f'<rect x="268" y="66" width="72" height="22" rx="3" fill="{LIME}"/>'
+        f'<text x="306" y="82" text-anchor="middle" font-family="Arial,sans-serif" font-weight="700" font-size="14" letter-spacing="4" fill="#000">{suffix}</text>'
     )
 
 
@@ -39,9 +40,10 @@ def radio_bee(suffix):
         f'<path d="M16 52 4 58l12 6z" fill="{LIME}"/><rect x="14" y="44" width="48" height="28" rx="14" fill="{LIME}"/>'
         f'<circle cx="71" cy="58" r="9" fill="{LIME}"/>'
         '<path d="M28 44h6v28h-6zm13 0h6v28h-6z" fill="#000"/>'
-        f'<text x="112" y="60" font-family="Segoe UI,Arial,sans-serif" font-weight="700" font-size="42" fill="{LIME}" textLength="232" lengthAdjust="spacingAndGlyphs">bumblebee</text>'
-        f'<path d="M114 80h120" stroke="{LIME}" stroke-width="2"/>'
-        f'<text x="344" y="86" text-anchor="end" font-family="Arial,sans-serif" font-weight="700" font-size="16" letter-spacing="6" fill="{LIME}">{suffix}</text>'
+        f'<text x="112" y="60" font-family="Segoe UI,Arial,sans-serif" font-weight="700" font-size="42" fill="{LIME}" textLength="232" lengthAdjust="spacingAndGlyphs">'
+        f'bumblebx<tspan fill="none" stroke="{LIME}" stroke-width="1.2">x</tspan></text>'
+        f'<path d="M224 80H344" stroke="{LIME}" stroke-width="2"/>'
+        f'<text x="350" y="86" text-anchor="end" font-family="Arial,sans-serif" font-weight="700" font-size="16" letter-spacing="6" fill="{LIME}">{suffix}</text>'
     )
 
 
@@ -53,9 +55,9 @@ def monogram(suffix):
         f'<text x="50" y="80" text-anchor="middle" {WORD} font-size="60" fill="{LIME}">B</text>'
         '<path d="M22 44h56v6H22zm0 15h56v6H22z" fill="#000"/>'
         f'<text x="108" y="56" {WORD} font-size="34" textLength="232" lengthAdjust="spacingAndGlyphs">'
-        f'<tspan fill="{LIME}">BUMBLE</tspan><tspan fill="none" stroke="{LIME}" stroke-width="1.6">BEE</tspan></text>'
-        f'<rect x="109" y="67" width="76" height="22" rx="11" fill="none" stroke="{LIME}" stroke-width="2"/>'
-        f'<text x="147" y="83" text-anchor="middle" font-family="Arial,sans-serif" font-weight="700" font-size="14" letter-spacing="4" fill="{LIME}">{suffix}</text>'
+        f'<tspan fill="{LIME}">BUMBLEB</tspan><tspan fill="none" stroke="{LIME}" stroke-width="1.6">XX</tspan></text>'
+        f'<rect x="264" y="67" width="76" height="22" rx="11" fill="none" stroke="{LIME}" stroke-width="2"/>'
+        f'<text x="304" y="83" text-anchor="middle" font-family="Arial,sans-serif" font-weight="700" font-size="14" letter-spacing="4" fill="{LIME}">{suffix}</text>'
     )
 
 
@@ -75,7 +77,7 @@ def main():
                 handle.write(svg)
             cells.append(f'<div class="c">{svg}<div class="s">{name} &middot; {len(svg)} bytes</div></div>')
         rows.append(f'<h2>{title}</h2><div class="r">{"".join(cells)}</div>')
-    page = ('<!DOCTYPE html><html><head><meta charset="utf-8"><title>Bumblebee logos</title><style>'
+    page = ('<!DOCTYPE html><html><head><meta charset="utf-8"><title>Bumblebxx logos</title><style>'
             'body{margin:0;padding:24px;background:#000;color:#fff;font-family:Segoe UI,Arial,sans-serif}'
             'h2{color:#32cd32;font-size:16px;margin:18px 0 10px}.r{display:flex;gap:16px;flex-wrap:wrap}'
             '.c{border:1px solid #1f3d1f}.c svg{display:block;width:280px;height:70px}.s{font-size:11px;color:#9a9a9a;padding:4px 6px}</style></head><body>'

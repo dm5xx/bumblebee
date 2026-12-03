@@ -1,6 +1,6 @@
 #include "core/BandPlan.h"
 
-namespace bumblebee {
+namespace bumblebxx {
 
 namespace {
 
@@ -24,4 +24,4 @@ const Band* findBand(uint32_t hz) {
   return nullptr;
 }
 
-}  // namespace bumblebee
+}  // namespace bumblebxx

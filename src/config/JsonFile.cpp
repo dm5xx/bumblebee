@@ -4,7 +4,7 @@
 
 #include "util/Log.h"
 
-namespace bumblebee {
+namespace bumblebxx {
 
 bool readJsonFile(const char* path, JsonDocument& doc) {
   if (!LittleFS.exists(path)) return false;
@@ -81,4 +81,4 @@ bool writeJsonFile(const char* path, const JsonDocument& doc) {
   return true;
 }
 
-}  // namespace bumblebee
+}  // namespace bumblebxx

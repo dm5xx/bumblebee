@@ -7,10 +7,14 @@ const { test, expect, openTab, fw, ruleRows } = require('./fixtures');
 const { makeDevice } = require('../mock/device');
 const { defaultSerialInfo, serialReboots } = require('../mock/serialInfo');
 const installSerial = require('../mock/serial');
+const { pageHtml } = require('../mock/page');
 
 const root = path.resolve(__dirname, '../..');
-const indexHtml = fs.readFileSync(path.join(root, 'web/index.html'), 'utf8');
+// The page as the normal firmware serves it (simulation UI removed) and as the simulation firmware serves it.
+const indexHtml = pageHtml(false);
+const simHtml = pageHtml(true);
 const serialHtml = fs.readFileSync(path.join(root, 'tools/serial-config.html'), 'utf8');
+const apiPaths = html => new Set([...html.matchAll(/'(\/api\/[\w-]+)'/g)].map(m => m[1]));
 
 // Flat set of field names used in a mock payload. Keys of "urls" are URLs (data), so only their values count.
 function fields(value, out = new Set()) {
@@ -46,6 +50,18 @@ test.describe('responses: mock vs firmware JSON', () => {
   test('GET /api/connection', () => sameFields(fields(get(fullDevice(), '/api/connection')), fw.response.connection, 'connection'));
   test('GET /api/settings', () => sameFields(fields(get(fullDevice(), '/api/settings')), fw.response.settings, 'settings'));
   test('GET /api/backup', () => sameFields(fields(get(fullDevice(), '/api/backup')), fw.response.backup, 'backup'));
+  test('GET /api/bridge', () => sameFields(fields(get(fullDevice(), '/api/bridge')), fw.response.bridge, 'bridge'));
+  test('GET /api/sim (simulation firmware)', () => {
+    sameFields(fields(get(makeDevice({ simulation: true }), '/api/sim')), fw.response.sim, 'sim');
+  });
+
+  test('CI-V source: state and rules carry the same fields as with Flex', () => {
+    const dev = fullDevice();
+    dev.useSource('civ');
+    sameFields(fields(get(dev, '/api/state')), fw.response.state, 'state (civ)');
+    sameFields(fields(get(dev, '/api/rules')), fw.response.rules, 'rules (civ)');
+    sameFields(fields(get(dev, '/api/connection')), fw.response.connection, 'connection (civ)');
+  });
 
   test('POST answers {ok, reboot}; errors answer {ok:false, error}', () => {
     const dev = fullDevice();
@@ -68,11 +84,17 @@ test.describe('responses: mock vs firmware JSON', () => {
     expect(typeof s.uptimeS).toBe('number');
     expect(typeof s.radio.ptt).toBe('boolean');
     expect(typeof s.radio.rxAntennas).toBe('string');
-    for (const sl of s.radio.slices) {
-      expect(typeof sl.name).toBe('string');
-      expect(sl.name).toHaveLength(1);
-      expect(typeof sl.frequencyHz).toBe('number');
-      expect(Number.isInteger(sl.activeRule)).toBe(true);
+    for (const [source, names] of [['flex', fw.channels.flex], ['civ', fw.channels.civ]]) {
+      const dev = makeDevice();
+      dev.useSource(source);
+      const st = get(dev, '/api/state');
+      expect(st.radio.channelWord).toBe(fw.view[source].channelWord);
+      expect(st.radio.antennaMode).toBe(fw.view[source].antennaMode);
+      for (const sl of st.radio.slices) {
+        expect(names.map(c => c.name), source + ' channel name').toContain(sl.name);
+        expect(typeof sl.frequencyHz).toBe('number');
+        expect(Number.isInteger(sl.activeRule)).toBe(true);
+      }
     }
     expect(typeof s.lastFire.slice).toBe('string');
   });
@@ -81,18 +103,30 @@ test.describe('responses: mock vs firmware JSON', () => {
 test.describe('routes, limits and constants', () => {
   test('the mock implements exactly the routes of the firmware', () => {
     expect(makeDevice().routes).toEqual(fw.routes);
+    expect(makeDevice({ simulation: true }).routes).toEqual([...fw.routes, ...fw.simRoutes].sort());
+    expect(fw.simRoutes).toEqual(['GET /api/sim', 'POST /api/sim']);
   });
 
   test('every API path the pages call exists in the firmware', () => {
     const firmwarePaths = new Set(fw.routes.map(r => r.split(' ')[1]));
-    const called = new Set([...indexHtml.matchAll(/'(\/api\/[\w-]+)'/g)].map(m => m[1]));
+    const called = apiPaths(indexHtml);
     expect(called.size).toBeGreaterThan(5);
     for (const p of called) expect(firmwarePaths, p + ' is called by web/index.html').toContain(p);
+    const simPaths = new Set([...fw.routes, ...fw.simRoutes].map(r => r.split(' ')[1]));
+    for (const p of apiPaths(simHtml)) expect(simPaths, p + ' is called by the simulation page').toContain(p);
   });
 
   test('every firmware API path is used by the page (no dead endpoints)', () => {
-    const called = new Set([...indexHtml.matchAll(/'(\/api\/[\w-]+)'/g)].map(m => m[1]));
+    const called = apiPaths(indexHtml);
     for (const r of fw.routes) expect(called, r + ' is never called by web/index.html').toContain(r.split(' ')[1]);
+    for (const r of fw.simRoutes) expect(apiPaths(simHtml), r + ' is never called by the simulation page').toContain(r.split(' ')[1]);
+  });
+
+  test('a normal firmware page contains no simulation code', () => {
+    for (const r of fw.simRoutes) expect(indexHtml).not.toContain(r.split(' ')[1]);
+    expect(indexHtml).not.toMatch(/simCard|loadSim|sim:begin|<!--\/?sim-->/);
+    expect(simHtml).toContain('simCard');
+    expect(simHtml).not.toMatch(/sim:begin|sim:end|<!--\/?sim-->/);
   });
 
   test('limits and band plan are the firmware ones', () => {
@@ -103,7 +137,12 @@ test.describe('routes, limits and constants', () => {
     expect(rules.maxPlaceholders).toBe(fw.limits.maxPlaceholders);
     expect(rules.maxPlaceholderName).toBe(fw.limits.maxPlaceholderName);
     expect(rules.maxPlaceholderValue).toBe(fw.limits.maxPlaceholderValue);
-    expect(rules.sliceCount).toBe(fw.limits.sliceCount);
+    expect(rules.channels).toEqual(fw.channels.flex);
+    expect(fw.channels.flex).toHaveLength(fw.limits.sliceCount);
+    expect(fw.channels.civ.map(c => c.name)).toEqual(['Main', 'Sub']);
+    const civ = makeDevice();
+    civ.useSource('civ');
+    expect(get(civ, '/api/rules').channels).toEqual(fw.channels.civ);
     expect(rules.bands).toEqual(fw.bands);
     expect(fw.bands.length).toBeGreaterThan(5);
   });
@@ -137,6 +176,16 @@ test.describe('backup', () => {
     expect(dev.respond('/api/backup', 'POST', { rules: [] }).status).toBe(400);
     expect(dev.respond('/api/backup', 'POST', { type: fw.backup.type, version: fw.backup.version + 1, rules: [] }).status).toBe(400);
   });
+
+  test('a backup of another source is refused; old backups without source count as Flex', () => {
+    const flexFile = get(fullDevice(), '/api/backup');
+    const civ = makeDevice();
+    civ.useSource('civ');
+    expect(civ.respond('/api/backup', 'POST', flexFile).status).toBe(400);
+    const { source, ...old } = flexFile;
+    expect(source).toBe('flex');
+    expect(makeDevice().respond('/api/backup', 'POST', old).status).toBe(200);
+  });
 });
 
 test.describe('requests: what the UI sends vs what the firmware reads', () => {
@@ -165,8 +214,20 @@ test.describe('requests: what the UI sends vs what the firmware reads', () => {
     await page.locator('#saveConn').click();
     await expect(page.locator('#connMsg')).toHaveText('Saved');
     const body = dev.lastBody('/api/connection');
-    expect(keysOf(body)).toEqual(fw.request.connection);
+    sameFields(fields(body), fw.request.connection, 'connection request');
     expect(typeof body.port).toBe('number');
+    expect(typeof body.civ.rigAddress).toBe('number');
+  });
+
+  test('POST /api/bridge', async ({ app }) => {
+    const { page, dev } = app;
+    await openTab(page, 'connect');
+    await expect(page.locator('#brAddr')).toHaveValue('94');
+    await page.locator('#saveBridge').click();
+    await expect(page.locator('#bridgeMsg')).toHaveText('Saved');
+    const body = dev.lastBody('/api/bridge');
+    expect(keysOf(body)).toEqual(fw.request.bridge);
+    expect(typeof body.enabled).toBe('boolean');
   });
 
   test('POST /api/network, /api/auth, /api/options', async ({ app }) => {

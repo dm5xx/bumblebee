@@ -5,7 +5,7 @@
 #include "core/Placeholder.h"
 #include "core/Rule.h"
 
-namespace bumblebee {
+namespace bumblebxx {
 
 // {"minHz":…,"maxHz":…,"url":"…","offUrl":"…","sliceMask":1,"band":"20m","rxAnt":"","txAnt":""};
 // used for the API, backups and flash. An empty antenna means any antenna.
@@ -19,4 +19,4 @@ void writePlaceholders(JsonArray out, const PlaceholderList& placeholders);
 // A missing array means no placeholders. Checks the types only, see validatePlaceholders().
 bool readPlaceholders(JsonVariantConst value, PlaceholderList& placeholders);
 
-}  // namespace bumblebee
+}  // namespace bumblebxx

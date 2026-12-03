@@ -4,7 +4,7 @@
 #include <string>
 #include <vector>
 
-namespace bumblebee {
+namespace bumblebxx {
 
 constexpr size_t kMaxPlaceholders = 20;
 constexpr size_t kMaxPlaceholderName = 10;
@@ -29,4 +29,4 @@ bool validatePlaceholders(const PlaceholderList& placeholders, std::string& erro
 bool expandPlaceholders(const std::string& text, const PlaceholderList& placeholders, std::string& out,
                         std::string& error);
 
-}  // namespace bumblebee
+}  // namespace bumblebxx

@@ -40,9 +40,15 @@ const restApi = read('src/web/RestApi.cpp');
 const ruleJson = read('src/config/RuleJson.cpp');
 const httpServer = read('src/web/HttpServer.cpp');
 const serialSvc = read('src/serial/SerialConfigService.cpp');
+// Compiled only into the simulation firmware (BUMBLEBXX_SIMULATION).
+const simApi = read('src/sim/SimulationApi.cpp');
+const channelsH = read('src/core/Channels.h');
 
 const fn = {
   stateWrite: body(stateJson, /void StateJsonBuilder::write\(/),
+  sourceView: body(stateJson, /void writeSourceView\(/),
+  getBridge: body(restApi, /void RestApi::getBridge\(/),
+  getSim: body(simApi, /void SimulationApi::getSim\(/),
   fireResult: body(stateJson, /void writeFireResult\(/),
   fireHistory: body(stateJson, /void writeFireHistory\(/),
   deviceInfo: body(stateJson, /void writeDeviceInfo\(/),
@@ -77,6 +83,26 @@ const bands = [...read('src/core/BandPlan.cpp').matchAll(/\{"(\w+)",\s*(\d+),\s*
   .map(m => ({ name: m[1], minHz: Number(m[2]), maxHz: Number(m[3]) }));
 if (!bands.length) throw new Error('firmware band plan not found');
 
+// Rule channels per source, as core/Channels.h defines them: Flex slices A.. from bit 0, then the CI-V channels.
+const civNames = [...((channelsH.match(/kCivChannelNames\[\]\s*=\s*\{([^}]*)\}/) || [])[1] || '').matchAll(/"(\w+)"/g)].map(m => m[1]);
+if (!civNames.length) throw new Error('firmware CI-V channel names not found');
+const sliceCount = need('kSliceCount');
+const channels = {
+  flex: Array.from({ length: sliceCount }, (_, i) => ({ bit: i, name: String.fromCharCode(65 + i) })),
+  civ: civNames.map((name, i) => ({ bit: sliceCount + i, name })),
+};
+// writeSourceView(): how the UI names channels and antennas per source.
+const viewField = name => {
+  const m = fn.sourceView.match(new RegExp('"' + name + '"\\] = civ \\? "(\\w+)" : "(\\w+)"'));
+  if (!m) throw new Error('firmware writeSourceView: ' + name + ' not found');
+  return { civ: m[1], flex: m[2] };
+};
+const word = viewField('channelWord'), antenna = viewField('antennaMode');
+const view = {
+  flex: { channelWord: word.flex, antennaMode: antenna.flex },
+  civ: { channelWord: word.civ, antennaMode: antenna.civ },
+};
+
 module.exports = {
   limits: {
     maxRules: need('kMaxRules'),
@@ -85,19 +111,25 @@ module.exports = {
     maxPlaceholders: need('kMaxPlaceholders'),
     maxPlaceholderName: need('kMaxPlaceholderName'),
     maxPlaceholderValue: need('kMaxPlaceholderValue'),
-    sliceCount: need('kSliceCount'),
+    sliceCount,
   },
   bands,
+  channels,
+  view,
 
   // 'GET /api/state', 'POST /api/rules', ...
   routes: [...restApi.matchAll(/\b(get|post)\("(\/api\/[\w-]+)"/g)].map(m => m[1].toUpperCase() + ' ' + m[2]).sort(),
+  // Routes only the simulation firmware has.
+  simRoutes: [...simApi.matchAll(/\.on\("(GET|POST)", "(\/api\/[\w-]+)"/g)].map(m => m[1] + ' ' + m[2]).sort(),
 
   // Field names of every response (flat: nesting is ignored).
   response: {
-    state: keys(fn.stateWrite, fn.fireResult),
-    rules: keys(fn.getRules, fn.bandPlan, fn.writePlaceholders, fn.writeRules),
+    state: keys(fn.stateWrite, fn.sourceView, fn.fireResult),
+    rules: keys(fn.getRules, fn.sourceView, fn.bandPlan, fn.writePlaceholders, fn.writeRules),
     fires: keys(fn.fireHistory, fn.fireResult),
     connection: keys(fn.getConnection),
+    bridge: keys(fn.getBridge),
+    sim: keys(fn.getSim),
     settings: keys(fn.getSettings, fn.deviceInfo, fn.systemInfo),
     backup: keys(fn.getBackup, fn.writePlaceholders, fn.writeRules),
     ok: keys(fn.sendOk),
@@ -110,6 +142,8 @@ module.exports = {
     placeholder: keys(fn.readPlaceholders),
     network: post('postNetwork'),
     connection: post('postConnection'),
+    bridge: post('postBridge'),
+    sim: keys(body(simApi, /void SimulationApi::postSim\(/)),
     auth: post('postAuth'),
     options: post('postOptions'),
     fire: post('postFire'),

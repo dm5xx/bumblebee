@@ -4,7 +4,7 @@
 
 #include "config/JsonFile.h"
 
-namespace bumblebee {
+namespace bumblebxx {
 
 bool LittleFsSettingsRepository::load(Settings& settings) {
   JsonDocument doc;
@@ -22,6 +22,15 @@ bool LittleFsSettingsRepository::load(Settings& settings) {
   settings.flex.host = doc["flex"]["host"] | "";
   settings.flex.port = doc["flex"]["port"] | defaults.flex.port;
   settings.hotSwitchProtect = doc["hotSwitchProtect"] | defaults.hotSwitchProtect;
+  if (!parseSourceKey(doc["source"] | "flex", settings.source)) settings.source = defaults.source;
+  settings.civ.rigAddress = doc["civ"]["rigAddress"] | defaults.civ.rigAddress;
+  settings.civ.controllerAddress = doc["civ"]["controllerAddress"] | defaults.civ.controllerAddress;
+  settings.civ.baud = doc["civ"]["baud"] | defaults.civ.baud;
+  settings.civ.pollMs = doc["civ"]["pollMs"] | defaults.civ.pollMs;
+  settings.bridge.enabled = doc["bridge"]["enabled"] | defaults.bridge.enabled;
+  settings.bridge.address = doc["bridge"]["address"] | defaults.bridge.address;
+  settings.bridge.baud = doc["bridge"]["baud"] | defaults.bridge.baud;
+  settings.bridge.intervalS = doc["bridge"]["intervalS"] | defaults.bridge.intervalS;
   return true;
 }
 
@@ -38,7 +47,16 @@ bool LittleFsSettingsRepository::save(const Settings& settings) {
   doc["flex"]["host"] = settings.flex.host;
   doc["flex"]["port"] = settings.flex.port;
   doc["hotSwitchProtect"] = settings.hotSwitchProtect;
+  doc["source"] = sourceKey(settings.source);
+  doc["civ"]["rigAddress"] = settings.civ.rigAddress;
+  doc["civ"]["controllerAddress"] = settings.civ.controllerAddress;
+  doc["civ"]["baud"] = settings.civ.baud;
+  doc["civ"]["pollMs"] = settings.civ.pollMs;
+  doc["bridge"]["enabled"] = settings.bridge.enabled;
+  doc["bridge"]["address"] = settings.bridge.address;
+  doc["bridge"]["baud"] = settings.bridge.baud;
+  doc["bridge"]["intervalS"] = settings.bridge.intervalS;
   return writeJsonFile(path_, doc);
 }
 
-}  // namespace bumblebee
+}  // namespace bumblebxx

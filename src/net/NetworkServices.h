@@ -7,7 +7,7 @@
 #include "config/Settings.h"
 #include "core/ISystem.h"
 
-namespace bumblebee {
+namespace bumblebxx {
 
 // Owns the Mongoose event manager that runs every connection (web server, Flex, URL calls)
 // in loop(), plus the mDNS responder for <hostname>.local.
@@ -35,4 +35,4 @@ class NetworkServices {
   std::string dnsUrl_;
 };
 
-}  // namespace bumblebee
+}  // namespace bumblebxx

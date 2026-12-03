@@ -1,6 +1,6 @@
 #include "core/FireHistory.h"
 
-namespace bumblebee {
+namespace bumblebxx {
 
 void FireHistory::record(const FireResult& result) {
   ++sequence_;
@@ -24,4 +24,4 @@ const FireResult* FireHistory::lastFor(const std::string& url) const {
   return nullptr;
 }
 
-}  // namespace bumblebee
+}  // namespace bumblebxx

@@ -3,7 +3,7 @@
 #include <cstdint>
 #include <string>
 
-namespace bumblebee {
+namespace bumblebxx {
 
 // A radio source reached over TCP/IP (FlexRadio API, later TCI).
 class INetworkEndpoint {
@@ -12,4 +12,4 @@ class INetworkEndpoint {
   virtual void setEndpoint(const std::string& host, uint16_t port) = 0;
 };
 
-}  // namespace bumblebee
+}  // namespace bumblebxx

@@ -1,15 +1,22 @@
 # PlatformIO pre-build script: minifies web/index.html, gzips it and writes
 # src/web/IndexHtml.h as a PROGMEM byte array with an ETag.
+# Simulation-only UI is removed unless the env defines BUMBLEBXX_SIMULATION (tools/web_variant.py).
 import gzip
 import hashlib
 import os
 import re
+import sys
 
 Import("env")  # noqa: F821  (provided by PlatformIO/SCons)
 
 PROJECT_DIR = env.subst("$PROJECT_DIR")  # noqa: F821
 SOURCE = os.path.join(PROJECT_DIR, "web", "index.html")
 TARGET = os.path.join(PROJECT_DIR, "src", "web", "IndexHtml.h")
+
+sys.path.insert(0, os.path.join(PROJECT_DIR, "tools"))
+import web_variant  # noqa: E402
+
+SIMULATION = web_variant.simulation_enabled(env.GetProjectOption("build_flags", ""))  # noqa: F821
 
 BLOCK = re.compile(r"(<style>.*?</style>|<script>.*?</script>)", re.S)
 
@@ -59,17 +66,17 @@ def render_header(data, etag):
         "#include <pgmspace.h>\n"
         "#include <stddef.h>\n"
         "#include <stdint.h>\n\n"
-        "namespace bumblebee {\n\n"
+        "namespace bumblebxx {\n\n"
         'static const char kIndexHtmlEtag[] = "\\"%s\\"";\n'
         "static const size_t kIndexHtmlGzLength = %d;\n"
         "static const uint8_t kIndexHtmlGz[] PROGMEM = {\n%s\n};\n\n"
-        "}  // namespace bumblebee\n" % (etag, len(data), "\n".join(rows))
+        "}  // namespace bumblebxx\n" % (etag, len(data), "\n".join(rows))
     )
 
 
 def build():
     with open(SOURCE, "r", encoding="utf-8") as handle:
-        source = handle.read()
+        source = web_variant.variant(handle.read(), SIMULATION)
     minified = minify(source).encode("utf-8")
     compressed = gzip.compress(minified, compresslevel=9, mtime=0)
     etag = hashlib.sha1(compressed).hexdigest()[:12]
@@ -82,7 +89,8 @@ def build():
     if current != header:
         with open(TARGET, "w", encoding="utf-8", newline="\n") as handle:
             handle.write(header)
-    print("web/index.html: %d bytes, minified %d, gzip %d" % (len(source.encode("utf-8")), len(minified), len(compressed)))
+    print("web/index.html (%s): %d bytes, minified %d, gzip %d" % (
+        "with simulation" if SIMULATION else "no simulation", len(source.encode("utf-8")), len(minified), len(compressed)))
 
 
 build()

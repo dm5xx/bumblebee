@@ -6,7 +6,7 @@
 
 #include "util/Log.h"
 
-namespace bumblebee {
+namespace bumblebxx {
 
 FlexRadioSource::FlexRadioSource(const INetworkStatus& network, mg_mgr& manager)
     : network_(network), manager_(manager) {}
@@ -359,4 +359,4 @@ void FlexRadioSource::describe(InfoList& out) const {
   for (const auto& item : info_) out.push_back(item);
 }
 
-}  // namespace bumblebee
+}  // namespace bumblebxx

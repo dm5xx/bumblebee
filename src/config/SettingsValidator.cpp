@@ -2,7 +2,7 @@
 
 #include <IPAddress.h>
 
-namespace bumblebee {
+namespace bumblebxx {
 
 namespace {
 
@@ -62,4 +62,56 @@ bool validateFlexEndpoint(const String& host, long port, String& error) {
   return true;
 }
 
-}  // namespace bumblebee
+namespace {
+
+constexpr long kBaudRates[] = {4800, 9600, 19200, 38400, 57600, 115200};
+
+// 00 is the broadcast address, FA-FF are protocol codes (knowledge/civ.md).
+bool isCivAddress(long address) { return address >= 0x01 && address <= 0xEF; }
+
+bool isBaudRate(long baud) {
+  for (const long rate : kBaudRates) {
+    if (rate == baud) return true;
+  }
+  return false;
+}
+
+}  // namespace
+
+bool validateCiv(long rigAddress, long controllerAddress, long baud, long pollMs, String& error) {
+  if (!isCivAddress(rigAddress) || !isCivAddress(controllerAddress)) {
+    error = F("CI-V addresses must be 01-EF (hex)");
+    return false;
+  }
+  if (rigAddress == controllerAddress) {
+    error = F("Rig and own CI-V address must differ");
+    return false;
+  }
+  if (!isBaudRate(baud)) {
+    error = F("Baud rate must be 4800, 9600, 19200, 38400, 57600 or 115200");
+    return false;
+  }
+  if (pollMs < 50 || pollMs > 5000) {
+    error = F("Poll interval must be 50-5000 ms");
+    return false;
+  }
+  return true;
+}
+
+bool validateBridge(long address, long baud, long intervalS, String& error) {
+  if (!isCivAddress(address)) {
+    error = F("CI-V address must be 01-EF (hex)");
+    return false;
+  }
+  if (!isBaudRate(baud)) {
+    error = F("Baud rate must be 4800, 9600, 19200, 38400, 57600 or 115200");
+    return false;
+  }
+  if (intervalS < 1 || intervalS > 60) {
+    error = F("Repeat interval must be 1-60 s");
+    return false;
+  }
+  return true;
+}
+
+}  // namespace bumblebxx

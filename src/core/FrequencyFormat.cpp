@@ -2,7 +2,7 @@
 
 #include <cstdio>
 
-namespace bumblebee {
+namespace bumblebxx {
 
 bool parseMHz(std::string_view text, uint32_t& hzOut) {
   uint64_t whole = 0;
@@ -47,4 +47,4 @@ std::string formatMHz(uint32_t hz) {
   return buffer;
 }
 
-}  // namespace bumblebee
+}  // namespace bumblebxx

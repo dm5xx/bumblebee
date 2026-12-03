@@ -11,7 +11,7 @@
 #include "core/IUrlTrigger.h"
 #include "core/SwitchSequencer.h"
 
-namespace bumblebee {
+namespace bumblebxx {
 
 // Non-blocking HTTP GET over Mongoose (DNS included), with an overall timeout. Only the
 // status code is evaluated; the connection is closed once the headers arrived.
@@ -64,4 +64,4 @@ class HttpUrlTrigger : public IUrlTrigger, public IFireLog {
   FireHistory history_;
 };
 
-}  // namespace bumblebee
+}  // namespace bumblebxx

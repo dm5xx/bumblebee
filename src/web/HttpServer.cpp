@@ -6,7 +6,7 @@
 #include "util/Log.h"
 #include "web/IndexHtml.h"
 
-namespace bumblebee {
+namespace bumblebxx {
 
 namespace {
 
@@ -32,20 +32,35 @@ bool HttpRequest::headerEquals(const char* name, const char* value) const {
   return header != nullptr && equals(*header, value);
 }
 
-void HttpRequest::send(int code, const char* contentType, const void* body, size_t length, const char* extraHeaders) {
+void HttpRequest::sendHead(int code, const char* contentType, size_t length, const char* extraHeaders) {
   mg_printf(connection_, "HTTP/1.1 %d %s\r\nContent-Type: %s\r\nContent-Length: %u\r\n%s\r\n", code, statusText(code),
             contentType, static_cast<unsigned>(length), extraHeaders);
+}
+
+void HttpRequest::send(int code, const char* contentType, const void* body, size_t length, const char* extraHeaders) {
+  sendHead(code, contentType, length, extraHeaders);
   if (length > 0) mg_send(connection_, body, length);
-  // Mongoose parses the next request on a keep-alive connection only once the response is marked done.
-  connection_->pfn_data = nullptr;
+  finish();
 }
 
 void HttpRequest::sendText(int code, const char* text) { send(code, "text/plain", text, strlen(text)); }
 
+// Serializes straight into the connection's send buffer: no temporary copy of the body on the heap.
 void HttpRequest::sendJson(const JsonDocument& doc, int code, const char* extraHeaders) {
-  std::string body;
-  serializeJson(doc, body);
-  send(code, "application/json", body.data(), body.size(), extraHeaders);
+  const size_t length = measureJson(doc);
+  sendHead(code, "application/json", length, extraHeaders);
+  mg_iobuf& out = connection_->send;
+  const size_t offset = out.len;
+  // One spare byte for the terminator serializeJson writes; it is cut off again below.
+  if (mg_iobuf_add(&out, offset, nullptr, length + 1) == length + 1 &&
+      serializeJson(doc, reinterpret_cast<char*>(out.buf + offset), length + 1) == length) {
+    out.len = offset + length;
+  } else {
+    out.len = offset;
+    connection_->is_closing = 1;  // out of memory: the announced body cannot follow
+    BB_LOG("HTTP reply of %u bytes dropped: out of memory", static_cast<unsigned>(length));
+  }
+  finish();
 }
 
 void HttpRequest::sendOk(bool rebooting) {
@@ -103,7 +118,7 @@ void HttpServer::handleEvent(mg_connection* connection, int event, void* eventDa
 void HttpServer::handleRequest(HttpRequest& request) {
   mg_http_message* message = request.message();
   if (!authorized(message)) {
-    request.send(401, "text/plain", "", 0, "WWW-Authenticate: Basic realm=\"Bumblebee\"\r\n");
+    request.send(401, "text/plain", "", 0, "WWW-Authenticate: Basic realm=\"Bumblebxx\"\r\n");
     return;
   }
   if (equals(message->method, "GET") && equals(message->uri, "/")) {
@@ -135,4 +150,4 @@ void HttpServer::serveIndex(HttpRequest& request) {
   request.send(200, "text/html", kIndexHtmlGz, kIndexHtmlGzLength, headers.c_str());
 }
 
-}  // namespace bumblebee
+}  // namespace bumblebxx

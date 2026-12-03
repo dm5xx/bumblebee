@@ -3,6 +3,7 @@
 #include <ArduinoJson.h>
 
 #include "app/HealthMonitor.h"
+#include "app/RadioHub.h"
 #include "config/Settings.h"
 #include "core/FireHistory.h"
 #include "core/IRadioSource.h"
@@ -10,7 +11,7 @@
 #include "core/IUrlTrigger.h"
 #include "core/RuleEngine.h"
 
-namespace bumblebee {
+namespace bumblebxx {
 
 const char* networkStateName(NetworkState state);
 
@@ -27,21 +28,25 @@ void writeFireResult(JsonObject out, const FireResult& fire);
 // {"recent":[newest first], "urls":{"<ON or OFF url of a current rule, as called>": last result}}.
 void writeFireHistory(JsonObject out, const FireHistory& history, const RuleEngine& engine);
 
-// Live state shown in the web UI: radio, band, active rule, last fired URL. fireSeq changes
-// with every rule call; the UI then fetches /api/fires.
+// How the UI labels the channels and antennas of a source: Flex "Slice A" with RX and TX antenna,
+// CI-V "VFO Main" with one antenna.
+void writeSourceView(JsonObject out, SourceId source);
+
+// Live state shown in the web UI: radio (the active source), band, active rule, last fired URL.
+// fireSeq changes with every rule call; the UI then fetches /api/fires.
 class StateJsonBuilder {
  public:
-  StateJsonBuilder(const IRadioSource& radio, const RuleEngine& rules, const IFireLog& fireLog,
+  StateJsonBuilder(const RadioHub& radios, const RuleEngine& rules, const IFireLog& fireLog,
                    const INetworkStatus& network)
-      : radio_(radio), rules_(rules), fireLog_(fireLog), network_(network) {}
+      : radios_(radios), rules_(rules), fireLog_(fireLog), network_(network) {}
 
   void write(JsonObject out) const;
 
  private:
-  const IRadioSource& radio_;
+  const RadioHub& radios_;
   const RuleEngine& rules_;
   const IFireLog& fireLog_;
   const INetworkStatus& network_;
 };
 
-}  // namespace bumblebee
+}  // namespace bumblebxx

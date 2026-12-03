@@ -1,6 +1,6 @@
 #include "core/IRadioSource.h"
 
-namespace bumblebee {
+namespace bumblebxx {
 
 const char* radioLinkName(RadioLink link) {
   switch (link) {
@@ -14,4 +14,4 @@ const char* radioLinkName(RadioLink link) {
   }
 }
 
-}  // namespace bumblebee
+}  // namespace bumblebxx

@@ -3,17 +3,19 @@
 #include <cstdint>
 #include <string>
 
+#include "core/Channels.h"
 #include "core/IUrlTrigger.h"
 #include "core/Placeholder.h"
 #include "core/Rule.h"
-#include "core/Slices.h"
 
-namespace bumblebee {
+namespace bumblebxx {
 
-// Per slice: fires a rule's URL when the slice's frequency and antennas settle in a rule other
-// than its active one. Matching no rule keeps the active rule, so returning to it does not fire
-// again. A rule does not fire while another of its slices is already settled in it.
-// Hotswitch protect: while transmitting, a rule that settles becomes active without firing.
+// Per channel (core/Channels.h): fires a rule's URL when the channel's frequency and antennas
+// settle in a rule other than its active one. Matching no rule keeps the active rule, so
+// returning to it does not fire again. A rule does not fire while another of its channels is
+// already settled in it, whichever source that channel belongs to.
+// Hotswitch protect: while a source transmits, a rule that settles on one of its channels becomes
+// active without firing. Other sources keep switching.
 class RuleEngine {
  public:
   static constexpr int kNoRule = -1;
@@ -26,25 +28,26 @@ class RuleEngine {
   const PlaceholderList& placeholders() const { return placeholders_; }
   // The URL as called: placeholders replaced; empty if it cannot be expanded.
   std::string expandUrl(const std::string& url) const;
-  void onFrequency(size_t slice, uint32_t hz, uint32_t nowMs, const std::string& rxAntenna = "",
+  void onFrequency(size_t channel, uint32_t hz, uint32_t nowMs, const std::string& rxAntenna = "",
                    const std::string& txAntenna = "");
-  // Slice closed: when it reappears, its next frequency fires again.
-  void onSliceLost(size_t slice);
-  // Radio lost or reconnected: the same for all slices.
-  void onSourceLost();
+  // Channel closed: when it reappears, its next frequency fires again.
+  void onChannelLost(size_t channel);
+  // Source lost or reconnected: the same for all its channels; ends its transmission.
+  void onSourceLost(SourceId source);
   void tick(uint32_t nowMs);
 
   void setHotSwitchProtect(bool enabled);
-  void setTransmitting(bool transmitting);
+  void setTransmitting(SourceId source, bool transmitting);
   bool hotSwitchProtect() const { return protect_; }
-  // True while transmitting after a rule was held back during this transmission.
-  bool holding() const { return held_; }
+  // True while a source transmits after a rule of it was held back during this transmission.
+  bool holding() const;
+  bool holding(SourceId source) const { return sources_[static_cast<size_t>(source)].held; }
 
   const RuleList& rules() const { return rules_; }
-  int activeRule(size_t slice) const { return slice < kSliceCount ? slices_[slice].active : kNoRule; }
+  int activeRule(size_t channel) const { return channel < kChannelCount ? channels_[channel].active : kNoRule; }
 
  private:
-  struct SliceTracking {
+  struct ChannelTracking {
     int active = kNoRule;
     int pending = kNoRule;
     uint32_t pendingSinceMs = 0;
@@ -53,19 +56,22 @@ class RuleEngine {
     std::string rxAntenna;
     std::string txAntenna;
   };
+  struct SourceTracking {
+    bool transmitting = false;
+    bool held = false;
+  };
 
-  int findRule(size_t slice) const;
-  void evaluate(size_t slice, uint32_t nowMs);
-  bool otherSliceInRule(size_t slice, int rule) const;
+  int findRule(size_t channel) const;
+  void evaluate(size_t channel, uint32_t nowMs);
+  bool otherChannelInRule(size_t channel, int rule) const;
 
   IUrlTrigger& trigger_;
   const uint32_t debounceMs_;
   RuleList rules_;
   PlaceholderList placeholders_;
-  SliceTracking slices_[kSliceCount];
+  ChannelTracking channels_[kChannelCount];
+  SourceTracking sources_[kSourceCount];
   bool protect_ = true;
-  bool transmitting_ = false;
-  bool held_ = false;
 };
 
-}  // namespace bumblebee
+}  // namespace bumblebxx

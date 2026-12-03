@@ -3,23 +3,28 @@
 #include <cstdint>
 #include <string>
 
-namespace bumblebee {
+#include "core/Channels.h"
 
-// Who asked for a URL call: a rule fired by a slice, or a button in the UI (rule < 0).
+namespace bumblebxx {
+
+// Who asked for a URL call: a rule fired by a channel, or a button in the UI (rule < 0).
 struct FireOrigin {
   int rule = -1;
-  int slice = -1;
+  int channel = -1;
   bool off = false;  // the OFF URL of the rule
 
   bool manual() const { return rule < 0; }
 };
 
-// A rule switching on: the OFF URL of the rule currently on is called first, then onUrl.
+// A rule switching on: the OFF URL of the rule currently on for the same source is called first,
+// then onUrl. Each source keeps its own rule that is on, so radios used in parallel do not switch
+// each other off.
 struct SwitchJob {
   int rule = -1;
-  int slice = -1;
+  int channel = -1;
   std::string onUrl;
-  std::string offUrl;  // called before the next rule switches on
+  std::string offUrl;  // called before the next rule of this source switches on
+  SourceId source = SourceId::Flex;
 };
 
 class IUrlTrigger {
@@ -54,4 +59,4 @@ class IFireLog {
   virtual const FireHistory& history() const = 0;
 };
 
-}  // namespace bumblebee
+}  // namespace bumblebxx

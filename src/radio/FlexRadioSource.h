@@ -10,7 +10,7 @@
 #include "core/ISystem.h"
 #include "radio/FlexProtocol.h"
 
-namespace bumblebee {
+namespace bumblebxx {
 
 // Connects to a FlexRadio via the SmartSDR TCP API and reports slices A-D.
 // Uses a Mongoose TCP connection and reconnects with backoff when the link drops.
@@ -116,4 +116,4 @@ class FlexRadioSource : public IRadioSource, public INetworkEndpoint {
   RadioState state_;
 };
 
-}  // namespace bumblebee
+}  // namespace bumblebxx

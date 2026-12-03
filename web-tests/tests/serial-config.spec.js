@@ -59,7 +59,7 @@ test.describe('connecting', () => {
     await open(page);
     await connect(page);
     await expect(cells(page, 'Firmware')).toContainText('1.4.2');
-    await expect(cells(page, 'Hostname')).toContainText('bumblebee.local');
+    await expect(cells(page, 'Hostname')).toContainText('bumblebxx.local');
     await expect(cells(page, 'Network')).toContainText('connected, 100 Mbps');
     await expect(cells(page, 'Address mode')).toContainText('DHCP');
     await expect(cells(page, 'MAC address')).toContainText('AA:BB:CC:DD:EE:FF');
@@ -86,7 +86,7 @@ test.describe('connecting', () => {
     await open(page);
     await connect(page);
     const links = page.locator('#openRow a');
-    await expect(links).toHaveText(['Open http://192.168.1.50/', 'Open http://bumblebee.local/']);
+    await expect(links).toHaveText(['Open http://192.168.1.50/', 'Open http://bumblebxx.local/']);
     await expect(links.nth(0)).toHaveAttribute('href', 'http://192.168.1.50/');
     await expect(links.nth(0)).toHaveAttribute('target', '_blank');
   });
@@ -168,7 +168,7 @@ test.describe('commands', () => {
     await page.locator('#gateway').fill('192.168.97.40');
     await page.locator('#dns').fill('8.8.8.8');
     await page.locator('#saveNet').click();
-    await expect(page.locator('#netMsg')).toHaveText('Saved. Bumblebee reboots, the link to the web UI appears above.');
+    await expect(page.locator('#netMsg')).toHaveText('Saved. Bumblebxx reboots, the link to the web UI appears above.');
     await expect(page.locator('#netMsg')).toHaveClass(/ok/);
     await expect(page.locator('#portBadge')).toHaveText('rebooting...');
     expect((await sent(page)).find(c => c.cmd === 'setNetwork')).toEqual({
@@ -182,7 +182,7 @@ test.describe('commands', () => {
     await page.locator('#flexHost').fill(' 192.168.0.200 ');
     await page.locator('#flexPort').fill('4999');
     await page.locator('#saveFlex').click();
-    await expect(page.locator('#flexMsg')).toHaveText('Saved. Bumblebee connects to the radio.');
+    await expect(page.locator('#flexMsg')).toHaveText('Saved. Bumblebxx connects to the radio.');
     expect((await sent(page)).find(c => c.cmd === 'setFlex')).toEqual({ cmd: 'setFlex', host: '192.168.0.200', port: 4999 });
   });
 
@@ -213,7 +213,7 @@ test.describe('commands', () => {
 
     page.once('dialog', d => d.accept('RESET'));
     await page.locator('#reset').click();
-    await expect(page.locator('#authMsg')).toHaveText('Resetting. Bumblebee restarts with DHCP; login admin / bumblebee.');
+    await expect(page.locator('#authMsg')).toHaveText('Resetting. Bumblebxx restarts with DHCP; login admin / bumblebxx.');
     expect((await sent(page)).some(c => c.cmd === 'factoryReset')).toBe(true);
   });
 
@@ -238,7 +238,7 @@ test.describe('commands', () => {
     await page.evaluate(() => { window.__serial.noReply = true; });
     await page.locator('#saveAuth').click();
     await page.clock.fastForward(4100);
-    await expect(page.locator('#authMsg')).toHaveText('No reply from Bumblebee');
+    await expect(page.locator('#authMsg')).toHaveText('No reply from Bumblebxx');
     await expect(page.locator('#authMsg')).toHaveClass(/bad/);
   });
 });

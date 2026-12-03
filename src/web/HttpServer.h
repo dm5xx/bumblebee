@@ -8,7 +8,7 @@
 
 #include "config/Settings.h"
 
-namespace bumblebee {
+namespace bumblebxx {
 
 // One HTTP request inside a Mongoose MG_EV_HTTP_MSG event, with response helpers.
 class HttpRequest {
@@ -27,6 +27,10 @@ class HttpRequest {
   void sendError(const char* message, int code = 400);
 
  private:
+  void sendHead(int code, const char* contentType, size_t length, const char* extraHeaders);
+  // Mongoose parses the next request on a keep-alive connection only once the response is marked done.
+  void finish() { connection_->pfn_data = nullptr; }
+
   mg_connection* connection_;
   mg_http_message* message_;
 };
@@ -66,4 +70,4 @@ class HttpServer {
   int openConnections_ = 0;
 };
 
-}  // namespace bumblebee
+}  // namespace bumblebxx

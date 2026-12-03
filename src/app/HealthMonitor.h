@@ -5,7 +5,7 @@
 #include "app/CpuMonitor.h"
 #include "core/ISystem.h"
 
-namespace bumblebee {
+namespace bumblebxx {
 
 // Tracks heap usage and reboots if the heap stays critically low, which otherwise
 // ends in random allocation failures.
@@ -34,4 +34,4 @@ class HealthMonitor {
   String resetReason_;
 };
 
-}  // namespace bumblebee
+}  // namespace bumblebxx

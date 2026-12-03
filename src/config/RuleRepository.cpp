@@ -7,7 +7,7 @@
 #include "core/RuleValidator.h"
 #include "util/Log.h"
 
-namespace bumblebee {
+namespace bumblebxx {
 
 bool LittleFsRuleRepository::load(RuleList& rules, PlaceholderList& placeholders) {
   JsonDocument doc;
@@ -29,7 +29,7 @@ bool LittleFsRuleRepository::load(RuleList& rules, PlaceholderList& placeholders
     }
   }
 
-  if (!validateRules(loaded, error, false, loadedPlaceholders)) {
+  if (!validateRules(loaded, error, 0, loadedPlaceholders)) {
     BB_LOG("Stored rules are invalid and were ignored: %s", error.c_str());
     return false;
   }
@@ -45,4 +45,4 @@ bool LittleFsRuleRepository::save(const RuleList& rules, const PlaceholderList& 
   return writeJsonFile(path_, doc);
 }
 
-}  // namespace bumblebee
+}  // namespace bumblebxx

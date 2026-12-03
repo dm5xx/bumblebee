@@ -1,0 +1,195 @@
+// Icom CI-V as the active source: switching on the Connect page, the CI-V settings, rules with Main/Sub and one
+// antenna, the status view, and the bridge mode card.
+const { test, expect, openTab, ruleRows, hintOf, withDevice, fw } = require('./fixtures');
+
+const civDevice = withDevice(dev => { dev.useSource('civ'); dev.rules = []; });
+
+test.describe('switching the source', () => {
+  test('shows the CI-V fields only for the CI-V source', async ({ app }) => {
+    const { page } = app;
+    await openTab(page, 'connect');
+    await expect(page.locator('#src')).toHaveValue('flex');
+    await expect(page.locator('#flexForm')).toBeVisible();
+    await expect(page.locator('#civForm')).toBeHidden();
+    await page.locator('#src').selectOption('civ');
+    await expect(page.locator('#civForm')).toBeVisible();
+    await expect(page.locator('#flexForm')).toBeHidden();
+    await expect(page.locator('#civRig')).toHaveValue('94');
+    await expect(page.locator('#civOwn')).toHaveValue('E0');
+    await expect(page.locator('#civBaud')).toHaveValue('19200');
+  });
+
+  test('asks before switching; cancel sends nothing', async ({ app, dev }) => {
+    const { page } = app;
+    await openTab(page, 'connect');
+    await page.locator('#src').selectOption('civ');
+    let text = '';
+    page.once('dialog', d => { text = d.message(); d.dismiss(); });
+    await page.locator('#saveConn').click();
+    await expect.poll(() => text).toContain('All 2 rules are deleted');
+    expect(dev.callsTo('/api/connection', 'POST')).toHaveLength(0);
+  });
+
+  test('switching deletes the rules, reboots and the page follows the new source', async ({ app, dev }) => {
+    const { page } = app;
+    await openTab(page, 'connect');
+    await page.locator('#src').selectOption('civ');
+    await page.locator('#civRig').fill('a4');
+    page.once('dialog', d => d.accept());
+    await page.locator('#saveConn').click();
+    await expect(page.locator('#connMsg')).toContainText('reboots with the new source');
+    expect(dev.lastBody('/api/connection')).toMatchObject({ source: 'civ', civ: { rigAddress: 0xA4, controllerAddress: 0xE0 } });
+    expect(dev.rules).toEqual([]);
+    // The device is back with the CI-V source: the page reloads rules and shows the new channels.
+    dev.push();
+    await expect(page.locator('#srcTag')).toHaveText('CIV');
+    await openTab(page, 'rules');
+    await expect(page.locator('#thCh')).toHaveText('VFOs');
+    await expect(ruleRows(page)).toHaveCount(0);
+  });
+
+  test('refuses an invalid CI-V address before sending', async ({ app, dev }) => {
+    const { page } = app;
+    await openTab(page, 'connect');
+    await page.locator('#src').selectOption('civ');
+    await page.locator('#civRig').fill('FF');
+    await page.locator('#saveConn').click();
+    await expect(page.locator('#connMsg')).toHaveText('CI-V addresses must be 01-EF (hex)');
+    await expect(page.locator('#civRig')).toHaveClass(/bad-in/);
+    expect(dev.callsTo('/api/connection', 'POST')).toHaveLength(0);
+  });
+
+  test('saving without a source change does not ask and does not reboot', async ({ app, dev }) => {
+    const { page } = app;
+    await openTab(page, 'connect');
+    await expect(page.locator('#host')).toHaveValue('192.168.0.118');
+    await page.locator('#saveConn').click();
+    await expect(page.locator('#connMsg')).toHaveText('Saved');
+    expect(dev.rules).toHaveLength(2);
+  });
+});
+
+test.describe('CI-V source', () => {
+  test.use(civDevice);
+
+  test('rules offer Main and Sub and one antenna column', async ({ app }) => {
+    const { page } = app;
+    await openTab(page, 'rules');
+    await expect(page.locator('#thCh')).toHaveText('VFOs');
+    await expect(page.locator('#thRx')).toHaveText('Antenna');
+    await expect(page.locator('#rulesCard th.tx2')).toBeHidden();
+    await page.locator('#add').click();
+    const row = ruleRows(page).nth(0);
+    await expect(row.locator('.sls label')).toHaveText(fw.channels.civ.map(c => c.name));
+    // The first channel (Main) is checked by default.
+    await expect(row.locator('.sls input').nth(0)).toBeChecked();
+    await expect(row.locator('.sls input').nth(1)).not.toBeChecked();
+  });
+
+  test('saves the CI-V channel bits and the antenna as RX and TX antenna', async ({ app, dev }) => {
+    const { page } = app;
+    await openTab(page, 'rules');
+    await page.locator('#add').click();
+    const row = ruleRows(page).nth(0);
+    await row.locator('input.num').nth(0).fill('14.000');
+    await row.locator('input.num').nth(1).fill('14.350');
+    await row.locator('.sls input').nth(1).check();
+    await row.locator('td.wa').nth(0).locator('select').selectOption('ANT2');
+    await page.locator('#save').click();
+    await expect(page.locator('#rulesMsg')).toHaveText('Rules saved');
+    const saved = dev.lastBody('/api/rules').rules[0];
+    expect(saved.sliceMask).toBe((1 << fw.channels.civ[0].bit) | (1 << fw.channels.civ[1].bit));
+    expect(saved.rxAnt).toBe('ANT2');
+    expect(saved.txAnt).toBe('ANT2');
+  });
+
+  test('overlap and missing-channel hints use the VFO names', async ({ app }) => {
+    const { page } = app;
+    await openTab(page, 'rules');
+    await page.locator('#add').click();
+    await page.locator('#add').click();
+    for (const i of [0, 1]) {
+      await ruleRows(page).nth(i).locator('input.num').nth(0).fill('14.000');
+      await ruleRows(page).nth(i).locator('input.num').nth(1).fill('14.100');
+    }
+    await expect(hintOf(page, 0)).toContainText('overlaps #2 on VFO Main');
+    await ruleRows(page).nth(1).locator('.sls input').nth(0).uncheck();
+    await expect(hintOf(page, 1)).toContainText('no VFO checked, never fires');
+  });
+
+  test('status shows VFO Main and Sub with one antenna tag', async ({ app }) => {
+    const { page } = app;
+    const cards = page.locator('#slices .card');
+    await expect(cards).toHaveCount(2);
+    await expect(cards.nth(0)).toContainText('VFO Main');
+    await expect(cards.nth(1)).toContainText('VFO Sub');
+    await expect(cards.nth(0).locator('.rxa')).toHaveText('ANT1');
+    await expect(cards.nth(0).locator('.txa')).toBeHidden();
+    await expect(page.locator('#actRule')).toContainText('VFO Main:');
+    await expect(page.locator('#srcTag')).toHaveText('CIV');
+  });
+
+  test('connect page shows the CI-V interface info', async ({ app }) => {
+    const { page } = app;
+    await openTab(page, 'connect');
+    await expect(page.locator('#src')).toHaveValue('civ');
+    await expect(page.locator('#srcName')).toHaveText('Icom CI-V');
+    await expect(page.locator('#conn')).toContainText('CI-V hardware not configured yet');
+  });
+
+  test('a Flex backup is refused while CI-V is the source', async ({ app, dev }) => {
+    const { page } = app;
+    await openTab(page, 'settings');
+    const file = { type: fw.backup.type, version: fw.backup.version, source: 'flex', rules: [] };
+    page.once('dialog', d => d.accept());
+    await page.locator('#file').setInputFiles({ name: 'b.json', mimeType: 'application/json', buffer: Buffer.from(JSON.stringify(file)) });
+    await expect(page.locator('#backupMsg')).toContainText('The backup is for source flex');
+    expect(dev.source).toBe('civ');
+  });
+});
+
+test.describe('bridge mode card', () => {
+  test('loads and saves the bridge settings', async ({ app, dev }) => {
+    const { page } = app;
+    await openTab(page, 'connect');
+    await expect(page.locator('#brAddr')).toHaveValue('94');
+    await expect(page.locator('#bridgeState')).toHaveText('off');
+    await page.locator('#brEn').check();
+    await page.locator('#brAddr').fill('98');
+    await page.locator('#brBaud').selectOption('9600');
+    await page.locator('#brInt').fill('5');
+    await page.locator('#saveBridge').click();
+    await expect(page.locator('#bridgeMsg')).toHaveText('Saved');
+    expect(dev.lastBody('/api/bridge')).toEqual({ enabled: true, address: 0x98, baud: 9600, intervalS: 5 });
+  });
+
+  test('shows what the bridge sends while it runs', async ({ app, dev }) => {
+    Object.assign(dev.bridge, { enabled: true, running: true, reason: '', interface: 'simulated PA', hasFrequency: true, frequencyHz: 14074000, mode: 'USB', framesSent: 12, pollsAnswered: 3 });
+    await openTab(app.page, 'connect');
+    await expect(app.page.locator('#bridgeState')).toHaveText('running');
+    await expect(app.page.locator('#bridgeInfo')).toContainText('14.074000 MHz USB');
+    await expect(app.page.locator('#bridgeInfo')).toContainText('simulated PA');
+  });
+
+  test('explains why it does not run with the CI-V source', async ({ app, dev }) => {
+    dev.useSource('civ');
+    Object.assign(dev.bridge, { enabled: true, reason: 'not available while CI-V is the source' });
+    await openTab(app.page, 'connect');
+    await expect(app.page.locator('#bridgeState')).toHaveText('waiting');
+    await expect(app.page.locator('#bridgeInfo')).toContainText('not available while CI-V is the source');
+  });
+
+  test('refuses an invalid address and shows device errors', async ({ app, dev }) => {
+    const { page } = app;
+    await openTab(page, 'connect');
+    await expect(page.locator('#brAddr')).toHaveValue('94');
+    await page.locator('#brAddr').fill('zz');
+    await page.locator('#saveBridge').click();
+    await expect(page.locator('#bridgeMsg')).toHaveText('CI-V address must be 01-EF (hex)');
+    expect(dev.callsTo('/api/bridge', 'POST')).toHaveLength(0);
+    await page.locator('#brAddr').fill('94');
+    await page.locator('#brInt').fill('99');
+    await page.locator('#saveBridge').click();
+    await expect(page.locator('#bridgeMsg')).toHaveText('Repeat interval must be 1-60 s');
+  });
+});

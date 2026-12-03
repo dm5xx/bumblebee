@@ -5,7 +5,7 @@
 #include "core/ISystem.h"
 #include "core/RuleEngine.h"
 
-namespace bumblebee {
+namespace bumblebxx {
 
 class ISaveScheduler {
  public:
@@ -46,4 +46,4 @@ class PersistenceService : public ISaveScheduler {
   bool factoryResetPending_ = false;
 };
 
-}  // namespace bumblebee
+}  // namespace bumblebxx

@@ -3,7 +3,7 @@
 #include <cstdint>
 #include <string>
 
-namespace bumblebee {
+namespace bumblebxx {
 
 struct HttpUrl {
   std::string host;
@@ -14,4 +14,4 @@ struct HttpUrl {
 // Accepts http://host[:port][/path][?query]; no https, no user:password@, no IPv6 literals.
 bool parseHttpUrl(const std::string& url, HttpUrl& out, std::string& error);
 
-}  // namespace bumblebee
+}  // namespace bumblebxx

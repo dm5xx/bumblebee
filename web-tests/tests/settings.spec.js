@@ -11,7 +11,7 @@ test.describe('device info', () => {
   test('lists firmware, network and system details', async ({ app }) => {
     const { page } = app;
     await expect(devRow(page, 'Firmware')).toContainText('1.4.2');
-    await expect(devRow(page, 'Hostname')).toContainText('bumblebee.local');
+    await expect(devRow(page, 'Hostname')).toContainText('bumblebxx.local');
     await expect(devRow(page, 'Network')).toContainText('connected, 100 Mbps full duplex');
     await expect(devRow(page, 'Address mode')).toContainText('DHCP');
     await expect(devRow(page, 'IP address')).toContainText('192.168.1.50');
@@ -69,7 +69,7 @@ test.describe('network', () => {
     await page.locator('#ngw').fill('192.168.97.40');
     await page.locator('#ndns').fill('8.8.8.8');
     await page.locator('#saveNet').click();
-    await expect(page.locator('#netMsg')).toHaveText('Saved. Bumblebee reboots; with a new address, open it under that address.');
+    await expect(page.locator('#netMsg')).toHaveText('Saved. Bumblebxx reboots; with a new address, open it under that address.');
     await expect(page.locator('#netMsg')).toHaveClass(/ok/);
     expect(dev.lastBody('/api/network')).toEqual({ dhcp: false, ip: '192.168.97.158', subnet: '255.255.255.0', gateway: '192.168.97.40', dns: '8.8.8.8' });
   });
@@ -166,7 +166,7 @@ test.describe('backup', () => {
     const download = page.waitForEvent('download');
     await page.locator('#backup').click();
     const file = await download;
-    expect(file.suggestedFilename()).toBe('bumblebee-backup.json');
+    expect(file.suggestedFilename()).toBe('bumblebxx-backup.json');
     expect(dev.callsTo('/api/backup', 'GET')).toHaveLength(1);
   });
 
@@ -205,11 +205,11 @@ test.describe('backup', () => {
     await expect(page.locator('#backupMsg')).toHaveText('');
   });
 
-  test('a file that is not a Bumblebee backup is rejected by the device', async ({ app }) => {
+  test('a file that is not a Bumblebxx backup is rejected by the device', async ({ app }) => {
     const { page } = app;
     page.once('dialog', d => d.accept());
     await upload(page, JSON.stringify({ rules: [oneRule] }));
-    await expect(page.locator('#backupMsg')).toContainText('Restore failed: Not a Bumblebee backup');
+    await expect(page.locator('#backupMsg')).toContainText('Restore failed: Not a Bumblebxx backup');
   });
 
   test('invalid JSON is reported', async ({ app, dev }) => {
@@ -244,7 +244,7 @@ test.describe('system', () => {
     let message = '';
     page.once('dialog', d => { message = d.message(); d.dismiss(); });
     await page.locator('#reboot').click();
-    expect(message).toBe('Reboot Bumblebee?');
+    expect(message).toBe('Reboot Bumblebxx?');
     expect(dev.callsTo('/api/reboot')).toHaveLength(0);
 
     page.once('dialog', d => d.accept());
@@ -268,7 +268,7 @@ test.describe('system', () => {
 
     page.once('dialog', d => d.accept('RESET'));
     await page.locator('#reset').click();
-    await expect(page.locator('#sysMsg')).toHaveText('Resetting. Bumblebee restarts with DHCP; login admin / bumblebee.');
+    await expect(page.locator('#sysMsg')).toHaveText('Resetting. Bumblebxx restarts with DHCP; login admin / bumblebxx.');
     expect(dev.lastBody('/api/factory-reset')).toEqual({ confirm: 'RESET' });
   });
 

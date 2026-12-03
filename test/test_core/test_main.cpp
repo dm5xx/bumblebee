@@ -1,9 +1,15 @@
 #include <unity.h>
 
+#include <algorithm>
+#include <initializer_list>
 #include <string>
 #include <vector>
 
 #include "core/BandPlan.h"
+#include "core/CivProtocol.h"
+#include "core/CivRigClient.h"
+#include "core/CivRigEmulator.h"
+#include "core/ICivPort.h"
 #include "core/FireHistory.h"
 #include "core/FrequencyFormat.h"
 #include "core/HttpUrl.h"
@@ -12,7 +18,7 @@
 #include "core/SwitchSequencer.h"
 #include "radio/FlexProtocol.h"
 
-using namespace bumblebee;
+using namespace bumblebxx;
 
 namespace {
 
@@ -24,7 +30,7 @@ class RecordingTrigger : public IUrlTrigger {
   }
   void switchTo(const SwitchJob& job) override {
     fired.push_back(job.onUrl);
-    origins.push_back(FireOrigin{job.rule, job.slice, false});
+    origins.push_back(FireOrigin{job.rule, job.channel, false});
     jobs.push_back(job);
   }
   std::vector<std::string> fired;
@@ -48,7 +54,7 @@ static void test_placeholders() {
   TEST_ASSERT_FALSE(validatePlaceholders({{"a", ""}}, error));
 
   const RuleList rules = {{14000000, 14350000, "[relay]/on"}};
-  TEST_ASSERT_TRUE(validateRules(rules, error, false, list));
+  TEST_ASSERT_TRUE(validateRules(rules, error, 0, list));
   TEST_ASSERT_FALSE(validateRules(rules, error));
   const RuleList tooLong = {{14000000, 14350000, "http://h/" + std::string(100, 'x')}};
   TEST_ASSERT_FALSE(validateRules(tooLong, error));
@@ -181,9 +187,225 @@ void test_validator_rejects_overlap_and_bad_input() {
 
 void test_validator_bands_only() {
   std::string error;
-  TEST_ASSERT_TRUE(validateRules(bandRules(), error, true));
+  TEST_ASSERT_TRUE(validateRules(bandRules(), error, channelBit(0)));
   RuleList partial = {{14000000, 14100000, "http://x"}};
-  TEST_ASSERT_FALSE(validateRules(partial, error, true));
+  TEST_ASSERT_FALSE(validateRules(partial, error, channelBit(0)));
+  // Only rules using a band-only channel must be whole bands.
+  TEST_ASSERT_TRUE(validateRules(partial, error, channelBit(1)));
+}
+
+void test_channels() {
+  TEST_ASSERT_EQUAL(0, channelsOf(SourceId::Flex).first);
+  TEST_ASSERT_EQUAL(kSliceCount, channelsOf(SourceId::Flex).count);
+  TEST_ASSERT_EQUAL_HEX16(0x000F, channelMaskOf(SourceId::Flex));
+  TEST_ASSERT_EQUAL_HEX16(0x0030, channelMaskOf(SourceId::Civ));
+  TEST_ASSERT_EQUAL_HEX16(kAllChannelsMask, channelMaskOf(SourceId::Flex) | channelMaskOf(SourceId::Civ));
+  TEST_ASSERT_TRUE(sourceOfChannel(3) == SourceId::Flex);
+  TEST_ASSERT_TRUE(sourceOfChannel(4) == SourceId::Civ);
+  TEST_ASSERT_EQUAL_STRING("A", channelName(0).c_str());
+  TEST_ASSERT_EQUAL_STRING("D", channelName(3).c_str());
+  TEST_ASSERT_EQUAL_STRING("Main", channelName(4).c_str());
+  TEST_ASSERT_EQUAL_STRING("Sub", channelName(5).c_str());
+  TEST_ASSERT_EQUAL_STRING("", channelName(kChannelCount).c_str());
+  SourceId source = SourceId::Flex;
+  TEST_ASSERT_TRUE(parseSourceKey("civ", source) && source == SourceId::Civ);
+  TEST_ASSERT_FALSE(parseSourceKey("bcd", source));
+  TEST_ASSERT_EQUAL_STRING("flex", sourceKey(SourceId::Flex));
+}
+
+void test_validator_allowed_channels() {
+  std::string error;
+  RuleList civ = {{14000000, 14350000, "http://a", channelBit(4)}};
+  TEST_ASSERT_TRUE(validateRules(civ, error, 0, PlaceholderList(), channelMaskOf(SourceId::Civ)));
+  TEST_ASSERT_FALSE(validateRules(civ, error, 0, PlaceholderList(), channelMaskOf(SourceId::Flex)));
+}
+
+// --- CI-V ---
+
+struct FakeCivPort : ICivPort {
+  std::vector<uint8_t> written, toRead;
+  size_t read(uint8_t* buffer, size_t capacity) override {
+    const size_t n = std::min(capacity, toRead.size());
+    std::copy(toRead.begin(), toRead.begin() + n, buffer);
+    toRead.erase(toRead.begin(), toRead.begin() + n);
+    return n;
+  }
+  void write(const uint8_t* data, size_t length) override { written.insert(written.end(), data, data + length); }
+  const char* description() const override { return "fake"; }
+  void receive(std::initializer_list<uint8_t> bytes) { toRead.insert(toRead.end(), bytes); }
+};
+
+void test_civ_frequency_bcd() {
+  uint8_t data[5];
+  civ::encodeFrequency(14074000, data);
+  // 14.074.000 Hz -> 00 40 07 14 00 (least significant pair first)
+  const uint8_t expected[] = {0x00, 0x40, 0x07, 0x14, 0x00};
+  TEST_ASSERT_EQUAL_HEX8_ARRAY(expected, data, 5);
+  uint32_t hz = 0;
+  TEST_ASSERT_TRUE(civ::decodeFrequency(data, 5, hz));
+  TEST_ASSERT_EQUAL_UINT32(14074000, hz);
+  const uint8_t bad[] = {0x0A, 0, 0, 0, 0};
+  TEST_ASSERT_FALSE(civ::decodeFrequency(bad, 5, hz));
+  TEST_ASSERT_FALSE(civ::decodeFrequency(data, 4, hz));
+}
+
+void test_civ_frame_parser() {
+  civ::FrameParser parser;
+  // Garbage, a jammer, then FE FE 94 E0 03 FD.
+  const uint8_t bytes[] = {0x12, 0xFE, 0xFC, 0xFE, 0xFE, 0xFE, 0x94, 0xE0, 0x03, 0xFD};
+  int frames = 0;
+  for (const uint8_t b : bytes) {
+    if (parser.push(b)) ++frames;
+  }
+  TEST_ASSERT_EQUAL(1, frames);
+  TEST_ASSERT_EQUAL_HEX8(0x94, parser.frame().to);
+  TEST_ASSERT_EQUAL_HEX8(0xE0, parser.frame().from);
+  TEST_ASSERT_EQUAL_HEX8(0x03, parser.frame().command());
+
+  uint8_t out[civ::kMaxFrame];
+  const uint8_t body[] = {0x04};
+  TEST_ASSERT_EQUAL(6, civ::buildFrame(0x94, 0xE0, body, 1, out, sizeof(out)));
+  const uint8_t expected[] = {0xFE, 0xFE, 0x94, 0xE0, 0x04, 0xFD};
+  TEST_ASSERT_EQUAL_HEX8_ARRAY(expected, out, 6);
+  TEST_ASSERT_EQUAL(0, civ::buildFrame(0x94, 0xE0, body, 1, out, 5));
+}
+
+void test_civ_modes() {
+  uint8_t code = 0xFF;
+  TEST_ASSERT_TRUE(civ::modeCode("USB", code) && code == 0x01);
+  TEST_ASSERT_TRUE(civ::modeCode("DIGL", code) && code == 0x00);
+  TEST_ASSERT_TRUE(civ::modeCode("RTTY", code) && code == 0x04);
+  TEST_ASSERT_FALSE(civ::modeCode("FDV", code));
+  TEST_ASSERT_EQUAL_STRING("CW-R", civ::modeName(0x07));
+  TEST_ASSERT_NULL(civ::modeName(0x06));
+}
+
+void test_civ_rig_client() {
+  FakeCivPort port;
+  CivRigClient client;
+  client.configure(CivLinkConfig{0x94, 0xE0, 100}, 0);
+  client.setPort(&port, 0);
+  TEST_ASSERT_TRUE(client.state().link == RadioLink::Connecting);
+
+  client.loop(0);  // first poll: read frequency
+  const uint8_t poll[] = {0xFE, 0xFE, 0x94, 0xE0, 0x03, 0xFD};
+  TEST_ASSERT_EQUAL_HEX8_ARRAY(poll, port.written.data(), 6);
+
+  // Echo of the poll (ignored), then the answer and a transceive mode message.
+  port.receive({0xFE, 0xFE, 0x94, 0xE0, 0x03, 0xFD});
+  port.receive({0xFE, 0xFE, 0xE0, 0x94, 0x03, 0x00, 0x40, 0x07, 0x14, 0x00, 0xFD});
+  port.receive({0xFE, 0xFE, 0x00, 0x94, 0x01, 0x01, 0x01, 0xFD});
+  TEST_ASSERT_TRUE(client.loop(10));
+  const RadioState& state = client.state();
+  TEST_ASSERT_TRUE(state.connected());
+  TEST_ASSERT_TRUE(state.slices[0].open);
+  TEST_ASSERT_EQUAL_UINT32(14074000, state.slices[0].frequencyHz);
+  TEST_ASSERT_EQUAL_STRING("USB", state.slices[0].mode.c_str());
+  TEST_ASSERT_FALSE(state.slices[1].open);
+  TEST_ASSERT_EQUAL(2, client.framesReceived());
+
+  // A frame from another address is not the rig.
+  port.receive({0xFE, 0xFE, 0xE0, 0x98, 0x03, 0x00, 0x00, 0x00, 0x07, 0x00, 0xFD});
+  TEST_ASSERT_FALSE(client.loop(20));
+  TEST_ASSERT_EQUAL_UINT32(14074000, client.state().slices[0].frequencyHz);
+
+  // Idle passes and a repeated, unchanged answer report no change.
+  TEST_ASSERT_FALSE(client.loop(30));
+  port.receive({0xFE, 0xFE, 0x00, 0x94, 0x00, 0x00, 0x40, 0x07, 0x14, 0x00, 0xFD});
+  TEST_ASSERT_FALSE(client.loop(40));
+  TEST_ASSERT_EQUAL(3, client.framesReceived());
+
+  // Silence for longer than the timeout drops the link, and that is a change.
+  TEST_ASSERT_TRUE(client.loop(40 + CivRigClient::kSilenceTimeoutMs + 1));
+  TEST_ASSERT_FALSE(client.state().connected());
+  TEST_ASSERT_FALSE(client.state().slices[0].open);
+}
+
+void test_civ_rig_client_ng_drops_query() {
+  FakeCivPort port;
+  CivRigClient client;
+  client.configure(CivLinkConfig{0x94, 0xE0, 100}, 0);
+  client.setPort(&port, 0);
+  uint32_t now = 0;
+  // Answer frequency and mode; reply NG to everything else (sub, antenna, transmit).
+  for (int i = 0; i < 12; ++i, now += 100) {
+    port.written.clear();
+    client.loop(now);
+    if (port.written.size() < 5) continue;
+    const uint8_t command = port.written[4];
+    if (command == 0x03) port.receive({0xFE, 0xFE, 0xE0, 0x94, 0x03, 0x00, 0x00, 0x10, 0x07, 0x00, 0xFD});
+    else if (command == 0x04) port.receive({0xFE, 0xFE, 0xE0, 0x94, 0x04, 0x00, 0x01, 0xFD});
+    else port.receive({0xFE, 0xFE, 0xE0, 0x94, 0xFA, 0xFD});
+    client.loop(now + 1);
+  }
+  // After the NGs only 03 and 04 are polled.
+  for (int i = 0; i < 4; ++i, now += 100) {
+    port.written.clear();
+    client.loop(now);
+    TEST_ASSERT_TRUE(port.written.size() >= 5);
+    TEST_ASSERT_TRUE(port.written[4] == 0x03 || port.written[4] == 0x04);
+    port.receive({0xFE, 0xFE, 0xE0, 0x94, 0xFB, 0xFD});
+  }
+  TEST_ASSERT_TRUE(client.state().connected());
+  TEST_ASSERT_EQUAL_STRING("LSB", client.state().slices[0].mode.c_str());
+  TEST_ASSERT_EQUAL_STRING("", client.state().rxAntennaList.c_str());
+}
+
+void test_civ_rig_emulator() {
+  CivRigEmulator rig;
+  rig.setAddress(0x94);
+  uint8_t out[2 * civ::kMaxFrame];
+  TEST_ASSERT_EQUAL(0, rig.announce(out, sizeof(out)));
+
+  rig.setFrequency(7074000);
+  rig.setMode(true, 0x00);
+  const size_t length = rig.announce(out, sizeof(out));
+  const uint8_t expected[] = {0xFE, 0xFE, 0x00, 0x94, 0x00, 0x00, 0x40, 0x07, 0x07, 0x00, 0xFD,
+                              0xFE, 0xFE, 0x00, 0x94, 0x01, 0x00, 0x01, 0xFD};
+  TEST_ASSERT_EQUAL(sizeof(expected), length);
+  TEST_ASSERT_EQUAL_HEX8_ARRAY(expected, out, length);
+
+  civ::Frame poll;
+  poll.to = 0x94;
+  poll.from = 0xE1;
+  poll.body[0] = civ::kReadFrequency;
+  poll.length = 1;
+  TEST_ASSERT_EQUAL(11, rig.answer(poll, out, sizeof(out)));
+  TEST_ASSERT_EQUAL_HEX8(0xE1, out[2]);
+  TEST_ASSERT_EQUAL_HEX8(0x03, out[4]);
+
+  poll.body[0] = 0x14;  // unknown to the emulator -> NG
+  TEST_ASSERT_EQUAL(6, rig.answer(poll, out, sizeof(out)));
+  TEST_ASSERT_EQUAL_HEX8(civ::kNg, out[4]);
+
+  poll.to = 0x98;  // another rig
+  TEST_ASSERT_EQUAL(0, rig.answer(poll, out, sizeof(out)));
+  poll.to = 0x94;
+  poll.from = 0x94;  // own echo
+  TEST_ASSERT_EQUAL(0, rig.answer(poll, out, sizeof(out)));
+
+  rig.setMode(false, 0);
+  poll.from = 0xE1;
+  poll.body[0] = civ::kReadMode;
+  TEST_ASSERT_EQUAL(6, rig.answer(poll, out, sizeof(out)));
+  TEST_ASSERT_EQUAL_HEX8(civ::kNg, out[4]);
+}
+
+void test_engine_source_lost_clears_only_its_channels() {
+  RecordingTrigger trigger;
+  RuleEngine engine(trigger, 500);
+  engine.setRules(bandRules(), 0);
+  engine.onFrequency(0, 14074000, 0);
+  engine.tick(600);
+  engine.setTransmitting(SourceId::Flex, true);
+  engine.onSourceLost(SourceId::Flex);
+  TEST_ASSERT_EQUAL(RuleEngine::kNoRule, engine.activeRule(0));
+  // The transmission ended with the source: the next rule fires.
+  engine.onFrequency(0, 7074000, 1000);
+  engine.tick(1600);
+  TEST_ASSERT_EQUAL(2, trigger.fired.size());
+  TEST_ASSERT_TRUE(trigger.jobs[1].source == SourceId::Flex);
+  TEST_ASSERT_EQUAL(0, trigger.jobs[1].channel);
 }
 
 void test_engine_rule_without_url_does_not_fire() {
@@ -260,7 +482,7 @@ void test_engine_refires_after_source_lost() {
 
   engine.onFrequency(0, 14074000, 0);
   engine.tick(600);
-  engine.onSourceLost();
+  engine.onSourceLost(SourceId::Flex);
   engine.onFrequency(0, 14074000, 1000);
   engine.tick(1600);
   TEST_ASSERT_EQUAL(2, trigger.fired.size());
@@ -282,18 +504,18 @@ void test_engine_keeps_active_rule_when_rules_reordered() {
 
 void test_validator_overlap_only_for_shared_slices() {
   std::string error;
-  RuleList separate = {{14000000, 14350000, "http://a", sliceBit(0)}, {14000000, 14350000, "http://b", sliceBit(1)}};
+  RuleList separate = {{14000000, 14350000, "http://a", channelBit(0)}, {14000000, 14350000, "http://b", channelBit(1)}};
   TEST_ASSERT_TRUE(validateRules(separate, error));
-  RuleList shared = {{14000000, 14350000, "http://a", sliceBit(0) | sliceBit(1)}, {14100000, 14200000, "http://b", sliceBit(1)}};
+  RuleList shared = {{14000000, 14350000, "http://a", channelBit(0) | channelBit(1)}, {14100000, 14200000, "http://b", channelBit(1)}};
   TEST_ASSERT_FALSE(validateRules(shared, error));
-  RuleList unknown = {{14000000, 14350000, "http://a", 0x10}};
+  RuleList unknown = {{14000000, 14350000, "http://a", 0x40}};
   TEST_ASSERT_FALSE(validateRules(unknown, error));
 }
 
 void test_engine_rule_only_for_checked_slices() {
   RecordingTrigger trigger;
   RuleEngine engine(trigger, 500);
-  engine.setRules({{14000000, 14350000, "http://x/20m", sliceBit(1)}}, 0);
+  engine.setRules({{14000000, 14350000, "http://x/20m", channelBit(1)}}, 0);
 
   engine.onFrequency(0, 14074000, 0);
   engine.tick(600);
@@ -310,7 +532,7 @@ void test_engine_shared_rule_fires_once() {
   RecordingTrigger trigger;
   RuleEngine engine(trigger, 500);
   RuleList rules = bandRules();
-  for (Rule& rule : rules) rule.sliceMask = sliceBit(0) | sliceBit(1);
+  for (Rule& rule : rules) rule.channelMask =channelBit(0) | channelBit(1);
   engine.setRules(rules, 0);
 
   // Both slices arrive together (e.g. after connecting): one call.
@@ -336,7 +558,7 @@ void test_engine_reopened_slice_fires_again() {
 
   engine.onFrequency(0, 14074000, 0);
   engine.tick(600);
-  engine.onSliceLost(0);
+  engine.onChannelLost(0);
   TEST_ASSERT_EQUAL(RuleEngine::kNoRule, engine.activeRule(0));
   engine.onFrequency(0, 14074000, 1000);
   engine.tick(1600);
@@ -345,20 +567,20 @@ void test_engine_reopened_slice_fires_again() {
 
 void test_validator_antennas() {
   std::string error;
-  RuleList rules = {{14000000, 14350000, "http://a", sliceBit(0), "", "ANT2", "XVTA"}};
+  RuleList rules = {{14000000, 14350000, "http://a", channelBit(0), "", "ANT2", "XVTA"}};
   TEST_ASSERT_TRUE(validateRules(rules, error));
   rules[0].rxAntenna = "ANT 2";
   TEST_ASSERT_FALSE(validateRules(rules, error));
   // Different antennas do not make overlapping ranges of the same slice valid.
-  RuleList overlap = {{14000000, 14350000, "http://a", sliceBit(0), "", "ANT1", ""},
-                      {14000000, 14350000, "http://b", sliceBit(0), "", "ANT2", ""}};
+  RuleList overlap = {{14000000, 14350000, "http://a", channelBit(0), "", "ANT1", ""},
+                      {14000000, 14350000, "http://b", channelBit(0), "", "ANT2", ""}};
   TEST_ASSERT_FALSE(validateRules(overlap, error));
 }
 
 void test_engine_antenna_change_fires() {
   RecordingTrigger trigger;
   RuleEngine engine(trigger, 500);
-  engine.setRules({{14000000, 14350000, "http://x/ant2", sliceBit(0), "", "ANT2", ""}}, 0);
+  engine.setRules({{14000000, 14350000, "http://x/ant2", channelBit(0), "", "ANT2", ""}}, 0);
 
   engine.onFrequency(0, 14074000, 0, "ANT1", "ANT1");
   engine.tick(600);
@@ -375,20 +597,20 @@ void test_engine_hotswitch_protect_drops_rule() {
   RuleEngine engine(trigger, 500);
   engine.setRules(bandRules(), 0);
 
-  engine.setTransmitting(true);
+  engine.setTransmitting(SourceId::Flex, true);
   engine.onFrequency(0, 14074000, 0);
   engine.tick(600);
   TEST_ASSERT_EQUAL(0, trigger.fired.size());
   TEST_ASSERT_TRUE(engine.holding());
   TEST_ASSERT_EQUAL(0, engine.activeRule(0));
 
-  engine.setTransmitting(false);
+  engine.setTransmitting(SourceId::Flex, false);
   TEST_ASSERT_FALSE(engine.holding());
   engine.tick(1200);
   TEST_ASSERT_EQUAL(0, trigger.fired.size());
 
   engine.setHotSwitchProtect(false);
-  engine.setTransmitting(true);
+  engine.setTransmitting(SourceId::Flex, true);
   engine.onFrequency(0, 7074000, 1300);
   engine.tick(1900);
   TEST_ASSERT_EQUAL(1, trigger.fired.size());
@@ -510,6 +732,15 @@ int main(int, char**) {
   RUN_TEST(test_parse_mhz);
   RUN_TEST(test_validator_rejects_overlap_and_bad_input);
   RUN_TEST(test_validator_bands_only);
+  RUN_TEST(test_channels);
+  RUN_TEST(test_validator_allowed_channels);
+  RUN_TEST(test_civ_frequency_bcd);
+  RUN_TEST(test_civ_frame_parser);
+  RUN_TEST(test_civ_modes);
+  RUN_TEST(test_civ_rig_client);
+  RUN_TEST(test_civ_rig_client_ng_drops_query);
+  RUN_TEST(test_civ_rig_emulator);
+  RUN_TEST(test_engine_source_lost_clears_only_its_channels);
   RUN_TEST(test_engine_rule_without_url_does_not_fire);
   RUN_TEST(test_engine_fires_after_debounce);
   RUN_TEST(test_engine_does_not_refire_same_range);

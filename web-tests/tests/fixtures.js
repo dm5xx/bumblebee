@@ -7,19 +7,21 @@ exports.test = base.test.extend({
   deviceSetup: [null, { option: true }],
   // Option: install a fake clock so timers (poll, reconnect, refresh) can be fast-forwarded.
   useClock: [false, { option: true }],
+  // Option: test the simulation firmware (env wt32_eth01_sim): page with simulation UI, device with /api/sim.
+  simBuild: [false, { option: true }],
 
-  dev: async ({ deviceSetup }, use) => {
-    const dev = makeDevice();
+  dev: async ({ deviceSetup, simBuild }, use) => {
+    const dev = makeDevice({ simulation: simBuild });
     if (deviceSetup) deviceSetup.fn(dev);
     await use(dev);
   },
 
-  app: async ({ page, dev, useClock }, use) => {
+  app: async ({ page, dev, useClock, simBuild }, use) => {
     const errors = [];
     page.on('pageerror', e => errors.push(e.message));
     if (useClock) await page.clock.install();
     await dev.install(page);
-    await page.goto('/');
+    await page.goto(simBuild ? '/?sim' : '/');
     // Wait until the page has opened its WebSocket, so dev.push() reaches it.
     if (dev.wsEnabled) await base.expect(page.locator('#live')).toHaveText('live');
     await use({ page, dev, calls: dev.calls, errors });

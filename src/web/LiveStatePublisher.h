@@ -7,7 +7,7 @@
 #include "web/HttpServer.h"
 #include "web/StateJson.h"
 
-namespace bumblebee {
+namespace bumblebxx {
 
 // Pushes the live state to WebSocket clients on /ws whenever it changes.
 // Skips a client whose send buffer is still full from the previous message.
@@ -34,4 +34,4 @@ class LiveStatePublisher {
   uint32_t lastCheckMs_ = 0;
 };
 
-}  // namespace bumblebee
+}  // namespace bumblebxx

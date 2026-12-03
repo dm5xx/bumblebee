@@ -1,6 +1,6 @@
 #include "core/Placeholder.h"
 
-namespace bumblebee {
+namespace bumblebxx {
 
 namespace {
 
@@ -90,4 +90,4 @@ bool expandPlaceholders(const std::string& text, const PlaceholderList& placehol
   return true;
 }
 
-}  // namespace bumblebee
+}  // namespace bumblebxx

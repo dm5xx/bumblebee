@@ -5,9 +5,9 @@
 #include <string>
 #include <vector>
 
-#include "core/Slices.h"
+#include "core/Channels.h"
 
-namespace bumblebee {
+namespace bumblebxx {
 
 constexpr size_t kMaxRules = 32;
 // A rule URL as typed, with placeholders; bounds the JSON body for all rules to ~9 KB.
@@ -16,22 +16,22 @@ constexpr size_t kMaxRuleUrlLength = 100;
 constexpr size_t kMaxUrlLength = 200;
 constexpr size_t kMaxAntennaLength = 15;
 
-// A frequency range [minHz, maxHz] (inclusive) mapped to a URL, for the slices in sliceMask
-// (bit 0 = slice A) tuned to rxAntenna / txAntenna (empty = any antenna). band is the band
-// name of minHz, stored for reference only. url switches the rule on; offUrl, if set, is called
-// before the next rule switches on.
+// A frequency range [minHz, maxHz] (inclusive) mapped to a URL, for the channels in channelMask
+// (core/Channels.h; bit 0 = Flex slice A; stored as "sliceMask") tuned to rxAntenna / txAntenna
+// (empty = any antenna). band is the band name of minHz, stored for reference only. url switches
+// the rule on; offUrl, if set, is called before the next rule of the same source switches on.
 struct Rule {
   uint32_t minHz = 0;
   uint32_t maxHz = 0;
   std::string url;
-  uint8_t sliceMask = sliceBit(0);
+  ChannelMask channelMask = channelBit(0);
   std::string band;
   std::string rxAntenna;
   std::string txAntenna;
   std::string offUrl;
 
   bool contains(uint32_t hz) const { return hz >= minHz && hz <= maxHz; }
-  bool appliesTo(size_t slice) const { return (sliceMask & sliceBit(slice)) != 0; }
+  bool appliesTo(size_t channel) const { return (channelMask & channelBit(channel)) != 0; }
   bool matches(uint32_t hz, const std::string& rx, const std::string& tx) const {
     return contains(hz) && (rxAntenna.empty() || rxAntenna == rx) && (txAntenna.empty() || txAntenna == tx);
   }
@@ -42,4 +42,4 @@ struct Rule {
 
 using RuleList = std::vector<Rule>;
 
-}  // namespace bumblebee
+}  // namespace bumblebxx

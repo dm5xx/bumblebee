@@ -2,7 +2,10 @@
 
 #include <Arduino.h>
 
-namespace bumblebee {
+#include "core/Channels.h"
+#include "core/CivProtocol.h"
+
+namespace bumblebxx {
 
 struct NetworkSettings {
   bool dhcp = true;
@@ -15,7 +18,7 @@ struct NetworkSettings {
 
 struct AuthSettings {
   String user = "admin";
-  String password = "bumblebee";
+  String password = "bumblebxx";
 };
 
 struct FlexSettings {
@@ -23,11 +26,32 @@ struct FlexSettings {
   uint16_t port = 4992;
 };
 
+// CI-V rig as source. The UART pins are not chosen yet (no hardware); baud is kept for it.
+struct CivSettings {
+  uint8_t rigAddress = civ::kDefaultRig;
+  uint8_t controllerAddress = civ::kDefaultController;
+  uint32_t baud = 19200;
+  uint16_t pollMs = 200;
+};
+
+// Bridge mode: the active source's TX frequency goes out over CI-V as from an Icom rig.
+struct BridgeSettings {
+  bool enabled = false;
+  uint8_t address = civ::kDefaultRig;
+  uint32_t baud = 19200;
+  // Transceive messages are repeated this often even without a change.
+  uint16_t intervalS = 1;
+};
+
 struct Settings {
-  String hostname = "bumblebee";
+  String hostname = "bumblebxx";
   NetworkSettings network;
   AuthSettings auth;
+  // The one source that drives the rules; changing it clears the rules and reboots.
+  SourceId source = SourceId::Flex;
   FlexSettings flex;
+  CivSettings civ;
+  BridgeSettings bridge;
   // Shows the PTT state and holds back rules while transmitting.
   bool hotSwitchProtect = true;
 };
@@ -39,4 +63,4 @@ class ISettingsRepository {
   virtual bool save(const Settings& settings) = 0;
 };
 
-}  // namespace bumblebee
+}  // namespace bumblebxx

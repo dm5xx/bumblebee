@@ -2,7 +2,7 @@
 
 #include "core/BandPlan.h"
 
-namespace bumblebee {
+namespace bumblebxx {
 
 void writeRules(JsonArray out, const RuleList& rules) {
   for (const Rule& rule : rules) {
@@ -11,7 +11,7 @@ void writeRules(JsonArray out, const RuleList& rules) {
     item["maxHz"] = rule.maxHz;
     item["url"] = rule.url;
     item["offUrl"] = rule.offUrl;
-    item["sliceMask"] = rule.sliceMask;
+    item["sliceMask"] = rule.channelMask;  // key kept for stored rules and the UI
     item["band"] = rule.band;
     item["rxAnt"] = rule.rxAntenna;
     item["txAnt"] = rule.txAntenna;
@@ -20,7 +20,7 @@ void writeRules(JsonArray out, const RuleList& rules) {
 
 bool readRule(JsonObjectConst item, Rule& rule) {
   if (!item["minHz"].is<uint32_t>() || !item["maxHz"].is<uint32_t>() || !item["url"].is<const char*>()) return false;
-  if (!item["sliceMask"].isNull() && !item["sliceMask"].is<uint8_t>()) return false;
+  if (!item["sliceMask"].isNull() && !item["sliceMask"].is<ChannelMask>()) return false;
   for (const char* key : {"offUrl", "rxAnt", "txAnt"}) {
     if (!item[key].isNull() && !item[key].is<const char*>()) return false;
   }
@@ -28,7 +28,7 @@ bool readRule(JsonObjectConst item, Rule& rule) {
   rule.maxHz = item["maxHz"].as<uint32_t>();
   rule.url = item["url"].as<const char*>();
   rule.offUrl = item["offUrl"] | "";
-  rule.sliceMask = item["sliceMask"] | sliceBit(0);
+  rule.channelMask = item["sliceMask"] | channelBit(0);
   rule.rxAntenna = item["rxAnt"] | "";
   rule.txAntenna = item["txAnt"] | "";
   const Band* band = findBand(rule.minHz);
@@ -55,4 +55,4 @@ bool readPlaceholders(JsonVariantConst value, PlaceholderList& placeholders) {
   return true;
 }
 
-}  // namespace bumblebee
+}  // namespace bumblebxx

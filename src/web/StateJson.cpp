@@ -2,7 +2,7 @@
 
 #include "core/BandPlan.h"
 
-namespace bumblebee {
+namespace bumblebxx {
 
 const char* networkStateName(NetworkState state) {
   switch (state) {
@@ -17,7 +17,7 @@ const char* networkStateName(NetworkState state) {
 }
 
 void writeDeviceInfo(JsonObject out, const Settings& settings, const INetworkStatus& network) {
-  out["version"] = BUMBLEBEE_VERSION;
+  out["version"] = BUMBLEBXX_VERSION;
   out["hostname"] = settings.hostname;
   out["authUser"] = settings.auth.user;
   out["network"] = networkStateName(network.state());
@@ -60,6 +60,12 @@ void writeBandPlan(JsonArray out) {
   }
 }
 
+void writeSourceView(JsonObject out, SourceId source) {
+  const bool civ = source == SourceId::Civ;
+  out["channelWord"] = civ ? "VFO" : "Slice";
+  out["antennaMode"] = civ ? "single" : "rxtx";
+}
+
 void StateJsonBuilder::write(JsonObject out) const {
   out["uptimeS"] = millis() / 1000;
 
@@ -67,10 +73,12 @@ void StateJsonBuilder::write(JsonObject out) const {
   net["state"] = networkStateName(network_.state());
   net["ip"] = network_.ipAddress();
 
-  const RadioState& state = radio_.state();
+  const IRadioSource& source = radios_.active();
+  const RadioState& state = source.state();
   JsonObject radio = out["radio"].to<JsonObject>();
-  radio["source"] = radio_.name();
-  radio["tag"] = radio_.tag();
+  radio["source"] = source.name();
+  radio["tag"] = source.tag();
+  writeSourceView(radio, radios_.activeId());
   radio["link"] = radioLinkName(state.link);
   radio["rxAntennas"] = state.rxAntennaList;
   radio["txAntennas"] = state.txAntennaList;
@@ -79,12 +87,15 @@ void StateJsonBuilder::write(JsonObject out) const {
   hotSwitch["enabled"] = rules_.hotSwitchProtect();
   hotSwitch["holding"] = rules_.holding();
   JsonArray slices = radio["slices"].to<JsonArray>();
-  for (size_t i = 0; i < kSliceCount; ++i) {
+  const ChannelBlock& channels = channelsOf(radios_.activeId());
+  for (size_t i = 0; i < channels.count && i < kSliceCount; ++i) {
     const SliceState& slice = state.slices[i];
     if (!slice.open) continue;
     JsonObject item = slices.add<JsonObject>();
     item["index"] = i;
-    item["name"] = std::string(1, slice.letter);
+    // Flex reports its own slice letter; other sources use the channel name.
+    item["name"] = slice.letter != 0 && channels.channelNames == nullptr ? std::string(1, slice.letter)
+                                                                         : channelName(channels.first + i);
     item["tx"] = slice.tx;
     item["hasFrequency"] = slice.hasFrequency;
     item["frequencyHz"] = slice.frequencyHz;
@@ -93,7 +104,7 @@ void StateJsonBuilder::write(JsonObject out) const {
     item["txAnt"] = slice.txAntenna;
     const Band* band = slice.hasFrequency ? findBand(slice.frequencyHz) : nullptr;
     item["band"] = band != nullptr ? band->name : "";
-    item["activeRule"] = rules_.activeRule(i);
+    item["activeRule"] = rules_.activeRule(channels.first + i);
   }
 
   JsonObject last = out["lastFire"].to<JsonObject>();
@@ -108,7 +119,7 @@ void writeFireResult(JsonObject out, const FireResult& fire) {
   out["manual"] = fire.origin.manual();
   out["off"] = fire.origin.off;
   out["rule"] = fire.origin.rule;
-  out["slice"] = fire.origin.slice >= 0 ? std::string(1, sliceLetter(static_cast<size_t>(fire.origin.slice))) : "";
+  out["slice"] = fire.origin.channel >= 0 ? channelName(static_cast<size_t>(fire.origin.channel)) : "";
   out["ok"] = fire.ok();
   out["code"] = fire.httpCode;
   out["error"] = fire.error;
@@ -132,4 +143,4 @@ void writeFireHistory(JsonObject out, const FireHistory& history, const RuleEngi
   }
 }
 
-}  // namespace bumblebee
+}  // namespace bumblebxx

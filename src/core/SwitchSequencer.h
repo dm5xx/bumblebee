@@ -4,11 +4,12 @@
 
 #include "core/IUrlTrigger.h"
 
-namespace bumblebee {
+namespace bumblebxx {
 
-// Runs one SwitchJob at a time as up to two URL calls: the OFF URL of the rule that is on, then
-// the ON URL of the new rule. The OFF step is chosen when the job starts, so queued jobs see the
-// outcome of earlier ones. If OFF fails the ON call is skipped and the old rule stays on.
+// Runs one SwitchJob at a time as up to two URL calls: the OFF URL of the rule that is on for the
+// job's source, then the ON URL of the new rule. The OFF step is chosen when the job starts, so
+// queued jobs see the outcome of earlier ones. If OFF fails the ON call is skipped and the old
+// rule stays on.
 class SwitchSequencer {
  public:
   struct Step {
@@ -26,18 +27,23 @@ class SwitchSequencer {
   bool onSkipped() const { return skipped_; }
   const SwitchJob& job() const { return job_; }
   // The rule whose OFF URL failed (when onSkipped()).
-  int offRule() const { return on_.rule; }
+  int offRule() const { return on(job_.source).job.rule; }
 
  private:
   enum class Phase { Idle, Off, On };
+  struct OnState {
+    bool valid = false;
+    SwitchJob job;  // the rule that is switched on
+  };
 
   Step onStep();
+  OnState& on(SourceId source) { return on_[static_cast<size_t>(source)]; }
+  const OnState& on(SourceId source) const { return on_[static_cast<size_t>(source)]; }
 
   Phase phase_ = Phase::Idle;
   SwitchJob job_;
   bool skipped_ = false;
-  bool hasOn_ = false;
-  SwitchJob on_;  // the rule that is switched on
+  OnState on_[kSourceCount];
 };
 
-}  // namespace bumblebee
+}  // namespace bumblebxx

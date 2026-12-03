@@ -4,7 +4,7 @@
 
 #include "util/Log.h"
 
-namespace bumblebee {
+namespace bumblebxx {
 
 void PersistenceService::loop() {
   if (factoryResetPending_) {
@@ -50,4 +50,4 @@ void PersistenceService::factoryReset() {
   system_.scheduleReboot(500);
 }
 
-}  // namespace bumblebee
+}  // namespace bumblebxx

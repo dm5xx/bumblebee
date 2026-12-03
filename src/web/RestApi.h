@@ -2,7 +2,9 @@
 
 #include <ArduinoJson.h>
 
+#include "app/CivBridge.h"
 #include "app/HealthMonitor.h"
+#include "app/RadioHub.h"
 #include "config/PersistenceService.h"
 #include "config/Settings.h"
 #include "core/INetworkEndpoint.h"
@@ -13,14 +15,17 @@
 #include "web/HttpServer.h"
 #include "web/StateJson.h"
 
-namespace bumblebee {
+namespace bumblebxx {
 
 struct RestApiDependencies {
   Settings& settings;
   ISaveScheduler& saver;
   RuleEngine& ruleEngine;
-  const IRadioSource& radio;
+  // The active source is shown on the connection page.
+  const RadioHub& radios;
+  // FlexRadio address, applied without reboot.
   INetworkEndpoint& radioEndpoint;
+  const CivBridge& bridge;
   IUrlTrigger& urlTrigger;
   const IFireLog& fireLog;
   const INetworkStatus& network;
@@ -49,6 +54,8 @@ class RestApi {
   void postFire(HttpRequest& request, JsonVariantConst body);
   void getConnection(HttpRequest& request);
   void postConnection(HttpRequest& request, JsonVariantConst body);
+  void getBridge(HttpRequest& request);
+  void postBridge(HttpRequest& request, JsonVariantConst body);
   void getSettings(HttpRequest& request);
   void postNetwork(HttpRequest& request, JsonVariantConst body);
   void postAuth(HttpRequest& request, JsonVariantConst body);
@@ -68,4 +75,4 @@ class RestApi {
   RestApiDependencies deps_;
 };
 
-}  // namespace bumblebee
+}  // namespace bumblebxx

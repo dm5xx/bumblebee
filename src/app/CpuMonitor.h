@@ -2,7 +2,7 @@
 
 #include <cstdint>
 
-namespace bumblebee {
+namespace bumblebxx {
 
 // Estimates the load of both cores from the time their FreeRTOS idle tasks get to run (the
 // framework is built without run-time stats), and the longest pass through loop().
@@ -33,6 +33,7 @@ class CpuMonitor {
   static uint8_t percentBusy(uint32_t idleUs, uint32_t elapsedUs);
 
   uint32_t lastPassUs_ = 0;
+  bool firstPass_ = true;  // the first loop() pass only starts the pass timing (setup() is not a pass)
   uint32_t passes_ = 0;
   uint32_t maxPassUs_ = 0;
   uint32_t previousMaxPassUs_ = 0;
@@ -46,4 +47,4 @@ class CpuMonitor {
   uint32_t reportIdleUs_[kCores] = {};
 };
 
-}  // namespace bumblebee
+}  // namespace bumblebxx

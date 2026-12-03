@@ -2,7 +2,7 @@
 
 #include <cstdlib>
 
-namespace bumblebee {
+namespace bumblebxx {
 
 namespace {
 const char kScheme[] = "http://";
@@ -66,4 +66,4 @@ bool parseHttpUrl(const std::string& url, HttpUrl& out, std::string& error) {
   return true;
 }
 
-}  // namespace bumblebee
+}  // namespace bumblebxx

@@ -1,8 +1,9 @@
 #include <Arduino.h>
 #include <LittleFS.h>
 
+#include "app/CivBridge.h"
 #include "app/HealthMonitor.h"
-#include "app/RadioRuleBridge.h"
+#include "app/RadioHub.h"
 #include "app/SystemControl.h"
 #include "config/LittleFsSettingsRepository.h"
 #include "config/PersistenceService.h"
@@ -11,15 +12,20 @@
 #include "net/EthernetManager.h"
 #include "net/HttpUrlTrigger.h"
 #include "net/NetworkServices.h"
+#include "radio/CivRadioSource.h"
 #include "radio/FlexRadioSource.h"
 #include "serial/SerialConfigService.h"
+#if BUMBLEBXX_SIMULATION
+#include "sim/Simulation.h"
+#include "sim/SimulationApi.h"
+#endif
 #include "util/Log.h"
 #include "web/HttpServer.h"
 #include "web/LiveStatePublisher.h"
 #include "web/RestApi.h"
 #include "web/StateJson.h"
 
-using namespace bumblebee;
+using namespace bumblebxx;
 
 namespace {
 
@@ -42,15 +48,25 @@ RuleEngine ruleEngine(urlTrigger, kRuleDebounceMs);
 PersistenceService persistence(settings, settingsRepository, ruleEngine, ruleRepository, systemControl);
 
 FlexRadioSource flexRadio(ethernet, networkServices.manager());
-RadioRuleBridge radioRuleBridge(ruleEngine);
+CivRadioSource civRadio(settings.civ);
+RadioHub radios(ruleEngine);
+CivBridge civBridge(radios, settings.bridge);
+
+// The CI-V UART: none until the interface hardware and its pins are chosen.
+ICivPort* const civHardware = nullptr;
 
 SerialConfigService serialConfig(Serial, settings, persistence, ethernet, flexRadio, systemControl);
 
 HttpServer httpServer(settings, networkServices.manager());
-StateJsonBuilder stateJson(flexRadio, ruleEngine, urlTrigger, ethernet);
-RestApi restApi(httpServer, RestApiDependencies{settings, persistence, ruleEngine, flexRadio, flexRadio, urlTrigger,
-                                                urlTrigger, ethernet, stateJson, health, systemControl});
+StateJsonBuilder stateJson(radios, ruleEngine, urlTrigger, ethernet);
+RestApi restApi(httpServer, RestApiDependencies{settings, persistence, ruleEngine, radios, flexRadio, civBridge,
+                                                urlTrigger, urlTrigger, ethernet, stateJson, health, systemControl});
 LiveStatePublisher livePublisher(networkServices.manager(), stateJson, kLiveUpdateIntervalMs);
+
+#if BUMBLEBXX_SIMULATION
+Simulation simulation(settings.civ, settings.bridge, civRadio, civBridge, civHardware);
+SimulationApi simulationApi(httpServer, simulation);
+#endif
 
 void logDiagnostics() {
   static uint32_t lastMs = 0;
@@ -81,7 +97,7 @@ void setup() {
   Serial.setRxBufferSize(1024);
   Serial.begin(115200);
   Serial.println();
-  BB_LOG("Bumblebee %s", BUMBLEBEE_VERSION);
+  BB_LOG("Bumblebxx %s", BUMBLEBXX_VERSION);
   health.begin();
 
   if (!LittleFS.begin(true)) BB_LOG("LittleFS mount failed, using defaults");
@@ -99,11 +115,20 @@ void setup() {
   networkServices.begin();
   ethernet.begin();
 
-  flexRadio.setListener(&radioRuleBridge);
   flexRadio.setEndpoint(settings.flex.host.c_str(), settings.flex.port);
-  flexRadio.begin();
+  civRadio.setPort(civHardware);
+  civBridge.setPort(civHardware);
+  radios.add(SourceId::Flex, flexRadio);
+  radios.add(SourceId::Civ, civRadio);
+  radios.setActive(settings.source);
+  BB_LOG("Source: %s", radios.active().name());
+  radios.begin();
 
   restApi.begin();
+#if BUMBLEBXX_SIMULATION
+  simulationApi.begin();
+  BB_LOG("Simulation build: enable it on the Settings page");
+#endif
   livePublisher.begin(httpServer);
   httpServer.begin();
 }
@@ -112,7 +137,11 @@ void loop() {
   serialConfig.loop();
   ethernet.loop();
   networkServices.loop();
-  flexRadio.loop();
+#if BUMBLEBXX_SIMULATION
+  simulation.loop();
+#endif
+  radios.loop();
+  civBridge.loop();
   ruleEngine.tick(millis());
   urlTrigger.loop();
   livePublisher.loop();

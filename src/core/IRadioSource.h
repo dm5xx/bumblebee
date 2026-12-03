@@ -7,7 +7,7 @@
 
 #include "core/Slices.h"
 
-namespace bumblebee {
+namespace bumblebxx {
 
 enum class RadioLink { Disconnected, Connecting, Connected };
 
@@ -64,7 +64,8 @@ class IRadioListener {
 };
 
 // A rig that reports frequency and mode per slice (FlexRadio today; TCI, CI-V, BCD later
-// report a single slice A).
+// report a single slice A). Several sources run in parallel through app/RadioHub; slice i of a
+// source is rule channel channelsOf(id).first + i (core/Channels.h).
 class IRadioSource {
  public:
   virtual ~IRadioSource() = default;
@@ -82,4 +83,4 @@ class IRadioSource {
   virtual void describe(InfoList& out) const = 0;
 };
 
-}  // namespace bumblebee
+}  // namespace bumblebxx

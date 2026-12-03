@@ -7,7 +7,7 @@
 
 #include "core/IUrlTrigger.h"
 
-namespace bumblebee {
+namespace bumblebxx {
 
 // The most recent URL calls made by rules, plus the latest result per URL. RAM only.
 class FireHistory {
@@ -31,4 +31,4 @@ class FireHistory {
   uint32_t sequence_ = 0;
 };
 
-}  // namespace bumblebee
+}  // namespace bumblebxx

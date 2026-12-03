@@ -4,7 +4,7 @@
 
 #include "core/FrequencyFormat.h"
 
-namespace bumblebee {
+namespace bumblebxx {
 namespace flex {
 
 namespace {
@@ -177,4 +177,4 @@ void parseKeyValues(std::string_view text, char separator, InfoList& out) {
 }
 
 }  // namespace flex
-}  // namespace bumblebee
+}  // namespace bumblebxx

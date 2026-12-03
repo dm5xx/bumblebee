@@ -6,7 +6,7 @@
 
 #include "util/Log.h"
 
-namespace bumblebee {
+namespace bumblebxx {
 
 namespace {
 
@@ -44,6 +44,10 @@ void CpuMonitor::loop() {
   const uint32_t now = nowUs();
   const uint32_t pass = now - lastPassUs_;
   lastPassUs_ = now;
+  if (firstPass_) {
+    firstPass_ = false;
+    return;
+  }
   ++passes_;
   if (pass > maxPassUs_) maxPassUs_ = pass;
 
@@ -84,4 +88,4 @@ uint8_t CpuMonitor::percentBusy(uint32_t idleUs, uint32_t elapsedUs) {
   return static_cast<uint8_t>(100 - static_cast<uint64_t>(idleUs) * 100 / elapsedUs);
 }
 
-}  // namespace bumblebee
+}  // namespace bumblebxx

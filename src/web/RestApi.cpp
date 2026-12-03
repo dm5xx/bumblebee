@@ -5,7 +5,7 @@
 #include "core/RuleValidator.h"
 #include "util/Log.h"
 
-namespace bumblebee {
+namespace bumblebxx {
 
 namespace {
 
@@ -22,10 +22,12 @@ void RestApi::begin() {
   get("/api/settings", &RestApi::getSettings);
   get("/api/backup", &RestApi::getBackup);
   get("/api/fires", &RestApi::getFires);
+  get("/api/bridge", &RestApi::getBridge);
 
   post("/api/rules", &RestApi::postRules);
   post("/api/fire", &RestApi::postFire);
   post("/api/connection", &RestApi::postConnection);
+  post("/api/bridge", &RestApi::postBridge);
   post("/api/network", &RestApi::postNetwork);
   post("/api/auth", &RestApi::postAuth);
   post("/api/options", &RestApi::postOptions);
@@ -68,8 +70,17 @@ void RestApi::getRules(HttpRequest& request) {
   doc["maxPlaceholders"] = kMaxPlaceholders;
   doc["maxPlaceholderName"] = kMaxPlaceholderName;
   doc["maxPlaceholderValue"] = kMaxPlaceholderValue;
-  doc["frequencyRules"] = deps_.radio.providesExactFrequency();
-  doc["sliceCount"] = kSliceCount;
+  doc["frequencyRules"] = deps_.radios.bandOnlyChannels() == 0;
+  const SourceId source = deps_.radios.activeId();
+  doc["source"] = sourceKey(source);
+  writeSourceView(doc.as<JsonObject>(), source);
+  const ChannelBlock& block = channelsOf(source);
+  JsonArray channels = doc["channels"].to<JsonArray>();
+  for (size_t i = 0; i < block.count; ++i) {
+    JsonObject channel = channels.add<JsonObject>();
+    channel["bit"] = block.first + i;
+    channel["name"] = channelName(block.first + i);
+  }
   writeBandPlan(doc["bands"].to<JsonArray>());
   writePlaceholders(doc["placeholders"].to<JsonArray>(), deps_.ruleEngine.placeholders());
   writeRules(doc["rules"].to<JsonArray>(), deps_.ruleEngine.rules());
@@ -107,7 +118,7 @@ bool RestApi::readRules(HttpRequest& request, JsonVariantConst body, RuleList& r
     }
   }
 
-  if (!validateRules(rules, error, !deps_.radio.providesExactFrequency(), placeholders)) {
+  if (!validateRules(rules, error, deps_.radios.bandOnlyChannels(), placeholders, deps_.radios.ruleChannels())) {
     request.sendError(error.c_str());
     return false;
   }
@@ -126,9 +137,11 @@ void RestApi::postRules(HttpRequest& request, JsonVariantConst body) {
 
 void RestApi::getBackup(HttpRequest& request) {
   JsonDocument doc;
-  doc["type"] = "bumblebee-backup";
+  doc["type"] = "bumblebxx-backup";
   doc["version"] = 1;
-  doc["firmware"] = BUMBLEBEE_VERSION;
+  doc["firmware"] = BUMBLEBXX_VERSION;
+  // Rules use the channels of this source.
+  doc["source"] = sourceKey(deps_.radios.activeId());
   doc["flex"]["host"] = deps_.settings.flex.host;
   doc["flex"]["port"] = deps_.settings.flex.port;
   doc["options"]["hotSwitchProtect"] = deps_.settings.hotSwitchProtect;
@@ -138,12 +151,24 @@ void RestApi::getBackup(HttpRequest& request) {
   std::string body;
   serializeJsonPretty(doc, body);
   request.send(200, "application/json", body.data(), body.size(),
-               "Content-Disposition: attachment; filename=\"bumblebee-backup.json\"\r\n");
+               "Content-Disposition: attachment; filename=\"bumblebxx-backup.json\"\r\n");
 }
 
 void RestApi::postBackup(HttpRequest& request, JsonVariantConst body) {
-  if (body["type"] != "bumblebee-backup" || body["version"] != 1) {
-    request.sendError("Not a Bumblebee backup (version 1)");
+  if (body["type"] != "bumblebxx-backup" || body["version"] != 1) {
+    request.sendError("Not a Bumblebxx backup (version 1)");
+    return;
+  }
+  // Backups without "source" were made when Flex was the only source.
+  SourceId backupSource = SourceId::Flex;
+  if (!body["source"].isNull() && !parseSourceKey(body["source"].as<const char*>(), backupSource)) {
+    request.sendError("Unknown source in backup");
+    return;
+  }
+  if (backupSource != deps_.radios.activeId()) {
+    const String error = String("The backup is for source ") + sourceKey(backupSource) +
+                         ": choose that source on the Connect page first";
+    request.sendError(error.c_str());
     return;
   }
 
@@ -205,14 +230,21 @@ void RestApi::getFires(HttpRequest& request) {
 }
 
 void RestApi::getConnection(HttpRequest& request) {
+  const IRadioSource& radio = deps_.radios.active();
   InfoList info;
-  deps_.radio.describe(info);
+  radio.describe(info);
 
   JsonDocument doc;
-  doc["source"] = deps_.radio.name();
-  doc["link"] = radioLinkName(deps_.radio.state().link);
+  doc["source"] = sourceKey(deps_.radios.activeId());
+  doc["name"] = radio.name();
+  doc["link"] = radioLinkName(radio.state().link);
   doc["host"] = deps_.settings.flex.host;
   doc["port"] = deps_.settings.flex.port;
+  JsonObject civ = doc["civ"].to<JsonObject>();
+  civ["rigAddress"] = deps_.settings.civ.rigAddress;
+  civ["controllerAddress"] = deps_.settings.civ.controllerAddress;
+  civ["baud"] = deps_.settings.civ.baud;
+  civ["pollMs"] = deps_.settings.civ.pollMs;
   JsonArray items = doc["info"].to<JsonArray>();
   for (const auto& entry : info) {
     JsonArray pair = items.add<JsonArray>();
@@ -223,6 +255,11 @@ void RestApi::getConnection(HttpRequest& request) {
 }
 
 void RestApi::postConnection(HttpRequest& request, JsonVariantConst body) {
+  SourceId source = deps_.radios.activeId();
+  if (!body["source"].isNull() && !parseSourceKey(body["source"].as<const char*>(), source)) {
+    request.sendError("Source must be \"flex\" or \"civ\"");
+    return;
+  }
   String host = body["host"] | "";
   host.trim();
   const long port = body["port"] | 4992L;
@@ -231,11 +268,78 @@ void RestApi::postConnection(HttpRequest& request, JsonVariantConst body) {
     request.sendError(error.c_str());
     return;
   }
+  const CivSettings& current = deps_.settings.civ;
+  const long rigAddress = body["civ"]["rigAddress"] | static_cast<long>(current.rigAddress);
+  const long controllerAddress = body["civ"]["controllerAddress"] | static_cast<long>(current.controllerAddress);
+  const long baud = body["civ"]["baud"] | static_cast<long>(current.baud);
+  const long pollMs = body["civ"]["pollMs"] | static_cast<long>(current.pollMs);
+  if (!validateCiv(rigAddress, controllerAddress, baud, pollMs, error)) {
+    request.sendError(error.c_str());
+    return;
+  }
 
   deps_.settings.flex.host = host;
   deps_.settings.flex.port = static_cast<uint16_t>(port);
-  deps_.saver.requestSettingsSave();
+  deps_.settings.civ.rigAddress = static_cast<uint8_t>(rigAddress);
+  deps_.settings.civ.controllerAddress = static_cast<uint8_t>(controllerAddress);
+  deps_.settings.civ.baud = static_cast<uint32_t>(baud);
+  deps_.settings.civ.pollMs = static_cast<uint16_t>(pollMs);
   deps_.radioEndpoint.setEndpoint(host.c_str(), static_cast<uint16_t>(port));
+
+  if (source == deps_.radios.activeId()) {
+    deps_.saver.requestSettingsSave();
+    request.sendOk();
+    return;
+  }
+  // Rules address the channels of one source: a new source starts without rules.
+  BB_LOG("Source changed to %s: rules cleared, rebooting", sourceKey(source));
+  deps_.settings.source = source;
+  deps_.ruleEngine.setRules(RuleList(), millis());
+  deps_.saver.requestSettingsSave();
+  deps_.saver.requestRulesSave();
+  request.sendOk(true);
+  deps_.system.scheduleReboot(1500);
+}
+
+void RestApi::getBridge(HttpRequest& request) {
+  const BridgeSettings& settings = deps_.settings.bridge;
+  const CivBridge& bridge = deps_.bridge;
+  JsonDocument doc;
+  doc["enabled"] = settings.enabled;
+  doc["address"] = settings.address;
+  doc["baud"] = settings.baud;
+  doc["intervalS"] = settings.intervalS;
+  doc["running"] = bridge.running();
+  doc["reason"] = bridge.blockedReason();
+  doc["interface"] = bridge.portDescription();
+  doc["hasFrequency"] = bridge.rig().hasFrequency();
+  doc["frequencyHz"] = bridge.rig().frequencyHz();
+  const char* mode = bridge.rig().modeKnown() ? civ::modeName(bridge.rig().mode()) : nullptr;
+  doc["mode"] = mode != nullptr ? mode : "";
+  doc["framesSent"] = bridge.framesSent();
+  doc["pollsAnswered"] = bridge.pollsAnswered();
+  request.sendJson(doc);
+}
+
+void RestApi::postBridge(HttpRequest& request, JsonVariantConst body) {
+  if (!body["enabled"].is<bool>()) {
+    request.sendError("Expected \"enabled\": true or false");
+    return;
+  }
+  const long address = body["address"] | -1L;
+  const long baud = body["baud"] | -1L;
+  const long intervalS = body["intervalS"] | -1L;
+  String error;
+  if (!validateBridge(address, baud, intervalS, error)) {
+    request.sendError(error.c_str());
+    return;
+  }
+  BridgeSettings& settings = deps_.settings.bridge;
+  settings.enabled = body["enabled"].as<bool>();
+  settings.address = static_cast<uint8_t>(address);
+  settings.baud = static_cast<uint32_t>(baud);
+  settings.intervalS = static_cast<uint16_t>(intervalS);
+  deps_.saver.requestSettingsSave();
   request.sendOk();
 }
 
@@ -306,4 +410,4 @@ void RestApi::postReboot(HttpRequest& request, JsonVariantConst) {
   deps_.system.scheduleReboot(1000);
 }
 
-}  // namespace bumblebee
+}  // namespace bumblebxx

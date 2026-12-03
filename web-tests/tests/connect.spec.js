@@ -32,7 +32,10 @@ test.describe('connect tab', () => {
     await page.locator('#saveConn').click();
     await expect(page.locator('#connMsg')).toHaveText('Saved');
     await expect(page.locator('#connMsg')).toHaveClass(/ok/);
-    expect(dev.lastBody('/api/connection')).toEqual({ host: '192.168.0.200', port: 5000 });
+    expect(dev.lastBody('/api/connection')).toEqual({
+      source: 'flex', host: '192.168.0.200', port: 5000,
+      civ: { rigAddress: 0x94, controllerAddress: 0xE0, baud: 19200, pollMs: 200 },
+    });
   });
 
   test('an empty host disables the radio connection', async ({ app, dev }) => {

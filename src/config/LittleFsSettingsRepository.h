@@ -2,7 +2,7 @@
 
 #include "config/Settings.h"
 
-namespace bumblebee {
+namespace bumblebxx {
 
 class LittleFsSettingsRepository : public ISettingsRepository {
  public:
@@ -15,4 +15,4 @@ class LittleFsSettingsRepository : public ISettingsRepository {
   const char* path_;
 };
 
-}  // namespace bumblebee
+}  // namespace bumblebxx

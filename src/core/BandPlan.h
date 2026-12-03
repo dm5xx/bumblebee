@@ -3,7 +3,7 @@
 #include <cstddef>
 #include <cstdint>
 
-namespace bumblebee {
+namespace bumblebxx {
 
 struct Band {
   const char* name;
@@ -17,4 +17,4 @@ const Band& bandAt(size_t index);
 // Returns nullptr when hz is outside all bands.
 const Band* findBand(uint32_t hz);
 
-}  // namespace bumblebee
+}  // namespace bumblebxx

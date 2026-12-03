@@ -2,35 +2,40 @@
 
 #include <Arduino.h>
 
+#include "core/Channels.h"
 #include "core/IRadioSource.h"
 #include "core/RuleEngine.h"
 
-namespace bumblebee {
+namespace bumblebxx {
 
-// Feeds the frequency of every open slice into the rule engine.
+// Feeds the frequency of every open slice of one source into the rule engine, as the channels of
+// that source's block (slice i -> channel first + i).
 class RadioRuleBridge : public IRadioListener {
  public:
-  explicit RadioRuleBridge(RuleEngine& engine) : engine_(engine) {}
+  RadioRuleBridge(RuleEngine& engine, SourceId source) : engine_(engine), source_(source) {}
 
   void onRadioStateChanged(const RadioState& state) override {
     if (!state.connected()) {
-      engine_.onSourceLost();
+      engine_.onSourceLost(source_);
       return;
     }
-    engine_.setTransmitting(state.transmitting);
+    engine_.setTransmitting(source_, state.transmitting);
+    const ChannelBlock& block = channelsOf(source_);
     const uint32_t now = millis();
-    for (size_t i = 0; i < kSliceCount; ++i) {
+    for (size_t i = 0; i < block.count && i < kSliceCount; ++i) {
       const SliceState& slice = state.slices[i];
+      const size_t channel = block.first + i;
       if (!slice.open) {
-        engine_.onSliceLost(i);
+        engine_.onChannelLost(channel);
       } else if (slice.hasFrequency) {
-        engine_.onFrequency(i, slice.frequencyHz, now, slice.rxAntenna, slice.txAntenna);
+        engine_.onFrequency(channel, slice.frequencyHz, now, slice.rxAntenna, slice.txAntenna);
       }
     }
   }
 
  private:
   RuleEngine& engine_;
+  const SourceId source_;
 };
 
-}  // namespace bumblebee
+}  // namespace bumblebxx

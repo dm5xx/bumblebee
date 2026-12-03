@@ -2,10 +2,10 @@
 
 #include <ArduinoJson.h>
 
-namespace bumblebee {
+namespace bumblebxx {
 
 bool readJsonFile(const char* path, JsonDocument& doc);
 // Writes to a temporary file first and renames it, so a power loss never leaves a half-written file.
 bool writeJsonFile(const char* path, const JsonDocument& doc);
 
-}  // namespace bumblebee
+}  // namespace bumblebxx

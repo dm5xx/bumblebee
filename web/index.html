@@ -4,10 +4,11 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <meta name="color-scheme" content="dark">
-<title>Bumblebee</title>
+<title>Bumblebxx</title>
 <style>
 :root{--bg:#0f1012;--panel:#1a1c20;--field:#24272d;--line:#33373f;--text:#fff;--lime:#32cd32;--orange:#ffb347;--gray:#808080;--bad:#ff6b6b;--blue:#4da6ff;--red:#ff3b3b}
 *{box-sizing:border-box}
+[hidden]{display:none!important}
 body{margin:0;font-family:system-ui,Segoe UI,Roboto,sans-serif;background:var(--bg);color:var(--text)}
 header{display:flex;align-items:center;gap:16px;padding:8px 20px;background:#000;border-bottom:2px solid var(--lime);flex-wrap:wrap}
 h1{margin:0;line-height:0}
@@ -38,6 +39,7 @@ h2{margin:0 0 12px;font-size:15px;display:flex;gap:10px;align-items:center;flex-
 .sls label{display:flex;gap:3px;align-items:center;font-size:13px}
 .sls input{width:auto;margin:0}
 #rulesCard:not(.nofreq) .bo{display:none}
+#rulesCard.single .tx2{display:none}
 .wa{width:112px}
 select.rxs{color:var(--blue)}
 select.txs{color:var(--red)}
@@ -106,10 +108,10 @@ input:disabled{opacity:.4}
 </head>
 <body>
 <header>
-  <h1><svg viewBox="0 0 350 100" role="img" aria-label="Bumblebee" fill="#32cd32">
+  <h1><svg viewBox="0 0 350 100" role="img" aria-label="Bumblebxx" fill="#32cd32">
     <g fill="none" stroke="#32cd32" stroke-width="3" stroke-linecap="round"><ellipse cx="32" cy="35" rx="13" ry="8" transform="rotate(-20 32 35)"/><ellipse cx="48" cy="33" rx="11" ry="7" transform="rotate(20 48 33)"/><path d="M72 50 80 30"/><path d="M87 22a11 11 0 0 1 0 16M93 16a19 19 0 0 1 0 28" stroke-width="2.5"/></g>
     <circle cx="80" cy="30" r="3.5"/><path d="M16 52 4 58l12 6z"/><rect x="14" y="44" width="48" height="28" rx="14"/><circle cx="71" cy="58" r="9"/><path d="M28 44h6v28h-6zm13 0h6v28h-6z" fill="#000"/>
-    <text x="112" y="60" font-family="Segoe UI,Arial,sans-serif" font-weight="700" font-size="42" textLength="232" lengthAdjust="spacingAndGlyphs">bumblebee</text>
+    <text x="112" y="60" font-family="Segoe UI,Arial,sans-serif" font-weight="700" font-size="42" textLength="232" lengthAdjust="spacingAndGlyphs">bumblebxx</text>
     <path d="M114 80h120" stroke="#32cd32" stroke-width="2"/>
     <text id="srcTag" x="344" y="86" text-anchor="end" font-family="Arial,sans-serif" font-weight="700" font-size="16" letter-spacing="6">FLEX</text>
   </svg></h1>
@@ -150,7 +152,7 @@ input:disabled{opacity:.4}
       <h2>Rules</h2>
       <p class="l" id="rulesHelp"></p>
       <div class="tw"><table>
-        <thead><tr><th class="w1">#</th><th class="wb bo">Band</th><th class="wf fq">From (MHz)</th><th class="wf fq">To (MHz)</th><th class="w1">Slices</th><th class="wa fq">RX ant</th><th class="wa fq">TX ant</th><th>ON URL</th><th>OFF URL</th><th class="w1"></th><th class="w1"></th><th class="w1"></th></tr></thead>
+        <thead><tr><th class="w1">#</th><th class="wb bo">Band</th><th class="wf fq">From (MHz)</th><th class="wf fq">To (MHz)</th><th class="w1" id="thCh">Slices</th><th class="wa fq" id="thRx">RX ant</th><th class="wa fq tx2">TX ant</th><th>ON URL</th><th>OFF URL</th><th class="w1"></th><th class="w1"></th><th class="w1"></th></tr></thead>
         <tbody id="rules"></tbody>
       </table></div>
       <div class="row">
@@ -168,8 +170,18 @@ input:disabled{opacity:.4}
     <div class="card">
       <h2><span id="srcName">FlexRadio</span> <span id="connLink" class="b disconnected">disconnected</span></h2>
       <div class="form">
+        <label for="src">Source</label><select id="src"><option value="flex">FlexRadio (SmartSDR network)</option><option value="civ">Icom CI-V</option></select>
+      </div>
+      <p class="l">One source drives the rules. Switching the source deletes all rules and reboots.</p>
+      <div class="form" id="flexForm">
         <label for="host">IP address</label><input id="host" placeholder="e.g. 192.168.1.50 (empty = disabled)">
         <label for="port">Port</label><input id="port" type="number" min="1" max="65535" value="4992">
+      </div>
+      <div class="form" id="civForm" hidden>
+        <label for="civRig">Rig address (hex)</label><input id="civRig" maxlength="2" placeholder="e.g. 94 (IC-7300)">
+        <label for="civOwn">Own address (hex)</label><input id="civOwn" maxlength="2" placeholder="e.g. E0">
+        <label for="civBaud">Baud rate</label><select id="civBaud" class="baud"></select>
+        <label for="civPoll">Poll interval (ms)</label><input id="civPoll" type="number" min="50" max="5000">
       </div>
       <div class="row"><button class="x p" id="saveConn">Save &amp; connect</button></div>
       <div class="msg" id="connMsg"></div>
@@ -177,6 +189,19 @@ input:disabled{opacity:.4}
     <div class="card">
       <h2>Connection</h2>
       <table><tbody id="conn"></tbody></table>
+    </div>
+    <div class="card" id="bridgeCard">
+      <h2>Bridge mode <span id="bridgeState" class="b disconnected">off</span></h2>
+      <p class="l">Sends the frequency and mode of the TX slice over CI-V the way an Icom rig does, e.g. to an amplifier set to an Icom transceiver. Messages go out on every change and repeatedly; requests to the address below are answered. Not available while Icom CI-V is the source.</p>
+      <div class="form">
+        <label for="brEn">Bridge</label><label class="chk"><input id="brEn" type="checkbox"> send the frequency over CI-V</label>
+        <label for="brAddr">Rig address (hex)</label><input id="brAddr" maxlength="2" placeholder="e.g. 94 (IC-7300)">
+        <label for="brBaud">Baud rate</label><select id="brBaud" class="baud"></select>
+        <label for="brInt">Repeat every (s)</label><input id="brInt" type="number" min="1" max="60">
+      </div>
+      <div class="row"><button class="x p" id="saveBridge">Save</button></div>
+      <div class="msg" id="bridgeMsg"></div>
+      <table><tbody id="bridgeInfo"></tbody></table>
     </div>
   </section>
 
@@ -203,6 +228,18 @@ input:disabled{opacity:.4}
       <p class="l">A rule that settles while PTT is pressed is dropped; it does not fire after release either.</p>
       <div class="msg" id="hspMsg"></div>
     </div>
+    <!--sim-->
+    <div class="card" id="simCard">
+      <h2>Simulation <span id="simState" class="b disconnected">off</span></h2>
+      <p class="l">Test firmware only. Replaces the CI-V hardware with a simulated Icom rig (source Icom CI-V) and a simulated amplifier (bridge mode). A scenario changes the rig: bands, tuning, main/sub, antenna, mode, PTT, link loss. Off after every reboot.</p>
+      <div class="form">
+        <label for="simEn">Simulation</label><label class="chk"><input id="simEn" type="checkbox"> use the simulated rig and amplifier</label>
+        <label for="simSc">Scenario</label><select id="simSc"></select>
+      </div>
+      <div class="row"><button class="x p" id="simStart">Start scenario</button><button class="x" id="simStop">Stop scenario</button></div>
+      <div class="msg" id="simMsg"></div>
+    </div>
+    <!--/sim-->
     <div class="card">
       <h2>Web login</h2>
       <div class="form">
@@ -232,7 +269,12 @@ input:disabled{opacity:.4}
 <script>
 const $ = id => document.getElementById(id);
 const el = (tag, props, ...kids) => { const e = Object.assign(document.createElement(tag), props); e.append(...kids); return e; };
-let state = null, rules = [], bands = [], maxRules = 32, maxUrl = 100, sliceCount = 4, freqRules = true, dirty = false, tab = 'status';
+let state = null, rules = [], bands = [], maxRules = 32, maxUrl = 100, freqRules = true, dirty = false, tab = 'status';
+// Channels of the active source ({bit, name}), how they are called ("Slice", "VFO") and whether rules have RX and TX
+// antenna ("rxtx") or one antenna ("single"). Come from /api/rules and the live state.
+let channels = [], chWord = 'Slice', antMode = 'rxtx', srcTag = '';
+const wordLow = () => chWord === 'Slice' ? 'slice' : chWord;
+const firstMask = () => channels.length ? 1 << channels[0].bit : 1;
 let placeholders = [], phEls = [], phMax = {count: 20, name: 10, value: 100, url: 200};
 
 const fmt = hz => { const s = String(hz).padStart(7, '0'); return s.slice(0, -6) + '.' + s.slice(-6); };
@@ -292,12 +334,13 @@ function applySlices(r, hs) {
     c.root.classList.toggle('tx', sl.tx);
     c.ptt.hidden = !hs.enabled;
     c.ptt.classList.toggle('on', sl.tx && r.ptt);
-    c.name.textContent = 'Slice ' + sl.name;
+    c.name.textContent = chWord + ' ' + sl.name;
     c.freq.textContent = sl.hasFrequency && freqRules ? fmt(sl.frequencyHz) : '-';
     c.band.textContent = sl.hasFrequency ? sl.band || 'out of band' : '';
     c.mode.textContent = sl.mode;
-    c.rx.textContent = sl.rxAnt && 'RX ' + sl.rxAnt;
-    c.tx.textContent = sl.txAnt && 'TX ' + sl.txAnt;
+    const single = antMode === 'single';
+    c.rx.textContent = single ? sl.rxAnt : sl.rxAnt && 'RX ' + sl.rxAnt;
+    c.tx.textContent = single ? '' : sl.txAnt && 'TX ' + sl.txAnt;
     $('slices').append(c.root);
   });
   $('noSlice').hidden = open.length > 0;
@@ -312,6 +355,12 @@ function ruleText(i) {
 function applyState(s) {
   state = s;
   const r = s.radio;
+  if (r.channelWord) chWord = r.channelWord;
+  if (r.antennaMode) antMode = r.antennaMode;
+  // The device came back with another source (after switching): its rules and channels are different.
+  const switched = srcTag && r.tag !== srcTag;
+  srcTag = r.tag;
+  if (switched) loadRules();
   $('srcTag').textContent = r.tag;
   $('srcName').textContent = r.source;
   setLink($('hdrLink'), r.link, r.source + ' ' + r.link);
@@ -330,7 +379,7 @@ function applyState(s) {
   }
 
   const open = r.link === 'connected' ? r.slices : [];
-  $('actRule').replaceChildren(...open.length ? open.map(sl => el('div', {textContent: 'Slice ' + sl.name + ':  ' + ruleText(sl.activeRule)})) : ['none']);
+  $('actRule').replaceChildren(...open.length ? open.map(sl => el('div', {textContent: chWord + ' ' + sl.name + ':  ' + ruleText(sl.activeRule)})) : ['none']);
   const active = new Set(open.map(sl => sl.activeRule));
   rowEls.forEach((row, i) => row.tr.classList.toggle('act', !dirty && active.has(i)));
 
@@ -357,7 +406,7 @@ const fireResult = f => f.error.startsWith('skipped') ? f.error
   : (f.ok ? 'HTTP ' + f.code : f.error ? 'failed: ' + f.error : 'failed: HTTP ' + f.code) + ', ' + f.ms + ' ms';
 function showFires() {
   $('fires').replaceChildren(...fires.recent.length ? fires.recent.map(f => el('div', {},
-    el('div', {}, el('span', {className: 'dot' + (f.ok ? '' : ' bad')}), ago(f.atUptimeS) + '  \u00b7  Slice ' + f.slice + '  \u00b7  #' + (f.rule + 1) + ' ' + (f.off ? 'OFF' : 'ON') + '  \u00b7  ' + fireResult(f)),
+    el('div', {}, el('span', {className: 'dot' + (f.ok ? '' : ' bad')}), ago(f.atUptimeS) + '  \u00b7  ' + chWord + ' ' + f.slice + '  \u00b7  #' + (f.rule + 1) + ' ' + (f.off ? 'OFF' : 'ON') + '  \u00b7  ' + fireResult(f)),
     el('div', {className: 'u', textContent: f.url}))) : ['nothing fired yet']);
   rowEls.forEach(showInfo);
 }
@@ -365,7 +414,7 @@ function showInfo(row) {
   const parts = [['ON', row.rule.url], ['OFF', row.rule.off]].map(([kind, text]) => {
     const url = expanded(text), f = url ? fires.urls[url] : null;
     return {f, text: kind + ': ' + (!text.trim() ? 'no URL' : !url ? 'URL invalid' : !f ? 'not fired since the device started'
-      : 'last fired ' + ago(f.atUptimeS) + ' by slice ' + f.slice + ', ' + fireResult(f))};
+      : 'last fired ' + ago(f.atUptimeS) + ' by ' + wordLow() + ' ' + f.slice + ', ' + fireResult(f))};
   });
   const seen = parts.filter(p => p.f);
   row.info.className = 'info' + (!seen.length ? '' : seen.some(p => !p.f.ok) ? ' bad' : ' ok');
@@ -409,14 +458,16 @@ const antLists = {rx: [], tx: []};
 let antKey = '';
 function antennaSelect(rule, key, cls) {
   const list = antLists[key], value = rule[key];
-  const sel = el('select', {className: cls, title: key.toUpperCase() + ' antenna'}, el('option', {value: '', textContent: 'Any'}),
+  const single = antMode === 'single';
+  const sel = el('select', {className: cls, title: single ? 'Antenna' : key.toUpperCase() + ' antenna'}, el('option', {value: '', textContent: 'Any'}),
     ...list.map(a => el('option', {value: a, textContent: a})));
   if (value && !list.includes(value)) sel.append(el('option', {value, textContent: value + ' (not reported)'}));
   sel.value = value;
-  sel.addEventListener('change', () => { rule[key] = sel.value; markDirty(); });
+  // One antenna: stored as RX and TX antenna, which the device reports alike.
+  sel.addEventListener('change', () => { rule[key] = sel.value; if (single) rule.tx = sel.value; markDirty(); });
   return sel;
 }
-const sliceNames = mask => Array.from({length: sliceCount}, (_, s) => mask & (1 << s) ? String.fromCharCode(65 + s) : '').join('');
+const chNames = mask => channels.filter(c => mask & (1 << c.bit)).map(c => c.name);
 const urlOk = url => !url || /^http:\/\/[^\s/?#@:]+(:\d{1,5})?([/?#]\S*)?$/i.test(url);
 
 /* placeholders */
@@ -520,14 +571,14 @@ function checkRules() {
       else if (!urlOk(e.url)) c.errors.push(kind + ' URL must look like http://host/path' + (e.url !== text ? ' (is ' + e.url + ')' : ''));
     });
     if (r.off.trim() && !r.url.trim()) c.warnings.push('OFF URL without ON URL is never called');
-    if (!r.mask) c.warnings.push('no slice checked, never fires');
+    if (!r.mask) c.warnings.push('no ' + wordLow() + ' checked, never fires');
   });
   for (let i = 0; i < rules.length; i++) {
     for (let j = i + 1; j < rules.length; j++) {
       const a = hz[i], b = hz[j], shared = rules[i].mask & rules[j].mask;
       if (!shared || a.min === null || a.max === null || b.min === null || b.max === null) continue;
       if (a.min > b.max || b.min > a.max) continue;
-      const on = ' on slice ' + sliceNames(shared).split('').join(', ');
+      const on = ' on ' + wordLow() + ' ' + chNames(shared).join(', ');
       res[i].errors.push('overlaps #' + (j + 1) + on);
       res[j].errors.push('overlaps #' + (i + 1) + on);
     }
@@ -562,14 +613,18 @@ function showChecks() {
   return errors === 0 && phErrors === 0;
 }
 function render() {
+  const single = antMode === 'single', w = wordLow();
   $('rulesCard').classList.toggle('nofreq', !freqRules);
+  $('rulesCard').classList.toggle('single', single);
+  $('thCh').textContent = chWord + 's';
+  $('thRx').textContent = single ? 'Antenna' : 'RX ant';
   $('rulesHelp').textContent = (freqRules
-    ? 'When a checked slice settles inside a range with the chosen RX and TX antenna, its ON URL is called (HTTP GET); switching the antenna counts like tuning. It is not called again while another checked slice is already in that rule. Frequencies in MHz; ranges of rules sharing a slice must not overlap, whatever their antennas. "Any" matches every antenna.'
+    ? 'When a checked ' + w + ' settles inside a range with the chosen ' + (single ? 'antenna' : 'RX and TX antenna') + ', its ON URL is called (HTTP GET); switching the antenna counts like tuning. It is not called again while another checked ' + w + ' is already in that rule. Frequencies in MHz; ranges of rules sharing a ' + w + ' must not overlap, whatever their antennas. "Any" matches every antenna.'
     : 'This radio only reports the band. When it changes to a band with a rule, its ON URL is called (HTTP GET).')
-    + ' Before that, the OFF URL of the rule switched on last (on any slice) is called; if it fails, the ON URL is not called. Rules without ON URL call nothing.';
+    + ' Before that, the OFF URL of the rule switched on last (on any ' + w + ') is called; if it fails, the ON URL is not called. Rules without ON URL call nothing.';
   rowEls = [];
   // Spanning hidden columns would add phantom columns: count only the visible ones.
-  const columns = freqRules ? 11 : 8;
+  const columns = freqRules ? (single ? 10 : 11) : 8;
   $('rules').replaceChildren(...rules.length ? [] : [el('tr', {}, el('td', {colSpan: columns, className: 'l', textContent: 'No rules. Press Default to create one rule per band, or + Add rule.'}))], ...rules.map((rule, i) => {
     const input = (key, ph, max) => {
       const e = el('input', {value: rule[key], placeholder: ph});
@@ -589,10 +644,10 @@ function render() {
     url.addEventListener('input', noUrl);
     off.addEventListener('input', noUrl);
     noUrl();
-    const slices = el('div', {className: 'sls'}, ...Array.from({length: sliceCount}, (_, s) => {
-      const bit = 1 << s, box = el('input', {type: 'checkbox', checked: (rule.mask & bit) !== 0});
+    const slices = el('div', {className: 'sls'}, ...channels.map(ch => {
+      const bit = 1 << ch.bit, box = el('input', {type: 'checkbox', checked: (rule.mask & bit) !== 0});
       box.addEventListener('change', () => { rule.mask = box.checked ? rule.mask | bit : rule.mask & ~bit; markDirty(); });
-      return el('label', {}, box, String.fromCharCode(65 + s));
+      return el('label', {}, box, ch.name);
     }));
     const hint = el('div', {className: 'hint'}), fi = el('div', {className: 'fi'});
     const hintRow = el('tr', {className: 'hintrow', hidden: true}, el('td'), el('td', {colSpan: columns - 1}, hint, fi));
@@ -601,7 +656,7 @@ function render() {
     info.addEventListener('click', () => { row.infoOpen = !row.infoOpen; showInfo(row); });
     const tr = el('tr', {}, el('td', {className: 'w1 l', textContent: i + 1}), el('td', {className: 'bo'}, band.sel), el('td', {className: 'fq'}, from), el('td', {className: 'fq'}, to),
       el('td', {className: 'w1'}, slices),
-      el('td', {className: 'fq wa'}, antennaSelect(rule, 'rx', 'rxs')), el('td', {className: 'fq wa'}, antennaSelect(rule, 'tx', 'txs')),
+      el('td', {className: 'fq wa'}, antennaSelect(rule, 'rx', single ? '' : 'rxs')), el('td', {className: 'fq wa tx2'}, antennaSelect(rule, 'tx', 'txs')),
       el('td', {className: 'wu'}, url), el('td', {className: 'wu'}, off),
       el('td', {className: 'w1'}, el('div', {className: 'fb'}, onBtn, offBtn)),
       el('td', {className: 'w1'}, info),
@@ -624,7 +679,9 @@ async function loadRules() {
     const d = await api('/api/rules');
     ({maxRules, bands, frequencyRules: freqRules} = d);
     maxUrl = d.maxUrlLength;
-    sliceCount = d.sliceCount;
+    channels = d.channels;
+    chWord = d.channelWord;
+    antMode = d.antennaMode;
     if (d.maxPlaceholders) phMax = {count: d.maxPlaceholders, name: d.maxPlaceholderName, value: d.maxPlaceholderValue, url: d.maxExpandedUrlLength};
     placeholders = (d.placeholders || []).map(p => ({name: p.name, value: p.value, committed: p.name}));
     rules = d.rules.map(r => ({from: fmtShort(r.minHz), to: fmtShort(r.maxHz), url: r.url, off: r.offUrl || '', mask: r.sliceMask, rx: r.rxAnt, tx: r.txAnt}));
@@ -647,11 +704,11 @@ async function fire(text) {
   catch (err) { msg('rulesMsg', err.message, 'err'); }
 }
 const freeBand = () => bands.find(b => !rules.some(r => parse(r.from) === b.minHz));
-const bandRule = b => ({from: fmtShort(b.minHz), to: fmtShort(b.maxHz), url: '', off: '', mask: 1, rx: '', tx: ''});
+const bandRule = b => ({from: fmtShort(b.minHz), to: fmtShort(b.maxHz), url: '', off: '', mask: firstMask(), rx: '', tx: ''});
 const setRules = list => { rules = list; dirty = true; render(); };
 action('add', () => {
   const free = freqRules ? null : freeBand();
-  if (rules.length < maxRules) setRules([...rules, free ? bandRule(free) : {from: '', to: '', url: '', off: '', mask: 1, rx: '', tx: ''}]);
+  if (rules.length < maxRules) setRules([...rules, free ? bandRule(free) : {from: '', to: '', url: '', off: '', mask: firstMask(), rx: '', tx: ''}]);
 });
 action('defaults', () => {
   if (!rules.length || confirm('Replace the ' + rules.length + ' rules with one rule per band?')) setRules(bands.map(bandRule));
@@ -661,26 +718,90 @@ action('save', saveRules);
 addEventListener('beforeunload', e => { if (dirty) e.preventDefault(); });
 
 /* connect */
-let connBusy = false;
+let connBusy = false, connSource = 'flex';
+const BAUDS = [4800, 9600, 19200, 38400, 57600, 115200];
+document.querySelectorAll('select.baud').forEach(s => s.append(...BAUDS.map(b => el('option', {value: b, textContent: b}))));
+const hex = n => Number(n).toString(16).toUpperCase().padStart(2, '0');
+// CI-V address 01-EF typed as hex; null when invalid.
+function civAddress(id) {
+  const text = $(id).value.trim(), n = /^[0-9a-f]{1,2}$/i.test(text) ? parseInt(text, 16) : 0;
+  $(id).classList.toggle('bad-in', !(n >= 1 && n <= 0xEF));
+  return n >= 1 && n <= 0xEF ? n : null;
+}
+const syncSource = () => { const civ = $('src').value === 'civ'; $('flexForm').hidden = civ; $('civForm').hidden = !civ; };
+$('src').addEventListener('change', syncSource);
 async function loadConn(form) {
   if (connBusy) return;
   connBusy = true;
   try {
     const d = await api('/api/connection');
-    if (form) { $('host').value = d.host; $('port').value = d.port; }
+    connSource = d.source;
+    if (form) {
+      $('src').value = d.source;
+      $('host').value = d.host; $('port').value = d.port;
+      $('civRig').value = hex(d.civ.rigAddress); $('civOwn').value = hex(d.civ.controllerAddress);
+      $('civBaud').value = d.civ.baud; $('civPoll').value = d.civ.pollMs;
+      syncSource();
+    }
+    $('srcName').textContent = d.name;
     setLink($('connLink'), d.link);
     fill($('conn'), d.info);
   } catch (e) { msg('connMsg', 'Loading connection failed: ' + e.message, 'err'); }
   finally { connBusy = false; }
+  loadBridge(form);
 }
 action('saveConn', async () => {
+  const source = $('src').value, rig = civAddress('civRig'), own = civAddress('civOwn');
+  if (source === 'civ' && (rig === null || own === null)) return msg('connMsg', 'CI-V addresses must be 01-EF (hex)', 'err');
+  const switching = source !== connSource;
+  if (switching && !confirm('Switch the source to ' + $('src').selectedOptions[0].textContent + '? All ' + rules.length + ' rules are deleted and Bumblebxx reboots.')) return;
+  const body = {source, host: $('host').value.trim(), port: Number($('port').value)};
+  if (rig !== null && own !== null) body.civ = {rigAddress: rig, controllerAddress: own, baud: Number($('civBaud').value), pollMs: Number($('civPoll').value)};
   try {
-    await api('/api/connection', {host: $('host').value.trim(), port: Number($('port').value)});
-    msg('connMsg', 'Saved', 'ok');
-    setTimeout(() => loadConn(false), 1000);
+    const r = await api('/api/connection', body);
+    msg('connMsg', r.reboot ? 'Saved. Bumblebxx reboots with the new source; the rules are empty.' : 'Saved', 'ok');
+    if (!r.reboot) setTimeout(() => loadConn(false), 1000);
   } catch (e) { msg('connMsg', e.message, 'err'); }
 });
 setInterval(() => { if (tab === 'connect' && !document.hidden) loadConn(false); }, 5000);
+
+/* bridge mode */
+async function loadBridge(form) {
+  try {
+    const d = await api('/api/bridge');
+    if (form) { $('brEn').checked = d.enabled; $('brAddr').value = hex(d.address); $('brBaud').value = d.baud; $('brInt').value = d.intervalS; }
+    setLink($('bridgeState'), d.running ? 'connected' : d.enabled ? 'connecting' : 'disconnected', d.running ? 'running' : d.enabled ? 'waiting' : 'off');
+    fill($('bridgeInfo'), [['Status', d.running ? 'running' : d.reason], ...d.interface ? [['Interface', d.interface]] : [],
+      ['Sending', d.hasFrequency ? fmt(d.frequencyHz) + ' MHz' + (d.mode ? ' ' + d.mode : '') : 'nothing (no TX slice)'],
+      ['Messages sent', String(d.framesSent)], ['Requests answered', String(d.pollsAnswered)]]);
+  } catch (e) { msg('bridgeMsg', 'Loading bridge failed: ' + e.message, 'err'); }
+}
+action('saveBridge', async () => {
+  const address = civAddress('brAddr');
+  if (address === null) return msg('bridgeMsg', 'CI-V address must be 01-EF (hex)', 'err');
+  try {
+    await api('/api/bridge', {enabled: $('brEn').checked, address, baud: Number($('brBaud').value), intervalS: Number($('brInt').value)});
+    msg('bridgeMsg', 'Saved', 'ok');
+    loadBridge(false);
+  } catch (e) { msg('bridgeMsg', e.message, 'err'); }
+});
+//sim:begin
+
+/* simulation (test firmware only; removed from normal builds by tools/web_variant.py) */
+async function loadSim() {
+  try {
+    const d = await api('/api/sim');
+    if (!$('simSc').options.length) $('simSc').append(...d.scenarios.map(s => el('option', {value: s.id, textContent: s.name})));
+    $('simEn').checked = d.enabled;
+    if (d.scenario) $('simSc').value = d.scenario;
+    setLink($('simState'), d.enabled ? 'connected' : 'disconnected', !d.enabled ? 'off' : d.scenario ? 'running: ' + d.scenario : 'on, no scenario');
+  } catch (e) { msg('simMsg', 'Loading simulation failed: ' + e.message, 'err'); }
+}
+const simPost = (body, text) => api('/api/sim', body).then(() => { msg('simMsg', text, 'ok'); loadSim(); }).catch(e => msg('simMsg', e.message, 'err'));
+$('simEn').addEventListener('change', () => simPost({enabled: $('simEn').checked}, $('simEn').checked ? 'Simulation on' : 'Simulation off: CI-V uses the hardware again'));
+action('simStart', () => simPost({enabled: true, scenario: $('simSc').value}, 'Scenario started'));
+action('simStop', () => simPost({enabled: true, scenario: ''}, 'Scenario stopped'));
+//sim:end
 
 /* settings */
 async function loadSettings() {
@@ -699,19 +820,22 @@ async function loadSettings() {
     $('hsp').checked = d.hotSwitchProtect;
     $('user').value = d.authUser;
   } catch (e) { msg('netMsg', 'Loading settings failed: ' + e.message, 'err'); }
+  //sim:begin
+  loadSim();
+  //sim:end
 }
 const syncDhcp = () => document.querySelectorAll('.st').forEach(e => e.disabled = $('dhcp').checked);
 $('dhcp').addEventListener('change', syncDhcp);
 const post = (id, path, body, text) => api(path, body).then(() => msg(id, text, 'ok')).catch(e => msg(id, e.message, 'err'));
 action('saveNet', () => post('netMsg', '/api/network', {dhcp: $('dhcp').checked, ip: $('nip').value, subnet: $('nmask').value, gateway: $('ngw').value, dns: $('ndns').value},
-  'Saved. Bumblebee reboots; with a new address, open it under that address.'));
+  'Saved. Bumblebxx reboots; with a new address, open it under that address.'));
 $('hsp').addEventListener('change', () => post('hspMsg', '/api/options', {hotSwitchProtect: $('hsp').checked},
   $('hsp').checked ? 'Hotswitch protect is on' : 'Hotswitch protect is off: rules also fire while transmitting'));
 action('saveAuth', () => post('authMsg', '/api/auth', {user: $('user').value, password: $('apass').value}, 'Saved. Your browser will ask for the new login.'));
-action('reboot', () => confirm('Reboot Bumblebee?') && post('sysMsg', '/api/reboot', {}, 'Rebooting...'));
+action('reboot', () => confirm('Reboot Bumblebxx?') && post('sysMsg', '/api/reboot', {}, 'Rebooting...'));
 action('reset', () => {
   if (prompt('Factory reset deletes network settings, login, radio address and all rules.\nType RESET to confirm.') !== 'RESET') return;
-  post('sysMsg', '/api/factory-reset', {confirm: 'RESET'}, 'Resetting. Bumblebee restarts with DHCP; login admin / bumblebee.');
+  post('sysMsg', '/api/factory-reset', {confirm: 'RESET'}, 'Resetting. Bumblebxx restarts with DHCP; login admin / bumblebxx.');
 });
 action('backup', () => { location.href = '/api/backup'; });
 action('restore', () => $('file').click());
