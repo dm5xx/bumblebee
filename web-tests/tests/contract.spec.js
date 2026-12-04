@@ -4,7 +4,7 @@
 const fs = require('fs');
 const path = require('path');
 const { test, expect, openTab, fw, ruleRows } = require('./fixtures');
-const { makeDevice } = require('../mock/device');
+const { makeDevice, fakeFirmware } = require('../mock/device');
 const { defaultSerialInfo, serialReboots } = require('../mock/serialInfo');
 const installSerial = require('../mock/serial');
 const { pageHtml } = require('../mock/page');
@@ -14,7 +14,8 @@ const root = path.resolve(__dirname, '../..');
 const indexHtml = pageHtml(false);
 const simHtml = pageHtml(true);
 const serialHtml = fs.readFileSync(path.join(root, 'tools/serial-config.html'), 'utf8');
-const apiPaths = html => new Set([...html.matchAll(/'(\/api\/[\w-]+)'/g)].map(m => m[1]));
+// '/api/x' or '/api/x/y?' + query.
+const apiPaths = html => new Set([...html.matchAll(/'(\/api\/[\w\/-]+?)\??'/g)].map(m => m[1]));
 
 // Flat set of field names used in a mock payload. Keys of "urls" are URLs (data), so only their values count.
 function fields(value, out = new Set()) {
@@ -51,8 +52,55 @@ test.describe('responses: mock vs firmware JSON', () => {
   test('GET /api/settings', () => sameFields(fields(get(fullDevice(), '/api/settings')), fw.response.settings, 'settings'));
   test('GET /api/backup', () => sameFields(fields(get(fullDevice(), '/api/backup')), fw.response.backup, 'backup'));
   test('GET /api/bridge', () => sameFields(fields(get(fullDevice(), '/api/bridge')), fw.response.bridge, 'bridge'));
+  test('GET /api/serial-bridge', () => sameFields(fields(get(fullDevice(), '/api/serial-bridge')), fw.response.serialBridge, 'serial bridge'));
+  test('POST /api/serial-bridge checks like SettingsValidator validateSerialBridge', () => {
+    const dev = makeDevice();
+    const post = body => dev.respond('/api/serial-bridge', 'POST', { enabled: true, model: 'ftdx10', baud: 9600, stopBits: 2, intervalS: 1, ...body });
+    expect(post({ enabled: 'yes' }).json.error).toBe('Expected "enabled": true or false');
+    expect(post({ model: 'xx' }).json.error).toBe('Unknown serial rig model');
+    expect(post({ baud: 1200 }).json.error).toBe('Baud rate must be 4800, 9600, 19200, 38400, 57600 or 115200');
+    expect(post({ baud: 57600 }).json.error).toBe('Yaesu FTDX10 supports up to 38400 baud');
+    expect(post({ stopBits: 0 }).json.error).toBe('Stop bits must be 1 or 2');
+    expect(post({ intervalS: 61 }).json.error).toBe('Repeat interval must be 1-60 s');
+    expect(post({ model: 'k4', baud: 115200, stopBits: 1 }).status).toBe(200);
+    expect(get(dev, '/api/serial-bridge')).toMatchObject({ enabled: true, model: 'k4', baud: 115200, stopBits: 1, intervalS: 1 });
+  });
+  test('GET /api/bridge/set (URL command)', () => {
+    const dev = fullDevice();
+    dev.bridge.running = true;
+    const r = dev.respond('/api/bridge/set', 'GET', { band: '20m', mode: 'USB' });
+    expect(r.status).toBe(200);
+    sameFields(fields(r.json), fw.response.bridgeSet, 'bridge set');
+    expect(fw.request.bridgeSet).toEqual(['band', 'hz', 'mhz', 'mode']);
+    expect(fw.civModes.aliases.map(a => a.name)).toContain('DIGU');
+  });
   test('GET /api/sim (simulation firmware)', () => {
     sameFields(fields(get(makeDevice({ simulation: true }), '/api/sim')), fw.response.sim, 'sim');
+  });
+
+  test('GET /api/update and the reply to an update chunk', () => {
+    const dev = makeDevice();
+    sameFields(fields(get(dev, '/api/update')), fw.response.update, 'update');
+    const image = fakeFirmware('1.5.0:normal', 100);
+    const r = dev.respond('/api/update', 'POST', { offset: '0', size: '100', data: image });
+    expect(r.status).toBe(200);
+    sameFields(fields(r.json), fw.response.updateChunk, 'update chunk');
+    expect(get(dev, '/api/update')).toMatchObject({ state: 'done', uploaded: '1.5.0:normal' });
+  });
+  test('the mock refuses update chunks like core/FirmwareUpload', () => {
+    const dev = makeDevice(), image = fakeFirmware('1.5.0:normal', 100);
+    const post = (offset, size, data) => dev.respond('/api/update', 'POST', { offset: String(offset), size: String(size), data });
+    expect(post(0, 100, Buffer.from([0x00, 1, 2])).json.error).toBe('Not an ESP32 firmware image');
+    expect(post(0, dev.update.maxSize + 1, image.subarray(0, 10)).status).toBe(400);
+    expect(post(0, 100, Buffer.alloc(fw.update.maxChunk + 1, fw.update.magic)).status).toBe(400);
+    expect(post(10, 100, image.subarray(10, 20)).status).toBe(409);
+    expect(post(0, 100, image.subarray(0, 10)).status).toBe(200);
+    expect(post(20, 100, image.subarray(20, 30)).json.error).toBe('Expected offset 10');
+    expect(post(10, 100, fakeFirmware('', 90)).status).toBe(200);
+    expect(get(dev, '/api/update')).toMatchObject({ state: 'failed', error: 'Not a Bumblebxx firmware' });
+    expect(dev.respond('/api/update', 'POST', { size: '100', data: image }).json.error).toMatch(/offset/);
+    dev.update.maxSize = 0;
+    expect(post(0, 100, image).status).toBe(409);
   });
 
   test('CI-V source: state and rules carry the same fields as with Flex', () => {
@@ -61,6 +109,40 @@ test.describe('responses: mock vs firmware JSON', () => {
     sameFields(fields(get(dev, '/api/state')), fw.response.state, 'state (civ)');
     sameFields(fields(get(dev, '/api/rules')), fw.response.rules, 'rules (civ)');
     sameFields(fields(get(dev, '/api/connection')), fw.response.connection, 'connection (civ)');
+  });
+
+  test('serial CAT source: state, rules and connection carry the same fields as with Flex', () => {
+    const dev = fullDevice();
+    dev.useSource('serial');
+    sameFields(fields(get(dev, '/api/state')), fw.response.state, 'state (serial)');
+    sameFields(fields(get(dev, '/api/rules')), fw.response.rules, 'rules (serial)');
+    sameFields(fields(get(dev, '/api/connection')), fw.response.connection, 'connection (serial)');
+    expect(get(dev, '/api/rules')).toMatchObject({ source: 'serial', ...fw.view.serial, channels: fw.channels.serial });
+  });
+
+  test('serial CAT models are the firmware table (core/CatModels.cpp)', () => {
+    const models = get(makeDevice(), '/api/connection').serialModels;
+    expect(models).toEqual(fw.catModels);
+    expect(models.map(m => m.key)).toEqual(['ts480', 'ts590s', 'ts590sg', 'ts890s', 'ts990s', 'k3', 'k3s', 'k4', 'kx2', 'kx3',
+      'ft710', 'ft891', 'ft991', 'ftdx10', 'ftdx101d', 'ftdx101mp']);
+    for (const m of models) {
+      expect(['kenwood', 'elecraft', 'yaesu'], m.key).toContain(m.family);
+      expect([1, 2], m.key).toContain(m.stopBits);
+      expect(m.antennas >= 0 && m.antennas <= 4, m.key).toBe(true);
+    }
+  });
+
+  test('POST /api/connection checks the serial settings like SettingsValidator validateCat', () => {
+    const dev = makeDevice();
+    const post = serial => dev.respond('/api/connection', 'POST', { host: '', port: 4992, serial });
+    expect(post({ model: 'xx' }).json.error).toBe('Unknown serial rig model');
+    expect(post({ baud: 1200 }).json.error).toBe('Baud rate must be 4800, 9600, 19200, 38400, 57600 or 115200');
+    expect(post({ model: 'k3', baud: 115200 }).json.error).toBe('Elecraft K3 supports up to 38400 baud');
+    expect(post({ stopBits: 3 }).json.error).toBe('Stop bits must be 1 or 2');
+    expect(post({ pollMs: 10 }).json.error).toBe('Poll interval must be 50-5000 ms');
+    expect(dev.respond('/api/connection', 'POST', { source: 'x' }).json.error).toBe('Source must be "flex", "civ" or "serial"');
+    expect(post({ model: 'ts480', baud: 115200, stopBits: 1, pollMs: 100, autoInfo: true }).status).toBe(200);
+    expect(get(dev, '/api/connection').serial).toEqual({ model: 'ts480', baud: 115200, stopBits: 1, pollMs: 100, autoInfo: true });
   });
 
   test('POST answers {ok, reboot}; errors answer {ok:false, error}', () => {
@@ -104,7 +186,11 @@ test.describe('routes, limits and constants', () => {
   test('the mock implements exactly the routes of the firmware', () => {
     expect(makeDevice().routes).toEqual(fw.routes);
     expect(makeDevice({ simulation: true }).routes).toEqual([...fw.routes, ...fw.simRoutes].sort());
-    expect(fw.simRoutes).toEqual(['GET /api/sim', 'POST /api/sim']);
+    expect(fw.simRoutes).toEqual(['GET /api/sim', 'POST /api/sim', 'POST /api/sim-restart']);
+  });
+
+  test('only the bridge URL command answers without login', () => {
+    expect(fw.publicRoutes).toEqual(['GET /api/bridge/set']);
   });
 
   test('every API path the pages call exists in the firmware', () => {
@@ -140,10 +226,27 @@ test.describe('routes, limits and constants', () => {
     expect(rules.channels).toEqual(fw.channels.flex);
     expect(fw.channels.flex).toHaveLength(fw.limits.sliceCount);
     expect(fw.channels.civ.map(c => c.name)).toEqual(['Main', 'Sub']);
+    expect(fw.channels.serial.map(c => c.name)).toEqual(['A', 'B']);
+    // CI-V channels follow the rig model (CivRadioSource::channelCount): Sub only on Main/Sub rigs.
     const civ = makeDevice();
     civ.useSource('civ');
+    expect(get(civ, '/api/connection').civ.model).toBe('generic');
+    expect(get(civ, '/api/rules').channels).toEqual(fw.channels.civ.slice(0, 1));
+    civ.useSource('civ', 'ic7610');
     expect(get(civ, '/api/rules').channels).toEqual(fw.channels.civ);
     expect(rules.bands).toEqual(fw.bands);
+  });
+
+  test('CI-V rig models are the firmware table (core/CivModels.cpp)', () => {
+    const models = get(makeDevice(), '/api/connection').civModels;
+    expect(models).toEqual(fw.civModels);
+    expect(models[0].key).toBe('generic');
+    expect(models.map(m => m.key)).toEqual(expect.arrayContaining(['ic7300', 'ic7300mk2', 'ic705', 'ic7610', 'ic7760', 'ic7800', 'ic785x']));
+    for (const m of models) {
+      expect(m.address >= 1 && m.address <= 0xEF, m.key).toBe(true);
+      expect(m.antennas >= 0 && m.antennas <= 4, m.key).toBe(true);
+    }
+    expect(new Set(models.map(m => m.key)).size).toBe(models.length);
     expect(fw.bands.length).toBeGreaterThan(5);
   });
 
@@ -217,6 +320,7 @@ test.describe('requests: what the UI sends vs what the firmware reads', () => {
     sameFields(fields(body), fw.request.connection, 'connection request');
     expect(typeof body.port).toBe('number');
     expect(typeof body.civ.rigAddress).toBe('number');
+    expect(body.civ.model).toBe('generic');
   });
 
   test('POST /api/bridge', async ({ app }) => {
@@ -228,6 +332,16 @@ test.describe('requests: what the UI sends vs what the firmware reads', () => {
     const body = dev.lastBody('/api/bridge');
     expect(keysOf(body)).toEqual(fw.request.bridge);
     expect(typeof body.enabled).toBe('boolean');
+    expect(body.model).toBe('generic');
+  });
+
+  test('POST /api/serial-bridge', async ({ app }) => {
+    const { page, dev } = app;
+    await openTab(page, 'connect');
+    await expect(page.locator('#sbModel')).toHaveValue('ftdx10');
+    await page.locator('#saveSb').click();
+    await expect(page.locator('#sbMsg')).toHaveText('Saved');
+    expect(keysOf(dev.lastBody('/api/serial-bridge'))).toEqual(fw.request.serialBridge);
   });
 
   test('POST /api/network, /api/auth, /api/options', async ({ app }) => {
@@ -258,6 +372,19 @@ test.describe('requests: what the UI sends vs what the firmware reads', () => {
     await page.locator('#reset').click();
     await expect(page.locator('#sysMsg')).toHaveClass(/ok/);
     expect(keysOf(dev.lastBody('/api/factory-reset'))).toEqual(fw.request.factoryReset);
+  });
+
+  test('POST /api/update: query parameters and raw chunks', async ({ app }) => {
+    const { page, dev } = app;
+    await openTab(page, 'settings');
+    const image = fakeFirmware('1.5.0:normal', fw.update.maxChunk * 2 + 5);
+    await page.locator('#fwFile').setInputFiles({ name: 'b.bin', mimeType: 'application/octet-stream', buffer: image });
+    page.once('dialog', d => d.accept());
+    await page.locator('#fwInstall').click();
+    await expect(page.locator('#fwMsg')).toHaveClass(/ok/);
+    const chunks = dev.callsTo('/api/update', 'POST');
+    for (const c of chunks) expect(Object.keys(c.body).filter(k => k !== 'length').sort()).toEqual(fw.request.update);
+    expect(chunks.map(c => [c.body.offset, c.body.length])).toEqual([['0', fw.update.maxChunk], [String(fw.update.maxChunk), fw.update.maxChunk], [String(fw.update.maxChunk * 2), 5]]);
   });
 
   test('the UI uses the HTTP methods the firmware registers', async ({ app }) => {

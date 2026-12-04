@@ -21,9 +21,23 @@ void RuleEngine::setRules(const RuleList& rules, uint32_t nowMs) {
     state.pending = kNoRule;
   }
   rules_ = rules;
+  for (Resume& resume : resume_) resume = Resume();
   for (size_t channel = 0; channel < kChannelCount; ++channel) {
     if (channels_[channel].hasFrequency) evaluate(channel, nowMs);
   }
+}
+
+void RuleEngine::resumeActive(size_t channel, int rule, uint32_t untilMs) {
+  if (channel >= kChannelCount || rule < 0 || static_cast<size_t>(rule) >= rules_.size()) return;
+  if (!rules_[static_cast<size_t>(rule)].appliesTo(channel)) return;
+  resume_[channel] = Resume{rule, untilMs};
+}
+
+bool RuleEngine::settling() const {
+  for (const ChannelTracking& state : channels_) {
+    if (state.pending != kNoRule) return true;
+  }
+  return false;
 }
 
 void RuleEngine::onFrequency(size_t channel, uint32_t hz, uint32_t nowMs, const std::string& rxAntenna,
@@ -107,6 +121,16 @@ int RuleEngine::findRule(size_t channel) const {
 void RuleEngine::evaluate(size_t channel, uint32_t nowMs) {
   ChannelTracking& state = channels_[channel];
   const int match = findRule(channel);
+  Resume& resume = resume_[channel];
+  if (resume.rule != kNoRule) {
+    const bool same = match == resume.rule && static_cast<int32_t>(nowMs - resume.untilMs) < 0;
+    resume = Resume();
+    if (same) {
+      state.active = match;
+      state.pending = kNoRule;
+      return;
+    }
+  }
   if (match == kNoRule || match == state.active) {
     state.pending = kNoRule;
     return;

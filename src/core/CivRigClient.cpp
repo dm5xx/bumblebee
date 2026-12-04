@@ -6,7 +6,9 @@ namespace bumblebxx {
 
 namespace {
 
-constexpr const char* kAntennaNames[] = {"ANT1", "ANT2"};
+constexpr const char* kAntennaNames[] = {"ANT1", "ANT2", "ANT3", "ANT4"};
+constexpr const char* kAntennaLists[] = {"", "ANT1", "ANT1,ANT2", "ANT1,ANT2,ANT3", "ANT1,ANT2,ANT3,ANT4"};
+constexpr uint8_t kMaxAntennas = 4;
 constexpr size_t kMaxBytesPerLoop = 256;
 static_assert(kSliceCount >= 2, "CI-V uses slice 0 (main) and 1 (sub)");
 
@@ -15,6 +17,7 @@ static_assert(kSliceCount >= 2, "CI-V uses slice 0 (main) and 1 (sub)");
 void CivRigClient::configure(const CivLinkConfig& config, uint32_t nowMs) {
   if (config == config_) return;
   config_ = config;
+  if (config_.antennas > kMaxAntennas) config_.antennas = kMaxAntennas;
   reset(nowMs);
   refresh();
 }
@@ -25,22 +28,34 @@ void CivRigClient::setPort(ICivPort* port, uint32_t nowMs) {
   refresh();
 }
 
+bool CivRigClient::wanted(Query query) const {
+  switch (query) {
+    case Selection:
+    case OtherFrequency:
+    case OtherMode:
+      return config_.mainSub;
+    case Antenna:
+      return config_.antennas > 0;
+    default:
+      return true;
+  }
+}
+
 void CivRigClient::reset(uint32_t nowMs) {
   link_ = port_ != nullptr ? RadioLink::Connecting : RadioLink::Disconnected;
   transmitting_ = false;
   dirty_ = true;
   parser_ = civ::FrameParser{};
   for (size_t i = 0; i < kQueryCount; ++i) {
-    supported_[i] = true;
+    supported_[i] = wanted(static_cast<Query>(i));
     misses_[i] = 0;
   }
   pending_ = false;
-  nextQuery_ = MainFrequency;
+  nextQuery_ = Frequency;
   lastPollMs_ = nowMs - config_.pollIntervalMs;
   heard_ = false;
-  mainKnown_ = subKnown_ = false;
-  mainHz_ = subHz_ = 0;
-  mainMode_ = subMode_ = nullptr;
+  selected_ = other_ = Receiver();
+  selectionKnown_ = subSelected_ = false;
   antenna_ = -1;
 }
 
@@ -81,10 +96,11 @@ bool CivRigClient::loop(uint32_t nowMs) {
 
 void CivRigClient::sendQuery(Query query, uint32_t nowMs) {
   static constexpr uint8_t kBodies[kQueryCount][2] = {
-      {civ::kReadFrequency, 0},   {civ::kReadMode, 0},  {civ::kVfoFrequency, 0x01},
-      {civ::kVfoMode, 0x01},      {civ::kAntenna, 0},   {civ::kTransceiverStatus, 0x00},
+      {civ::kReadFrequency, 0},          {civ::kReadMode, 0},     {civ::kSelectVfo, civ::kMainSubSelection},
+      {civ::kVfoFrequency, 0x01},        {civ::kVfoMode, 0x01},   {civ::kAntenna, 0},
+      {civ::kTransceiverStatus, 0x00},
   };
-  static constexpr uint8_t kLengths[kQueryCount] = {1, 1, 2, 2, 1, 2};
+  static constexpr uint8_t kLengths[kQueryCount] = {1, 1, 2, 2, 2, 1, 2};
   uint8_t frame[civ::kMaxFrame];
   const size_t length =
       civ::buildFrame(config_.rigAddress, config_.controllerAddress, kBodies[query], kLengths[query], frame, sizeof(frame));
@@ -108,7 +124,7 @@ void CivRigClient::handle(const civ::Frame& frame, uint32_t nowMs) {
   const uint8_t* b = frame.body;
   const size_t n = frame.length;
   bool answered = false;
-  Query answer = MainFrequency;
+  Query answer = Frequency;
   switch (b[0]) {
     case civ::kOk:
       pending_ = false;
@@ -119,40 +135,41 @@ void CivRigClient::handle(const civ::Frame& frame, uint32_t nowMs) {
       return;
     case civ::kSendFrequency:
     case civ::kReadFrequency:
-      if (civ::decodeFrequency(b + 1, n - 1, mainHz_)) mainKnown_ = true;
+      if (civ::decodeFrequency(b + 1, n - 1, selected_.hz)) selected_.known = true;
       answered = b[0] == civ::kReadFrequency;
-      answer = MainFrequency;
+      answer = Frequency;
       break;
     case civ::kSendMode:
     case civ::kReadMode:
-      if (n >= 2) mainMode_ = civ::modeName(b[1]);
+      if (n >= 2) selected_.mode = civ::modeName(b[1]);
       answered = b[0] == civ::kReadMode;
-      answer = MainMode;
+      answer = Mode;
+      break;
+    case civ::kSelectVfo:
+      // Read reply: 07 D2 <00 = main | else sub> (Hamlib icom_get_vfo).
+      if (n < 3 || b[1] != civ::kMainSubSelection) return;
+      if (selectionKnown_ && subSelected_ != (b[2] != 0x00)) std::swap(selected_, other_);  // the operator switched
+      subSelected_ = b[2] != 0x00;
+      selectionKnown_ = true;
+      answered = true;
+      answer = Selection;
       break;
     case civ::kVfoFrequency:
       if (n >= 2 + civ::kFrequencyBytes) {
-        uint32_t hz = 0;
-        if (civ::decodeFrequency(b + 2, n - 2, hz)) {
-          if (b[1] == 0x01) {
-            subHz_ = hz;
-            subKnown_ = true;
-          } else {
-            mainHz_ = hz;
-            mainKnown_ = true;
-          }
-        }
+        Receiver& target = b[1] == 0x01 ? other_ : selected_;
+        if (civ::decodeFrequency(b + 2, n - 2, target.hz)) target.known = true;
       }
       answered = true;
-      answer = SubFrequency;
+      answer = OtherFrequency;
       break;
     case civ::kVfoMode:
-      if (n >= 3 && b[1] == 0x01) subMode_ = civ::modeName(b[2]);
+      if (n >= 3) (b[1] == 0x01 ? other_ : selected_).mode = civ::modeName(b[2]);
       answered = true;
-      answer = SubMode;
+      answer = OtherMode;
       break;
     case civ::kAntenna:
-      // Assumed read reply: 12 <00 = ANT1 | 01 = ANT2> [RX ANT]; verify with the real rig.
-      if (n >= 2 && b[1] <= 1) antenna_ = static_cast<int8_t>(b[1]);
+      // Read reply: 12 <00..03 = ANT1..ANT4> [RX ANT] (Hamlib icom_get_ant, IC-7800 command table).
+      if (n >= 2 && b[1] < config_.antennas) antenna_ = static_cast<int8_t>(b[1]);
       answered = true;
       answer = Antenna;
       break;
@@ -172,13 +189,14 @@ void CivRigClient::handle(const civ::Frame& frame, uint32_t nowMs) {
 
 void CivRigClient::markUnsupported(Query query) {
   // Without frequency and mode there is no rig; keep asking for them.
-  if (query == MainFrequency || query == MainMode) return;
+  if (query == Frequency || query == Mode) return;
   supported_[query] = false;
   dirty_ = true;
-  if (query == SubFrequency) {
-    supported_[SubMode] = false;
-    subKnown_ = false;
+  if (query == OtherFrequency) {
+    supported_[OtherMode] = false;
+    other_ = Receiver();
   }
+  if (query == Selection) selectionKnown_ = subSelected_ = false;
   if (query == Antenna) antenna_ = -1;
   if (query == Transmit) transmitting_ = false;
 }
@@ -190,25 +208,26 @@ bool CivRigClient::refresh() {
   const bool connected = link_ == RadioLink::Connected;
   const bool hasAntenna = connected && supported_[Antenna] && antenna_ >= 0;
   const char* antenna = hasAntenna ? kAntennaNames[antenna_] : "";
-  if (hasAntenna) next.rxAntennaList = next.txAntennaList = "ANT1,ANT2";
+  if (hasAntenna) next.rxAntennaList = next.txAntennaList = kAntennaLists[config_.antennas];
   next.transmitting = connected && transmitting_;
 
-  const struct {
-    bool known;
-    uint32_t hz;
-    const char* mode;
-    bool tx;
-  } receivers[2] = {{mainKnown_, mainHz_, mainMode_, true}, {subKnown_ && supported_[SubFrequency], subHz_, subMode_, false}};
+  // Main/Sub are the physical receivers: swapped when the rig reports the sub receiver as selected.
+  const bool hasOther = config_.mainSub && supported_[OtherFrequency] && other_.known;
+  const bool swapped = config_.mainSub && selectionKnown_ && subSelected_;
+  const Receiver none;
+  const Receiver& main = swapped ? (hasOther ? other_ : none) : selected_;
+  const Receiver& sub = !config_.mainSub ? none : swapped ? selected_ : (hasOther ? other_ : none);
+  const Receiver* receivers[2] = {&main, &sub};
 
   for (size_t i = 0; i < 2; ++i) {
     SliceState& slice = next.slices[i];
-    if (!connected || !receivers[i].known) continue;
+    if (!connected || !receivers[i]->known) continue;
     slice.open = true;
-    slice.tx = receivers[i].tx;
+    slice.tx = i == 0;
     slice.letter = sliceLetter(i);
     slice.hasFrequency = true;
-    slice.frequencyHz = receivers[i].hz;
-    slice.mode = receivers[i].mode != nullptr ? receivers[i].mode : "";
+    slice.frequencyHz = receivers[i]->hz;
+    slice.mode = receivers[i]->mode != nullptr ? receivers[i]->mode : "";
     slice.rxAntenna = slice.txAntenna = antenna;
   }
   if (next == state_) return false;

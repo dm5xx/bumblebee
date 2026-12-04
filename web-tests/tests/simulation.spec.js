@@ -32,7 +32,7 @@ test.describe('simulation firmware', () => {
     expect(dev.lastBody('/api/sim')).toEqual({ enabled: true });
     await expect(page.locator('#simState')).toHaveText('on, no scenario');
     await page.locator('#simEn').uncheck();
-    await expect(page.locator('#simMsg')).toContainText('Simulation off');
+    await expect(page.locator('#simMsg')).toHaveText('Simulation off: CI-V and serial use the hardware again');
     await expect(page.locator('#simState')).toHaveText('off');
   });
 
@@ -48,6 +48,34 @@ test.describe('simulation firmware', () => {
     await page.locator('#simStop').click();
     await expect(page.locator('#simMsg')).toHaveText('Scenario stopped');
     await expect(page.locator('#simState')).toHaveText('on, no scenario');
+  });
+
+  test('both bridges run on the simulated amplifiers while the simulation is on (source Flex)', async ({ app, dev }) => {
+    const { page } = app;
+    Object.assign(dev.bridge, { enabled: true, reason: 'no CI-V interface (hardware not configured yet)' });
+    Object.assign(dev.serialBridge, { enabled: true, reason: 'no serial interface (hardware not configured yet)' });
+    await openTab(page, 'settings');
+    await page.locator('#simEn').check();
+    await expect(page.locator('#simMsg')).toHaveText('Simulation on');
+    expect(dev.bridge).toMatchObject({ running: true, interface: 'simulated PA' });
+    expect(dev.serialBridge).toMatchObject({ running: true, interface: 'simulated PA (serial)' });
+    await openTab(page, 'connect');
+    await expect(page.locator('#sbState')).toHaveText('running');
+    await expect(page.locator('#sbInfo')).toContainText('simulated PA (serial)');
+    await expect(page.locator('#bridgeState')).toHaveText('running');
+  });
+
+  test('the serial CAT source reads the simulated CAT rig; its bridge stays blocked', async ({ app, dev }) => {
+    const { page } = app;
+    dev.useSource('serial', 'ts590sg');
+    dev.rules = [];
+    dev.serialBridge.enabled = true;
+    await openTab(page, 'settings');
+    await page.locator('#simEn').check();
+    await expect(page.locator('#simMsg')).toHaveText('Simulation on');
+    expect(dev.serialBridge).toMatchObject({ running: false, reason: 'not available while serial CAT is the source' });
+    await openTab(page, 'connect');
+    await expect(page.locator('#conn')).toContainText('simulated CAT rig');
   });
 
   test('shows device errors', async ({ app, dev }) => {

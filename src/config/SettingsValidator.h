@@ -11,6 +11,10 @@ bool validateAuth(const String& user, const String& password, String& error);
 bool validateFlexEndpoint(const String& host, long port, String& error);
 // Raw values from a request; ranges checked before they are narrowed into CivSettings/BridgeSettings.
 bool validateCiv(long rigAddress, long controllerAddress, long baud, long pollMs, String& error);
+// Serial CAT source: baud up to the model's highest rate (Hamlib), 1 or 2 stop bits, poll 50-5000 ms.
+bool validateCat(const CatModel& model, long baud, long stopBits, long pollMs, String& error);
 bool validateBridge(long address, long baud, long intervalS, String& error);
+// Serial bridge: baud and stop bits as for the serial source, repeat interval 1-60 s.
+bool validateSerialBridge(const CatModel& model, long baud, long stopBits, long intervalS, String& error);
 
 }  // namespace bumblebxx

@@ -19,7 +19,7 @@ constexpr ScenarioInfo kScenarios[kScenarioCount] = {
     {"bands", "Band change (next band every 3 s)"},
     {"tune", "Tuning (5 kHz steps every 0.5 s)"},
     {"vfo", "Swap main and sub (every 4 s)"},
-    {"antenna", "Switch ANT1 / ANT2 (every 4 s)"},
+    {"antenna", "Switch antenna ANT1..ANTn of the model (every 4 s)"},
     {"mode", "Mode change (every 3 s)"},
     {"ptt", "PTT (2 s transmit, 3 s receive)"},
     {"linkloss", "Link loss (6 s silent, 10 s back)"},
@@ -42,10 +42,16 @@ void Simulation::setEnabled(bool enabled) {
   if (enabled == enabled_) return;
   enabled_ = enabled;
   scenario_ = -1;
+  antennaStep_ = 0;
   rig_.reset();
   pa_.reset();
-  source_.setPort(enabled ? static_cast<ICivPort*>(&rig_) : hardware_);
-  bridge_.setPort(enabled ? static_cast<ICivPort*>(&pa_) : hardware_);
+  catRig_.reset();
+  catPa_.reset();
+  mirrorToCat();
+  civ_.source.setPort(enabled ? static_cast<ICivPort*>(&rig_) : civ_.hardware);
+  civ_.bridge.setPort(enabled ? static_cast<ICivPort*>(&pa_) : civ_.hardware);
+  cat_.source.setPort(enabled ? static_cast<ICatPort*>(&catRig_) : cat_.hardware);
+  cat_.bridge.setPort(enabled ? static_cast<ICatPort*>(&catPa_) : cat_.hardware);
   BB_LOG("Simulation %s", enabled ? "on" : "off");
 }
 
@@ -113,9 +119,13 @@ void Simulation::step(uint8_t scenario, uint32_t nowMs) {
       rig_.announceMain();
       break;
     }
-    case Antenna:
-      rig_.antenna ^= 1;
+    case Antenna: {
+      // One step for both rigs; each wraps at its own model's antenna count.
+      ++antennaStep_;
+      const uint8_t antennas = rig_.antennaCount();
+      rig_.antenna = antennas > 0 ? static_cast<uint8_t>(antennaStep_ % antennas) : 0;
       break;
+    }
     case Mode:
       nextMode();
       rig_.announceMain();
@@ -132,11 +142,30 @@ void Simulation::step(uint8_t scenario, uint32_t nowMs) {
   }
 }
 
+void Simulation::mirrorToCat() {
+  const auto same = [](const VirtualCatRig::Vfo& vfo, const VirtualIcomRig::Receiver& rx) {
+    const char* name = civ::modeName(rx.mode);
+    return vfo.hz == rx.hz && vfo.mode == name;
+  };
+  const uint8_t antennas = catRig_.antennaCount();
+  const uint8_t antenna = antennas > 0 ? static_cast<uint8_t>(antennaStep_ % antennas) : 0;
+  const bool changed = !same(catRig_.a, rig_.main) || !same(catRig_.b, rig_.sub) || catRig_.antenna != antenna ||
+                       catRig_.transmitting != rig_.transmitting;
+  catRig_.a = {rig_.main.hz, civ::modeName(rig_.main.mode)};
+  catRig_.b = {rig_.sub.hz, civ::modeName(rig_.sub.mode)};
+  catRig_.antenna = antenna;
+  catRig_.transmitting = rig_.transmitting;
+  catRig_.silent = rig_.silent;
+  if (changed) catRig_.announce();
+}
+
 void Simulation::loop() {
   if (!enabled_) return;
   const uint32_t now = millis();
   pa_.loop(now);
+  catPa_.loop(now);
   if (scenario_ >= 0) step(static_cast<uint8_t>(scenario_), now);
+  mirrorToCat();
 }
 
 }  // namespace bumblebxx

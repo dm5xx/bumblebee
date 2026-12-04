@@ -5,11 +5,16 @@
 #include <utility>
 #include <vector>
 
+#include "core/FixedString.h"
 #include "core/Slices.h"
 
 namespace bumblebxx {
 
 enum class RadioLink { Disconnected, Connecting, Connected };
+
+// Comma separated antenna names; FlexRadio sends up to 95 characters (radio/FlexProtocol kAntennaListLength).
+// Fixed size: the state is rebuilt on every change and a heap string here would be allocated each time.
+using AntennaList = FixedString<95>;
 
 struct SliceState {
   bool open = false;
@@ -33,8 +38,8 @@ struct RadioState {
   RadioLink link = RadioLink::Disconnected;
   SliceState slices[kSliceCount];
   // Valid antennas as reported by the radio, comma separated; empty when unknown.
-  std::string rxAntennaList;
-  std::string txAntennaList;
+  AntennaList rxAntennaList;
+  AntennaList txAntennaList;
   // PTT pressed until the radio is back on receive.
   bool transmitting = false;
 
@@ -75,6 +80,8 @@ class IRadioSource {
   // False for sources that only report the band (Yaesu BCD): rules are then band + URL,
   // without free from/to frequencies.
   virtual bool providesExactFrequency() const { return true; }
+  // How many channels of its block the source uses now (e.g. a CI-V rig without sub receiver: 1).
+  virtual size_t channelCount(size_t blockCount) const { return blockCount; }
   virtual void begin() = 0;
   virtual void loop() = 0;
   virtual const RadioState& state() const = 0;

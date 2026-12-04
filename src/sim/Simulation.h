@@ -7,7 +7,10 @@
 #include <cstdint>
 
 #include "config/Settings.h"
+#include "core/ICatPort.h"
 #include "core/ICivPort.h"
+#include "sim/VirtualCatPa.h"
+#include "sim/VirtualCatRig.h"
 #include "sim/VirtualIcomRig.h"
 #include "sim/VirtualPa.h"
 
@@ -18,13 +21,23 @@ struct ScenarioInfo {
   const char* name;
 };
 
-// Switches the CI-V users (the CI-V source and the bridge) between the hardware port and the
-// simulated rig/PA, and runs a scenario that changes the rig. RAM only: off after every reboot.
+// The users of one port kind and its hardware port: the source and the bridge on CI-V or on serial CAT.
+template <typename Port, typename User>
+struct SimPorts {
+  User& source;
+  User& bridge;
+  Port* hardware;
+};
+
+// Switches both ports (CI-V: source + bridge, serial CAT: source + bridge) between their hardware and the simulated
+// rigs/PAs, and runs a scenario that changes the rig. The scenario drives the Icom rig; the CAT rig mirrors its state
+// (main -> VFO A, sub -> VFO B, mode, antenna, PTT, link loss). RAM only: off after every reboot.
 class Simulation {
  public:
-  Simulation(const CivSettings& civ, const BridgeSettings& bridge, ICivPortUser& source, ICivPortUser& bridgeUser,
-             ICivPort* hardware)
-      : rig_(civ), pa_(bridge), source_(source), bridge_(bridgeUser), hardware_(hardware) {}
+  Simulation(const Settings& settings, const SimPorts<ICivPort, ICivPortUser>& civ,
+             const SimPorts<ICatPort, ICatPortUser>& cat)
+      : rig_(settings.civ), pa_(settings.bridge), catRig_(settings.cat.model), catPa_(settings.serialBridge), civ_(civ),
+        cat_(cat) {}
 
   static const ScenarioInfo* scenarios(size_t& count);
 
@@ -42,17 +55,21 @@ class Simulation {
   void nextBand();
   void tune();
   void nextMode();
+  // Copies the Icom rig's state to the CAT rig; announces it when it changed.
+  void mirrorToCat();
 
   VirtualIcomRig rig_;
   VirtualPa pa_;
-  ICivPortUser& source_;
-  ICivPortUser& bridge_;
-  ICivPort* hardware_;
+  VirtualCatRig catRig_;
+  VirtualCatPa catPa_;
+  SimPorts<ICivPort, ICivPortUser> civ_;
+  SimPorts<ICatPort, ICatPortUser> cat_;
   bool enabled_ = false;
   int8_t scenario_ = -1;
   uint32_t lastStepMs_ = 0;
   size_t band_ = 0;
   size_t modeIndex_ = 0;
+  uint8_t antennaStep_ = 0;
 };
 
 }  // namespace bumblebxx

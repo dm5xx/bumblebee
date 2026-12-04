@@ -24,7 +24,8 @@ constexpr uint8_t kSendMode = 0x01;       // transceive, no reply
 constexpr uint8_t kReadFrequency = 0x03;
 constexpr uint8_t kReadMode = 0x04;
 constexpr uint8_t kSelectVfo = 0x07;      // D0 main band, D1 sub band, B0 exchange (IC-9700, IC-7610)
-constexpr uint8_t kAntenna = 0x12;        // 00 ANT1, 01 ANT2 (IC-7610)
+constexpr uint8_t kMainSubSelection = 0xD2;  // sub command of 07: read main(00)/sub selection (IC-7610, IC-785x)
+constexpr uint8_t kAntenna = 0x12;        // 00..03 = ANT1..ANT4 (IC-7610, IC-7800)
 constexpr uint8_t kTransceiverStatus = 0x1C;  // sub 00: 00 receive, 01 transmit (IC-9700)
 constexpr uint8_t kVfoFrequency = 0x25;   // sub 00 selected, 01 unselected VFO (IC-9700)
 constexpr uint8_t kVfoMode = 0x26;        // sub 00 selected, 01 unselected VFO (IC-9700)

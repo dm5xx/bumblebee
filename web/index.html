@@ -82,6 +82,7 @@ nav button:hover:not(.on){opacity:1;background:var(--field)}
 .row{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-top:12px}
 .form{display:grid;grid-template-columns:140px 1fr;gap:8px 12px;align-items:center;max-width:520px}
 .msg{min-height:20px;margin-top:8px;font-size:14px}
+progress{width:100%;height:10px;margin-top:12px;accent-color:var(--lime)}
 .ok{color:var(--lime)}
 .warn{color:var(--orange)}
 .err{color:var(--bad)}
@@ -125,6 +126,7 @@ input:disabled{opacity:.4}
   <span id="live" class="b disconnected">offline</span>
 </header>
 <main>
+  <div class="card hs" id="memRestart" hidden><h2>Bumblebxx restarted</h2>Its memory ran low, so it restarted by itself at a quiet moment. Rules and switched devices were kept as they were. <button class="x" id="memRestartOk">OK</button></div>
   <section id="tab-status" class="on">
     <div class="card hs" id="hotSwitch" hidden><h2>Hotswitch protect</h2>PTT is pressed: a rule was held back and will not fire.</div>
     <div id="slices"></div>
@@ -159,6 +161,9 @@ input:disabled{opacity:.4}
         <button class="x" id="add">+ Add rule</button>
         <button class="x" id="defaults">Default</button>
         <button class="x d" id="clear">Clear</button>
+        <button class="x" id="rsSave" title="Download the rules and placeholders shown here as a file">Save ruleset</button>
+        <button class="x" id="rsLoad" title="Load rules and placeholders from a file into the editor">Load ruleset...</button>
+        <input type="file" id="rsFile" accept=".json,application/json" hidden>
         <button class="x p" id="save">Save rules</button>
         <span class="l" id="count"></span>
       </div>
@@ -170,7 +175,7 @@ input:disabled{opacity:.4}
     <div class="card">
       <h2><span id="srcName">FlexRadio</span> <span id="connLink" class="b disconnected">disconnected</span></h2>
       <div class="form">
-        <label for="src">Source</label><select id="src"><option value="flex">FlexRadio (SmartSDR network)</option><option value="civ">Icom CI-V</option></select>
+        <label for="src">Source</label><select id="src"><option value="flex">FlexRadio (SmartSDR network)</option><option value="civ">Icom CI-V</option><option value="serial">Yaesu / Kenwood / Elecraft (serial CAT)</option></select>
       </div>
       <p class="l">One source drives the rules. Switching the source deletes all rules and reboots.</p>
       <div class="form" id="flexForm">
@@ -178,10 +183,21 @@ input:disabled{opacity:.4}
         <label for="port">Port</label><input id="port" type="number" min="1" max="65535" value="4992">
       </div>
       <div class="form" id="civForm" hidden>
+        <label for="civModel">TRX</label><select id="civModel" class="civModel"></select>
+        <span></span><span class="l" id="civCaps"></span>
         <label for="civRig">Rig address (hex)</label><input id="civRig" maxlength="2" placeholder="e.g. 94 (IC-7300)">
         <label for="civOwn">Own address (hex)</label><input id="civOwn" maxlength="2" placeholder="e.g. E0">
         <label for="civBaud">Baud rate</label><select id="civBaud" class="baud"></select>
         <label for="civPoll">Poll interval (ms)</label><input id="civPoll" type="number" min="50" max="5000">
+      </div>
+      <div class="form" id="catForm" hidden>
+        <label for="catModel">TRX</label><select id="catModel" class="catModel"></select>
+        <span></span><span class="l" id="catCaps"></span>
+        <label for="catBaud">Baud rate</label><select id="catBaud"></select>
+        <label for="catStop">Data format</label><select id="catStop"><option value="1">8N1</option><option value="2">8N2</option></select>
+        <label for="catPoll">Poll interval (ms)</label><input id="catPoll" type="number" min="50" max="5000">
+        <label for="catAuto">Auto information</label><label class="chk"><input id="catAuto" type="checkbox"> the rig reports changes itself (AI), polling continues slower</label>
+        <span></span><span class="l" id="catHint"></span>
       </div>
       <div class="row"><button class="x p" id="saveConn">Save &amp; connect</button></div>
       <div class="msg" id="connMsg"></div>
@@ -191,10 +207,11 @@ input:disabled{opacity:.4}
       <table><tbody id="conn"></tbody></table>
     </div>
     <div class="card" id="bridgeCard">
-      <h2>Bridge mode <span id="bridgeState" class="b disconnected">off</span></h2>
+      <h2>CI-V bridge <span id="bridgeState" class="b disconnected">off</span></h2>
       <p class="l">Sends the frequency and mode of the TX slice over CI-V the way an Icom rig does, e.g. to an amplifier set to an Icom transceiver. Messages go out on every change and repeatedly; requests to the address below are answered. Not available while Icom CI-V is the source.</p>
       <div class="form">
         <label for="brEn">Bridge</label><label class="chk"><input id="brEn" type="checkbox"> send the frequency over CI-V</label>
+        <label for="brModel">TRX</label><select id="brModel" class="civModel"></select>
         <label for="brAddr">Rig address (hex)</label><input id="brAddr" maxlength="2" placeholder="e.g. 94 (IC-7300)">
         <label for="brBaud">Baud rate</label><select id="brBaud" class="baud"></select>
         <label for="brInt">Repeat every (s)</label><input id="brInt" type="number" min="1" max="60">
@@ -202,6 +219,32 @@ input:disabled{opacity:.4}
       <div class="row"><button class="x p" id="saveBridge">Save</button></div>
       <div class="msg" id="bridgeMsg"></div>
       <table><tbody id="bridgeInfo"></tbody></table>
+    </div>
+    <div class="card" id="sbCard">
+      <h2>Serial bridge <span id="sbState" class="b disconnected">off</span></h2>
+      <p class="l">Sends the frequency and mode of the TX slice over serial CAT the way a Kenwood, Elecraft or Yaesu rig does, e.g. to an amplifier set to that transceiver (OM Power OM4000A: TCVR port). The frequency and mode go out on every change and repeatedly; read commands are answered. Runs next to the CI-V bridge. Not available while serial CAT is the source.</p>
+      <div class="form">
+        <label for="sbEn">Bridge</label><label class="chk"><input id="sbEn" type="checkbox"> send the frequency over serial CAT</label>
+        <label for="sbModel">TRX</label><select id="sbModel" class="catModel"></select>
+        <label for="sbBaud">Baud rate</label><select id="sbBaud"></select>
+        <label for="sbStop">Data format</label><select id="sbStop"><option value="1">8N1</option><option value="2">8N2</option></select>
+        <label for="sbInt">Repeat every (s)</label><input id="sbInt" type="number" min="1" max="60">
+        <span></span><span class="l" id="sbHint"></span>
+      </div>
+      <div class="row"><button class="x p" id="saveSb">Save</button></div>
+      <div class="msg" id="sbMsg"></div>
+      <table><tbody id="sbInfo"></tbody></table>
+    </div>
+    <div class="card" id="urlCard">
+      <h2>URL command</h2>
+      <p class="l">Other devices can set the frequency of every running bridge (CI-V and serial) directly, without login: <span class="br" id="brUrl"></span> (instead of band: hz=14074000 or mhz=14.074; mode is optional). The band sends its centre. Valid until the radio changes frequency, mode or TX slice.</p>
+      <div class="form">
+        <label for="brBand">Band</label><select id="brBand"></select>
+        <label for="brMhz">or frequency (MHz)</label><input id="brMhz" placeholder="e.g. 14.074">
+        <label for="brMode">Mode</label><input id="brMode" placeholder="optional, e.g. USB">
+      </div>
+      <div class="row"><button class="x" id="brSend">Send</button></div>
+      <div class="msg" id="brSendMsg"></div>
     </div>
   </section>
 
@@ -231,12 +274,19 @@ input:disabled{opacity:.4}
     <!--sim-->
     <div class="card" id="simCard">
       <h2>Simulation <span id="simState" class="b disconnected">off</span></h2>
-      <p class="l">Test firmware only. Replaces the CI-V hardware with a simulated Icom rig (source Icom CI-V) and a simulated amplifier (bridge mode). A scenario changes the rig: bands, tuning, main/sub, antenna, mode, PTT, link loss. Off after every reboot.</p>
+      <p class="l">Test firmware only. Replaces the CI-V and the serial hardware with simulated rigs (an Icom rig for the source Icom CI-V, a Kenwood/Elecraft/Yaesu rig of the chosen model for the source serial CAT) and simulated amplifiers (CI-V bridge, serial bridge). A scenario changes both rigs: bands, tuning, main/sub (VFO A/B), antenna, mode, PTT, link loss. Off after every reboot.</p>
       <div class="form">
         <label for="simEn">Simulation</label><label class="chk"><input id="simEn" type="checkbox"> use the simulated rig and amplifier</label>
         <label for="simSc">Scenario</label><select id="simSc"></select>
       </div>
       <div class="row"><button class="x p" id="simStart">Start scenario</button><button class="x" id="simStop">Stop scenario</button></div>
+      <p class="l" style="margin-top:20px">Simulation ruleset: one rule per band for all channels of the active source, ON/OFF URLs [sim]/&lt;band&gt;/on and /off, placeholder [sim] = URL sink (tools/flexsim on the PC). Opens in the Rules editor; Save rules applies it. Fired rules are logged in the browser console.</p>
+      <div class="form">
+        <label for="simBase">URL sink</label><input id="simBase" placeholder="http://PC-IP:14990">
+      </div>
+      <div class="row"><button class="x" id="simRules">Generate ruleset</button></div>
+      <p class="l" style="margin-top:20px">Low-memory restart: the heap counts as critical, so Bumblebxx restarts at the next quiet moment (after 5 s, at the latest after 50 s) and resumes its active rules without firing them again.</p>
+      <div class="row"><button class="x" id="simRestart">Simulate low-memory restart</button></div>
       <div class="msg" id="simMsg"></div>
     </div>
     <!--/sim-->
@@ -259,6 +309,19 @@ input:disabled{opacity:.4}
       </div>
       <div class="msg" id="backupMsg"></div>
     </div>
+    <div class="card" id="fwCard">
+      <h2>Firmware update</h2>
+      <table><tbody id="fwInfo"></tbody></table>
+      <p class="l">Choose an update file from the dist folder, e.g. dist/normal/bumblebxx-&lt;version&gt;-normal.bin. Bumblebxx writes it to its free app slot and restarts. If the new firmware does not come up, Bumblebxx returns to the current one. Settings and rules are kept.</p>
+      <div class="row">
+        <button class="x" id="fwChoose">Choose firmware...</button>
+        <button class="x p" id="fwInstall" disabled>Install</button>
+        <input type="file" id="fwFile" accept=".bin,application/octet-stream" hidden>
+      </div>
+      <div class="l" id="fwFileInfo"></div>
+      <progress id="fwBar" max="1" value="0" hidden></progress>
+      <div class="msg" id="fwMsg"></div>
+    </div>
     <div class="card">
       <h2>System</h2>
       <div class="row"><button class="x" id="reboot">Reboot</button><button class="x d" id="reset">Factory reset</button></div>
@@ -272,7 +335,7 @@ const el = (tag, props, ...kids) => { const e = Object.assign(document.createEle
 let state = null, rules = [], bands = [], maxRules = 32, maxUrl = 100, freqRules = true, dirty = false, tab = 'status';
 // Channels of the active source ({bit, name}), how they are called ("Slice", "VFO") and whether rules have RX and TX
 // antenna ("rxtx") or one antenna ("single"). Come from /api/rules and the live state.
-let channels = [], chWord = 'Slice', antMode = 'rxtx', srcTag = '';
+let channels = [], chWord = 'Slice', antMode = 'rxtx', srcTag = '', ruleSource = 'flex';
 const wordLow = () => chWord === 'Slice' ? 'slice' : chWord;
 const firstMask = () => channels.length ? 1 << channels[0].bit : 1;
 let placeholders = [], phEls = [], phMax = {count: 20, name: 10, value: 100, url: 200};
@@ -352,8 +415,17 @@ function ruleText(i) {
   const b = bandFor(parse(saved.from));
   return '#' + (i + 1) + (b ? '  ' + b.name : '') + (freqRules ? '  ' + saved.from + ' - ' + saved.to + ' MHz' : '');
 }
+// Planned low-memory restart: say so once per boot. The boot is known by its start time (now - uptime), which
+// jitters by a few seconds between messages; a confirmed start within 2 minutes is the same boot.
+const bootStart = s => Date.now() / 1000 - s.uptimeS;
+function showMemRestart(s) {
+  const seen = Number(localStorage.getItem('bbMemRestartSeen'));
+  $('memRestart').hidden = !(s.lowMemoryRestart && !(seen && Math.abs(seen - bootStart(s)) < 120));
+}
+action('memRestartOk', () => { if (state) localStorage.setItem('bbMemRestartSeen', String(Math.round(bootStart(state)))); $('memRestart').hidden = true; });
 function applyState(s) {
   state = s;
+  showMemRestart(s);
   const r = s.radio;
   if (r.channelWord) chWord = r.channelWord;
   if (r.antennaMode) antMode = r.antennaMode;
@@ -388,13 +460,15 @@ function applyState(s) {
 }
 
 /* fired URLs */
-let fires = {recent: [], urls: {}}, fireSeq, firesBusy = false;
+let fires = {recent: [], urls: {}}, fireSeq, firesBusy = false, firesAgain = false;
+// A call while a load runs is remembered: that load may have started before the new fire.
 async function loadFires() {
-  if (firesBusy) return;
+  if (firesBusy) { firesAgain = true; return; }
   firesBusy = true;
   try { fires = await api('/api/fires'); }
   catch (e) {}
   firesBusy = false;
+  if (firesAgain) { firesAgain = false; return loadFires(); }
   if (state && state.fireSeq !== fireSeq) { fireSeq = state.fireSeq; return loadFires(); }
   showFires();
 }
@@ -426,7 +500,10 @@ function showInfo(row) {
 let poll = null;
 function startPoll() {
   if (poll) return;
-  poll = setInterval(() => api('/api/state').then(s => { applyState(s); setLink($('live'), 'connecting', 'polling'); }).catch(() => setLink($('live'), 'disconnected', 'offline')), 1000);
+  // An answer that arrives after the WebSocket is back (poll stopped or restarted) is stale: drop it.
+  const mine = poll = setInterval(() => api('/api/state')
+    .then(s => { if (poll !== mine) return; applyState(s); setLink($('live'), 'connecting', 'polling'); })
+    .catch(() => { if (poll === mine) setLink($('live'), 'disconnected', 'offline'); }), 1000);
 }
 function socket() {
   const ws = new WebSocket('ws://' + location.host + '/ws');
@@ -680,6 +757,7 @@ async function loadRules() {
     ({maxRules, bands, frequencyRules: freqRules} = d);
     maxUrl = d.maxUrlLength;
     channels = d.channels;
+    ruleSource = d.source || 'flex';
     chWord = d.channelWord;
     antMode = d.antennaMode;
     if (d.maxPlaceholders) phMax = {count: d.maxPlaceholders, name: d.maxPlaceholderName, value: d.maxPlaceholderValue, url: d.maxExpandedUrlLength};
@@ -690,11 +768,11 @@ async function loadRules() {
     renderPlaceholders();
   } catch (e) { msg('rulesMsg', 'Loading rules failed: ' + e.message, 'err'); }
 }
+const rulesOut = () => rules.map(r => ({minHz: parse(r.from), maxHz: parse(r.to), url: r.url.trim(), offUrl: r.off.trim(), sliceMask: r.mask, rxAnt: r.rx, txAnt: r.tx}));
+const placeholdersOut = () => placeholders.map(p => ({name: p.name.trim(), value: p.value.trim()}));
 async function saveRules() {
   if (!showChecks()) return;
-  const out = rules.map(r => ({minHz: parse(r.from), maxHz: parse(r.to), url: r.url.trim(), offUrl: r.off.trim(), sliceMask: r.mask, rxAnt: r.rx, txAnt: r.tx}));
-  const phs = placeholders.map(p => ({name: p.name.trim(), value: p.value.trim()}));
-  try { await api('/api/rules', {placeholders: phs, rules: out}); await loadRules(); loadFires(); msg('rulesMsg', 'Rules saved', 'ok'); }
+  try { await api('/api/rules', {placeholders: placeholdersOut(), rules: rulesOut()}); await loadRules(); loadFires(); msg('rulesMsg', 'Rules saved', 'ok'); }
   catch (e) { msg('rulesMsg', e.message, 'err'); }
 }
 async function fire(text) {
@@ -715,10 +793,55 @@ action('defaults', () => {
 });
 action('clear', () => setRules([]));
 action('save', saveRules);
+
+/* ruleset: rules + placeholders of the editor as a file on the PC (same rule fields as POST /api/rules) */
+const RULESET_FORMAT = 'bumblebxx-ruleset';
+const stamp = d => d.getFullYear() + '-' + [d.getMonth() + 1, d.getDate()].map(n => String(n).padStart(2, '0')).join('-') + '-' + [d.getHours(), d.getMinutes(), d.getSeconds()].map(n => String(n).padStart(2, '0')).join('');
+action('rsSave', () => {
+  if (!showChecks()) return msg('rulesMsg', 'Fix the marked errors before saving the ruleset.', 'err');
+  const now = new Date();
+  const data = {format: RULESET_FORMAT, version: 1, source: ruleSource, savedAt: now.toISOString(), placeholders: placeholdersOut(), rules: rulesOut()};
+  const a = el('a', {href: URL.createObjectURL(new Blob([JSON.stringify(data, null, 2)], {type: 'application/json'})), download: 'bumblebxx-ruleset-' + ruleSource + '-' + stamp(now) + '.json'});
+  document.body.append(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+  msg('rulesMsg', 'Ruleset saved: ' + a.download + (dirty ? ' (not yet saved on the device)' : ''), 'ok');
+});
+action('rsLoad', () => $('rsFile').click());
+// Checks a ruleset file; returns an error text or null.
+function rulesetError(d) {
+  if (!d || d.format !== RULESET_FORMAT || !Array.isArray(d.rules) || !Array.isArray(d.placeholders)) return 'not a Bumblebxx ruleset file';
+  if (d.rules.length > maxRules) return d.rules.length + ' rules, at most ' + maxRules + ' allowed';
+  if (d.placeholders.length > phMax.count) return d.placeholders.length + ' placeholders, at most ' + phMax.count + ' allowed';
+  const str = v => v === undefined || typeof v === 'string';
+  if (!d.placeholders.every(p => p && typeof p.name === 'string' && typeof p.value === 'string')) return 'broken placeholder entry';
+  if (!d.rules.every(r => r && Number.isInteger(r.minHz) && Number.isInteger(r.maxHz) && str(r.url) && str(r.offUrl) && str(r.rxAnt) && str(r.txAnt) && (r.sliceMask === undefined || Number.isInteger(r.sliceMask)))) return 'broken rule entry';
+  return null;
+}
+$('rsFile').addEventListener('change', async e => {
+  const file = e.target.files[0];
+  e.target.value = '';
+  if (!file) return;
+  let d;
+  try { d = JSON.parse(await file.text()); } catch (err) { return msg('rulesMsg', 'Loading ruleset failed: not a JSON file', 'err'); }
+  const error = rulesetError(d);
+  if (error) return msg('rulesMsg', 'Loading ruleset failed: ' + error, 'err');
+  const other = (d.source || 'flex') !== ruleSource;
+  const question = 'Replace the ' + rules.length + ' rules and ' + placeholders.length + ' placeholders in the editor with ' + d.rules.length + ' rules and ' + d.placeholders.length + ' placeholders from ' + file.name + '?' + (other ? '\nThe ruleset was made for another source (' + d.source + '): ' + wordLow() + 's and antennas are cleared, set them again.' : '') + '\nPress Save rules afterwards to apply them.';
+  if (!confirm(question)) return;
+  const allowed = channels.reduce((m, c) => m | (1 << c.bit), 0);
+  placeholders = d.placeholders.map(p => ({name: p.name, value: p.value, committed: p.name}));
+  rules = d.rules.map(r => ({from: fmtShort(r.minHz), to: fmtShort(r.maxHz), url: r.url || '', off: r.offUrl || '', mask: other ? 0 : (r.sliceMask || 0) & allowed, rx: other ? '' : r.rxAnt || '', tx: other ? '' : r.txAnt || ''}));
+  dirty = true;
+  render();
+  renderPlaceholders();
+  if (showChecks()) msg('rulesMsg', 'Ruleset ' + file.name + ' loaded into the editor. Check it and press Save rules to apply.' + (other ? ' Set the ' + wordLow() + 's and antennas.' : ''), 'warn');
+});
 addEventListener('beforeunload', e => { if (dirty) e.preventDefault(); });
 
 /* connect */
-let connBusy = false, connSource = 'flex';
+let connBusy = false, connSource = 'flex', connModel = '';
 const BAUDS = [4800, 9600, 19200, 38400, 57600, 115200];
 document.querySelectorAll('select.baud').forEach(s => s.append(...BAUDS.map(b => el('option', {value: b, textContent: b}))));
 const hex = n => Number(n).toString(16).toUpperCase().padStart(2, '0');
@@ -728,19 +851,79 @@ function civAddress(id) {
   $(id).classList.toggle('bad-in', !(n >= 1 && n <= 0xEF));
   return n >= 1 && n <= 0xEF ? n : null;
 }
-const syncSource = () => { const civ = $('src').value === 'civ'; $('flexForm').hidden = civ; $('civForm').hidden = !civ; };
+// Icom models from GET /api/connection (firmware core/CivModels): a choice presets the rig address.
+let civModels = [];
+const civModelOf = key => civModels.find(m => m.key === key);
+function civCaps(m) {
+  if (!m) return '';
+  return (m.mainSub ? 'Main and Sub receiver' : 'Main only (VFO A/B)') + ', ' + (m.antennas ? 'antennas ANT1-ANT' + m.antennas : 'no antenna selection');
+}
+function fillCivModels(list) {
+  civModels = list || [];
+  document.querySelectorAll('select.civModel').forEach(s => {
+    if (s.options.length === civModels.length) return;
+    s.replaceChildren(...civModels.map(m => el('option', {value: m.key, textContent: m.name + ' (' + hex(m.address) + ')'})));
+  });
+}
+[['civModel', 'civRig'], ['brModel', 'brAddr']].forEach(([select, address]) => $(select).addEventListener('change', () => {
+  const m = civModelOf($(select).value);
+  if (m) $(address).value = hex(m.address);
+  $('civCaps').textContent = civCaps(civModelOf($('civModel').value));
+}));
+// Serial CAT models from GET /api/connection (firmware core/CatModels): a choice presets the data format and limits the baud rates.
+let catModels = [];
+const catModelOf = key => catModels.find(m => m.key === key);
+function catCaps(m) {
+  if (!m) return '';
+  return 'VFO A and B, ' + (m.antennas ? 'antennas ANT1-ANT' + m.antennas : 'no antenna reading') + (m.readsTransmit ? '' : ', transmit state not readable');
+}
+// Only TX and RX are wired (no RTS/CTS): rigs that expect a handshake need it switched off.
+function catHint(m) {
+  if (!m) return '';
+  const wiring = 'Wiring: TX, RX and GND only (no RTS/CTS).';
+  if (m.handshakeMenu) return wiring + ' On the rig: ' + m.handshakeMenu + '.';
+  return m.handshake ? wiring + ' This rig may expect RTS/CTS: switch the handshake off on the rig if it does not answer.' : wiring;
+}
+// Baud rates up to the model's maximum; keeps the chosen rate when the model supports it, else 9600.
+function fillCatBauds(m, keep, id = 'catBaud') {
+  const bauds = BAUDS.filter(b => !m || b <= m.maxBaud);
+  $(id).replaceChildren(...bauds.map(b => el('option', {value: b, textContent: b})));
+  $(id).value = bauds.includes(Number(keep)) ? keep : bauds.includes(9600) ? 9600 : bauds[0];
+}
+function fillCatModels(list) {
+  if (!list || catModels.length === list.length) return;
+  catModels = list;
+  document.querySelectorAll('select.catModel').forEach(s => s.replaceChildren(...catModels.map(m => el('option', {value: m.key, textContent: m.name}))));
+}
+function showCatModel(m) { $('catCaps').textContent = catCaps(m); $('catHint').textContent = catHint(m); }
+const sbHint = m => catHint(m) + (m && m.family === 'yaesu' ? ' On the OM4000A choose the same TRX, baud rate and stop bits.' : ' On the OM4000A choose the same TRX and baud rate.') + ' A plugged-in CI-V cable disables its RS-232 port.';
+[['catModel', 'catBaud', 'catStop', showCatModel], ['sbModel', 'sbBaud', 'sbStop', m => { $('sbHint').textContent = sbHint(m); }]].forEach(([model, baud, stop, show]) => $(model).addEventListener('change', () => {
+  const m = catModelOf($(model).value);
+  fillCatBauds(m, $(baud).value, baud);
+  if (m) $(stop).value = m.stopBits;
+  show(m);
+}));
+const syncSource = () => { const s = $('src').value; $('flexForm').hidden = s !== 'flex'; $('civForm').hidden = s !== 'civ'; $('catForm').hidden = s !== 'serial'; };
 $('src').addEventListener('change', syncSource);
 async function loadConn(form) {
   if (connBusy) return;
   connBusy = true;
   try {
     const d = await api('/api/connection');
-    connSource = d.source;
+    connSource = d.source; connModel = d.civ.model;
+    fillCivModels(d.civModels);
+    fillCatModels(d.serialModels);
     if (form) {
       $('src').value = d.source;
       $('host').value = d.host; $('port').value = d.port;
       $('civRig').value = hex(d.civ.rigAddress); $('civOwn').value = hex(d.civ.controllerAddress);
       $('civBaud').value = d.civ.baud; $('civPoll').value = d.civ.pollMs;
+      $('civModel').value = d.civ.model; $('civCaps').textContent = civCaps(civModelOf(d.civ.model));
+      if (d.serial) {
+        $('catModel').value = d.serial.model; fillCatBauds(catModelOf(d.serial.model), d.serial.baud);
+        $('catStop').value = d.serial.stopBits; $('catPoll').value = d.serial.pollMs; $('catAuto').checked = d.serial.autoInfo;
+        showCatModel(catModelOf(d.serial.model));
+      }
       syncSource();
     }
     $('srcName').textContent = d.name;
@@ -755,32 +938,83 @@ action('saveConn', async () => {
   if (source === 'civ' && (rig === null || own === null)) return msg('connMsg', 'CI-V addresses must be 01-EF (hex)', 'err');
   const switching = source !== connSource;
   if (switching && !confirm('Switch the source to ' + $('src').selectedOptions[0].textContent + '? All ' + rules.length + ' rules are deleted and Bumblebxx reboots.')) return;
+  // Another rig model of the running CI-V source changes the rule channels (Sub or not): the rules reload.
+  const newModel = !switching && source === 'civ' && $('civModel').value !== connModel;
+  if (newModel && dirty && !confirm('The rules reload with the channels of the new TRX. Discard your unsaved rule changes?')) return;
   const body = {source, host: $('host').value.trim(), port: Number($('port').value)};
-  if (rig !== null && own !== null) body.civ = {rigAddress: rig, controllerAddress: own, baud: Number($('civBaud').value), pollMs: Number($('civPoll').value)};
+  if (catModels.length) body.serial = {model: $('catModel').value, baud: Number($('catBaud').value), stopBits: Number($('catStop').value), pollMs: Number($('catPoll').value), autoInfo: $('catAuto').checked};
+  if (rig !== null && own !== null) body.civ = {model: $('civModel').value, rigAddress: rig, controllerAddress: own, baud: Number($('civBaud').value), pollMs: Number($('civPoll').value)};
   try {
     const r = await api('/api/connection', body);
     msg('connMsg', r.reboot ? 'Saved. Bumblebxx reboots with the new source; the rules are empty.' : 'Saved', 'ok');
     if (!r.reboot) setTimeout(() => loadConn(false), 1000);
+    if (newModel) { connModel = $('civModel').value; loadRules(); }
   } catch (e) { msg('connMsg', e.message, 'err'); }
 });
 setInterval(() => { if (tab === 'connect' && !document.hidden) loadConn(false); }, 5000);
 
 /* bridge mode */
 async function loadBridge(form) {
+  showBridgeUrl();
   try {
     const d = await api('/api/bridge');
-    if (form) { $('brEn').checked = d.enabled; $('brAddr').value = hex(d.address); $('brBaud').value = d.baud; $('brInt').value = d.intervalS; }
+    if (form) { $('brEn').checked = d.enabled; $('brModel').value = d.model; $('brAddr').value = hex(d.address); $('brBaud').value = d.baud; $('brInt').value = d.intervalS; }
     setLink($('bridgeState'), d.running ? 'connected' : d.enabled ? 'connecting' : 'disconnected', d.running ? 'running' : d.enabled ? 'waiting' : 'off');
     fill($('bridgeInfo'), [['Status', d.running ? 'running' : d.reason], ...d.interface ? [['Interface', d.interface]] : [],
-      ['Sending', d.hasFrequency ? fmt(d.frequencyHz) + ' MHz' + (d.mode ? ' ' + d.mode : '') : 'nothing (no TX slice)'],
+      ['Sending', d.hasFrequency ? fmt(d.frequencyHz) + ' MHz' + (d.mode ? ' ' + d.mode : '') + (d.urlCommand ? ' (URL command)' : '') : 'nothing (no TX slice)'],
       ['Messages sent', String(d.framesSent)], ['Requests answered', String(d.pollsAnswered)]]);
   } catch (e) { msg('bridgeMsg', 'Loading bridge failed: ' + e.message, 'err'); }
+  loadSerialBridge(form);
 }
+async function loadSerialBridge(form) {
+  try {
+    const d = await api('/api/serial-bridge');
+    if (form) {
+      const m = catModelOf(d.model);
+      $('sbEn').checked = d.enabled; $('sbModel').value = d.model; fillCatBauds(m, d.baud, 'sbBaud');
+      $('sbStop').value = d.stopBits; $('sbInt').value = d.intervalS; $('sbHint').textContent = sbHint(m);
+    }
+    setLink($('sbState'), d.running ? 'connected' : d.enabled ? 'connecting' : 'disconnected', d.running ? 'running' : d.enabled ? 'waiting' : 'off');
+    fill($('sbInfo'), [['Status', d.running ? 'running' : d.reason], ...d.interface ? [['Interface', d.interface]] : [],
+      ['Sending', d.hasFrequency ? fmt(d.frequencyHz) + ' MHz' + (d.mode ? ' ' + d.mode : '') + (d.urlCommand ? ' (URL command)' : '') : 'nothing (no TX slice)'],
+      ['Messages sent', String(d.messagesSent)], ['Requests answered', String(d.pollsAnswered)]]);
+  } catch (e) { msg('sbMsg', 'Loading serial bridge failed: ' + e.message, 'err'); }
+}
+action('saveSb', async () => {
+  try {
+    await api('/api/serial-bridge', {enabled: $('sbEn').checked, model: $('sbModel').value, baud: Number($('sbBaud').value), stopBits: Number($('sbStop').value), intervalS: Number($('sbInt').value)});
+    msg('sbMsg', 'Saved', 'ok');
+    loadSerialBridge(false);
+  } catch (e) { msg('sbMsg', e.message, 'err'); }
+});
+// URL command: GET /api/bridge/set (no login), see the firmware's RestApi::getBridgeSet.
+function bridgeQuery() {
+  const q = new URLSearchParams(), mhz = $('brMhz').value.trim().replace(',', '.'), mode = $('brMode').value.trim();
+  if (mhz) q.set('mhz', mhz);
+  else if ($('brBand').value) q.set('band', $('brBand').value);
+  if (mode) q.set('mode', mode);
+  return q.toString();
+}
+function showBridgeUrl() {
+  if ($('brBand').options.length !== bands.length + 1) $('brBand').replaceChildren(el('option', {value: '', textContent: '-'}), ...bands.map(b => el('option', {value: b.name, textContent: b.name})));
+  $('brUrl').textContent = location.origin + '/api/bridge/set?' + (bridgeQuery() || 'band=20m&mode=USB');
+}
+['brBand', 'brMhz', 'brMode'].forEach(id => $(id).addEventListener('input', showBridgeUrl));
+action('brSend', async () => {
+  const query = bridgeQuery();
+  if (!query || /^mode=/.test(query)) return msg('brSendMsg', 'Choose a band or enter a frequency', 'err');
+  try {
+    const d = await api('/api/bridge/set?' + query);
+    const via = (d.bridges || []).map(b => b === 'civ' ? 'CI-V' : 'serial').join(' and ');
+    msg('brSendMsg', 'Sending ' + fmt(d.frequencyHz) + ' MHz' + (d.mode ? ' ' + d.mode : '') + (d.band ? ' (' + d.band + ' centre)' : '') + (via ? ' via ' + via : ''), 'ok');
+    loadBridge(false);
+  } catch (e) { msg('brSendMsg', e.message, 'err'); }
+});
 action('saveBridge', async () => {
   const address = civAddress('brAddr');
   if (address === null) return msg('bridgeMsg', 'CI-V address must be 01-EF (hex)', 'err');
   try {
-    await api('/api/bridge', {enabled: $('brEn').checked, address, baud: Number($('brBaud').value), intervalS: Number($('brInt').value)});
+    await api('/api/bridge', {enabled: $('brEn').checked, model: $('brModel').value, address, baud: Number($('brBaud').value), intervalS: Number($('brInt').value)});
     msg('bridgeMsg', 'Saved', 'ok');
     loadBridge(false);
   } catch (e) { msg('bridgeMsg', e.message, 'err'); }
@@ -795,12 +1029,67 @@ async function loadSim() {
     $('simEn').checked = d.enabled;
     if (d.scenario) $('simSc').value = d.scenario;
     setLink($('simState'), d.enabled ? 'connected' : 'disconnected', !d.enabled ? 'off' : d.scenario ? 'running: ' + d.scenario : 'on, no scenario');
+    prefillSimBase();
   } catch (e) { msg('simMsg', 'Loading simulation failed: ' + e.message, 'err'); }
 }
+action('simRestart', async () => {
+  if (!confirm('Simulate a low-memory restart? Bumblebxx restarts at the next quiet moment.')) return;
+  try {
+    await api('/api/sim-restart', {});
+    msg('simMsg', 'Restart planned: Bumblebxx restarts at the next quiet moment (5-50 s).', 'ok');
+  } catch (e) { msg('simMsg', e.message, 'err'); }
+});
 const simPost = (body, text) => api('/api/sim', body).then(() => { msg('simMsg', text, 'ok'); loadSim(); }).catch(e => msg('simMsg', e.message, 'err'));
-$('simEn').addEventListener('change', () => simPost({enabled: $('simEn').checked}, $('simEn').checked ? 'Simulation on' : 'Simulation off: CI-V uses the hardware again'));
+$('simEn').addEventListener('change', () => simPost({enabled: $('simEn').checked}, $('simEn').checked ? 'Simulation on' : 'Simulation off: CI-V and serial use the hardware again'));
 action('simStart', () => simPost({enabled: true, scenario: $('simSc').value}, 'Scenario started'));
 action('simStop', () => simPost({enabled: true, scenario: ''}, 'Scenario stopped'));
+
+/* simulation ruleset: rules call the URL sink of tools/flexsim (port 14990, see flexsim.js SINK_PORT) */
+const SIM_SINK_PORT = 14990;
+const simPlaceholder = () => placeholders.find(p => p.name.trim().toLowerCase() === 'sim');
+// The prefill never overrides the user: once the field was edited (even emptied), it stays as typed.
+let simBaseEdited = false;
+$('simBase').addEventListener('input', () => { simBaseEdited = true; });
+async function prefillSimBase() {
+  if (simBaseEdited || $('simBase').value) return;
+  const ph = simPlaceholder();
+  if (ph) { $('simBase').value = ph.value; return; }
+  try {
+    const c = await api('/api/connection');
+    if (c.host && !simBaseEdited && !$('simBase').value) $('simBase').value = 'http://' + c.host + ':' + SIM_SINK_PORT;
+  } catch (e) {}
+}
+action('simRules', () => {
+  const base = $('simBase').value.trim().replace(/\/+$/, '');
+  if (!urlOk(base + '/x') || /[\s[\]]/.test(base) || base.length > phMax.value) return msg('simMsg', 'Enter the URL sink as http://host:port, e.g. http://192.168.1.20:' + SIM_SINK_PORT, 'err');
+  if (!bands.length || !channels.length) return msg('simMsg', 'Rules not loaded yet', 'err');
+  const list = bands.slice(0, maxRules);
+  if (!confirm('Replace the ' + rules.length + ' rules and ' + placeholders.length + ' placeholders in the editor with ' + list.length + ' band rules for all ' + wordLow() + 's and the placeholder [sim]?\nPress Save rules afterwards to apply them.')) return;
+  const mask = channels.reduce((m, c) => m | (1 << c.bit), 0);
+  placeholders = [{name: 'sim', value: base, committed: 'sim'}];
+  rules = list.map(b => ({...bandRule(b), url: '[sim]/' + b.name + '/on', off: '[sim]/' + b.name + '/off', mask}));
+  dirty = true;
+  render();
+  renderPlaceholders();
+  document.querySelector('nav button[data-tab="rules"]').click();
+  if (showChecks()) msg('rulesMsg', 'Simulation ruleset with ' + rules.length + ' rules loaded into the editor. Press Save rules to apply.', 'warn');
+});
+// Logs fires of simulation rules (URL starts with the [sim] value) to the browser console; fires that were
+// already listed when the page loaded are not logged.
+let simFiresSeen = null;
+const showFiresBase = showFires;
+showFires = function () {
+  if (fires.uptimeS === undefined) return showFiresBase();
+  const ph = simPlaceholder(), base = ph ? ph.value.trim().replace(/\/+$/, '') + '/' : null;
+  const keys = fires.recent.map(f => [f.atUptimeS, f.rule, f.off, f.slice, f.url].join('|'));
+  if (simFiresSeen && base) {
+    fires.recent.forEach((f, i) => {
+      if (!simFiresSeen.has(keys[i]) && f.url.startsWith(base)) console.info('[Bumblebxx simulation] rule #' + (f.rule + 1) + ' ' + (f.off ? 'OFF' : 'ON') + ' fired by ' + chWord + ' ' + f.slice + ': ' + f.url + ' -> ' + fireResult(f));
+    });
+  }
+  simFiresSeen = new Set([...(simFiresSeen || []), ...keys]);
+  showFiresBase();
+};
 //sim:end
 
 /* settings */
@@ -820,6 +1109,7 @@ async function loadSettings() {
     $('hsp').checked = d.hotSwitchProtect;
     $('user').value = d.authUser;
   } catch (e) { msg('netMsg', 'Loading settings failed: ' + e.message, 'err'); }
+  loadUpdate();
   //sim:begin
   loadSim();
   //sim:end
@@ -838,6 +1128,114 @@ action('reset', () => {
   post('sysMsg', '/api/factory-reset', {confirm: 'RESET'}, 'Resetting. Bumblebxx restarts with DHCP; login admin / bumblebxx.');
 });
 action('backup', () => { location.href = '/api/backup'; });
+
+/* firmware update: the file is checked here first (ESP32 image, Bumblebxx marker as app/FirmwareInfo.cpp writes it),
+   sent in chunks of maxChunk bytes; the device checks it again, writes it to the free app slot and restarts. */
+const kFwMarker = 'BUMBLEBXX-FIRMWARE:';
+let fwStatus = null, fwImage = null, fwBusy = false;
+const pause = ms => new Promise(r => setTimeout(r, ms));
+const fwSplit = info => { const [version = '', variant = ''] = String(info || '').split(':'); return {version, variant}; };
+const fwText = info => { const f = fwSplit(info); return f.version ? f.version + ' (' + f.variant + ')' : '-'; };
+const fwSync = () => {
+  $('fwChoose').disabled = fwBusy || !fwStatus || !fwStatus.maxSize;
+  $('fwInstall').disabled = fwBusy || !fwImage;
+};
+// "<version>:<variant>" after the marker; the bare marker constant (followed by a zero byte) is skipped.
+function fwInfoOf(bytes) {
+  const text = new TextDecoder('latin1').decode(bytes);
+  for (let at = text.indexOf(kFwMarker); at >= 0; at = text.indexOf(kFwMarker, at + 1)) {
+    const end = text.indexOf('\0', at + kFwMarker.length);
+    const info = text.slice(at + kFwMarker.length, end < 0 ? undefined : end).slice(0, 40);
+    if (info) return info;
+  }
+  return null;
+}
+async function loadUpdate() {
+  if (fwBusy) return;
+  try { fwStatus = await api('/api/update'); } catch (e) { msg('fwMsg', 'Loading the update status failed: ' + e.message, 'err'); return; }
+  const s = fwStatus;
+  fill($('fwInfo'), [['Running', fwText(s.running)], ['App slot', s.partition || '-'],
+    ...s.pendingVerify ? [['Status', 'new firmware on trial: kept once it ran 60 s with network and web server']] : [],
+    ...s.rolledBack ? [['Last update', 'did not start: Bumblebxx went back to this firmware']] : [],
+    ...s.state === 'failed' && s.error ? [['Last attempt', 'failed: ' + s.error]] : []]);
+  if (!s.maxSize) msg('fwMsg', 'This device has no update slot yet: flash it once over USB (dist/README.md).', 'err');
+  fwSync();
+}
+action('fwChoose', () => $('fwFile').click());
+$('fwFile').addEventListener('change', async e => {
+  const file = e.target.files[0];
+  e.target.value = '';
+  fwImage = null;
+  $('fwFileInfo').textContent = '';
+  fwSync();
+  if (!file) return;
+  const bytes = new Uint8Array(await file.arrayBuffer());
+  const info = bytes[0] === 0xE9 ? fwInfoOf(bytes) : null;
+  if (!info) return msg('fwMsg', file.name + ' is not a Bumblebxx firmware. Choose a bumblebxx-<version>-<variant>.bin from the dist folder.', 'err');
+  if (bytes.length > fwStatus.maxSize) return msg('fwMsg', file.name + ' is too big: ' + bytes.length + ' bytes, the update slot takes ' + fwStatus.maxSize + '.', 'err');
+  fwImage = {name: file.name, bytes, info};
+  $('fwFileInfo').textContent = file.name + ': ' + fwText(info) + ', ' + bytes.length + ' bytes';
+  const now = fwSplit(fwStatus.running).variant, next = fwSplit(info).variant;
+  if (next !== now) msg('fwMsg', 'Note: this is the ' + next + ' firmware, running is the ' + now + ' firmware.', 'warn');
+  else msg('fwMsg', '');
+  fwSync();
+});
+// Sends the image in order; 503 = the device is still writing the last chunk or is short of memory: send again.
+async function fwUpload(bytes, chunk, progress) {
+  const size = bytes.length;
+  for (let offset = 0; offset < size;) {
+    const part = bytes.slice(offset, Math.min(offset + chunk, size));
+    for (let tries = 0; ; tries++) {
+      const ctrl = new AbortController(), timer = setTimeout(() => ctrl.abort(), 15000);
+      let res, data = {};
+      try {
+        res = await fetch('/api/update?' + new URLSearchParams({offset, size}),
+          {method: 'POST', headers: {'Content-Type': 'application/octet-stream'}, body: part, signal: ctrl.signal});
+        try { data = await res.json(); } catch (e) {}
+      } finally { clearTimeout(timer); }
+      if (res.status === 503 && tries < 40) { await pause(500); continue; }
+      if (!res.ok || data.ok === false) throw new Error(data.error || 'HTTP ' + res.status);
+      break;
+    }
+    offset += part.length;
+    progress(offset);
+  }
+}
+// Polls GET /api/update until done(status); answers missing while Bumblebxx restarts are expected.
+async function fwWait(done, timeoutMs, what) {
+  const end = Date.now() + timeoutMs;
+  for (;;) {
+    try { const s = await api('/api/update'); if (done(s)) return s; } catch (e) {}
+    if (Date.now() > end) throw new Error(what);
+    await pause(500);
+  }
+}
+action('fwInstall', async () => {
+  const img = fwImage;
+  if (!img || !confirm('Install ' + fwText(img.info) + '? Running: ' + fwText(fwStatus.running) + '.\nBumblebxx restarts afterwards.')) return;
+  fwBusy = true;
+  fwSync();
+  const bar = $('fwBar'), size = img.bytes.length;
+  bar.value = 0;
+  bar.hidden = false;
+  try {
+    await fwUpload(img.bytes, fwStatus.maxChunk, done => { bar.value = done / size; msg('fwMsg', 'Uploading... ' + Math.floor(100 * done / size) + ' %'); });
+    msg('fwMsg', 'Checking and writing...');
+    const s = await fwWait(st => st.state !== 'receiving', 60000, 'Bumblebxx did not finish writing the firmware');
+    if (s.state !== 'done') throw new Error(s.error || 'the device refused the firmware');
+    msg('fwMsg', 'Installed. Bumblebxx restarts...');
+    const after = await fwWait(st => st.state !== 'done', 120000, 'Bumblebxx did not come back within 2 min after the restart');
+    fwImage = null;
+    $('fwFileInfo').textContent = '';
+    if (after.running !== img.info) throw new Error('Bumblebxx still runs ' + fwText(after.running) + ': the new firmware did not start');
+    msg('fwMsg', 'Bumblebxx runs ' + fwText(after.running) + ' now.', 'ok');
+  } catch (e) { msg('fwMsg', 'Update failed: ' + e.message, 'err'); }
+  finally {
+    fwBusy = false;
+    bar.hidden = true;
+    loadUpdate();
+  }
+});
 action('restore', () => $('file').click());
 $('file').addEventListener('change', async e => {
   const file = e.target.files[0];

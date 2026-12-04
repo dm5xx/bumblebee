@@ -7,6 +7,7 @@
 #include <vector>
 
 #include "config/Settings.h"
+#include "core/ISystem.h"
 
 namespace bumblebxx {
 
@@ -19,6 +20,8 @@ class HttpRequest {
   mg_http_message* message() const { return message_; }
   mg_str body() const { return message_->body; }
   bool headerEquals(const char* name, const char* value) const;
+  // URL-decoded query parameter into out (always terminated); false when it is missing or does not fit.
+  bool query(const char* name, char* out, size_t size) const;
 
   void send(int code, const char* contentType, const void* body, size_t length, const char* extraHeaders = "");
   void sendText(int code, const char* text);
@@ -35,16 +38,21 @@ class HttpRequest {
   mg_http_message* message_;
 };
 
-// HTTP server on port 80 with Basic auth on every route and the UI page on "/".
+// HTTP server on port 80 with Basic auth on every route (except those added with onPublic) and the UI
+// page on "/".
 class HttpServer {
  public:
   using Handler = std::function<void(HttpRequest&)>;
 
-  HttpServer(const Settings& settings, mg_mgr& manager) : settings_(settings), manager_(manager) {}
+  HttpServer(const Settings& settings, mg_mgr& manager, const IHealthStatus& health)
+      : settings_(settings), manager_(manager), health_(health) {}
 
   // Exact path match; register all routes before begin().
   void on(const char* method, const char* path, Handler handler);
+  // Route without login (user decision for URL commands from other devices); use sparingly.
+  void onPublic(const char* method, const char* path, Handler handler);
   void begin();
+  bool listening() const { return listening_; }
 
   // Accepted HTTP and WebSocket connections that are still open.
   int openConnections() const { return openConnections_; }
@@ -56,18 +64,24 @@ class HttpServer {
     const char* method;
     const char* path;
     Handler handler;
+    bool requiresAuth;
   };
 
   static void onEvent(mg_connection* connection, int event, void* eventData);
   void handleEvent(mg_connection* connection, int event, void* eventData);
+  // Idle and stalled connections are closed (core/ConnectionPolicy).
+  static void touch(mg_connection* connection);
+  void closeIfDead(mg_connection* connection) const;
   void handleRequest(HttpRequest& request);
   bool authorized(mg_http_message* message) const;
   void serveIndex(HttpRequest& request);
 
   const Settings& settings_;
   mg_mgr& manager_;
+  const IHealthStatus& health_;
   std::vector<Route> routes_;
   int openConnections_ = 0;
+  bool listening_ = false;
 };
 
 }  // namespace bumblebxx

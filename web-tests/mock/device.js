@@ -17,13 +17,36 @@ const flexRadio = () => ({
     { index: 1, name: 'B', tx: false, hasFrequency: true, frequencyHz: 7100000, mode: 'LSB', rxAnt: 'ANT2', txAnt: 'ANT2', band: '40m', activeRule: 1 },
   ],
 });
-const civRadio = () => ({
-  source: 'Icom CI-V', tag: 'CIV', ...fw.view.civ, link: 'connected', rxAntennas: 'ANT1,ANT2', txAntennas: 'ANT1,ANT2', ptt: false,
-  slices: [
-    { index: 0, name: fw.channels.civ[0].name, tx: true, hasFrequency: true, frequencyHz: 14074000, mode: 'USB', rxAnt: 'ANT1', txAnt: 'ANT1', band: '20m', activeRule: -1 },
-    { index: 1, name: fw.channels.civ[1].name, tx: false, hasFrequency: true, frequencyHz: 7074000, mode: 'LSB', rxAnt: 'ANT1', txAnt: 'ANT1', band: '40m', activeRule: -1 },
-  ],
-});
+// The rig model decides what CI-V reports (core/CivRigClient): Sub only with Main/Sub, antennas ANT1..ANTn.
+const civModel = key => fw.civModels.find(m => m.key === key) || fw.civModels[0];
+const civChannels = key => (civModel(key).mainSub ? fw.channels.civ : fw.channels.civ.slice(0, 1));
+const civRadio = key => {
+  const model = civModel(key);
+  const antennas = Array.from({ length: model.antennas }, (_, i) => 'ANT' + (i + 1)).join(',');
+  const ant = model.antennas ? 'ANT1' : '';
+  return {
+    source: 'Icom CI-V', tag: 'CIV', ...fw.view.civ, link: 'connected', rxAntennas: antennas, txAntennas: antennas, ptt: false,
+    slices: [
+      { index: 0, name: fw.channels.civ[0].name, tx: true, hasFrequency: true, frequencyHz: 14074000, mode: 'USB', rxAnt: ant, txAnt: ant, band: '20m', activeRule: -1 },
+      ...model.mainSub ? [{ index: 1, name: fw.channels.civ[1].name, tx: false, hasFrequency: true, frequencyHz: 7074000, mode: 'LSB', rxAnt: ant, txAnt: ant, band: '40m', activeRule: -1 }] : [],
+    ],
+  };
+};
+// Serial CAT (core/CatRigClient): VFO A and B; antenna ANT1 where the model reports one.
+const catModel = key => fw.catModels.find(m => m.key === key) || fw.catModels[0];
+const catRadio = key => {
+  const model = catModel(key);
+  const antennas = Array.from({ length: model.antennas }, (_, i) => 'ANT' + (i + 1)).join(',');
+  const ant = model.antennas ? 'ANT1' : '';
+  return {
+    source: 'Serial CAT', tag: 'CAT', ...fw.view.serial, link: 'connected', rxAntennas: antennas, txAntennas: antennas, ptt: false,
+    slices: [
+      { index: 0, name: fw.channels.serial[0].name, tx: true, hasFrequency: true, frequencyHz: 14074000, mode: 'USB', rxAnt: ant, txAnt: ant, band: '20m', activeRule: -1 },
+      { index: 1, name: fw.channels.serial[1].name, tx: false, hasFrequency: true, frequencyHz: 7074000, mode: 'LSB', rxAnt: ant, txAnt: ant, band: '40m', activeRule: -1 },
+    ],
+  };
+};
+const BAUDS = [4800, 9600, 19200, 38400, 57600, 115200];
 const SCENARIOS = [{ id: 'bands', name: 'Band change (next band every 3 s)' }, { id: 'tune', name: 'Tuning (5 kHz steps every 0.5 s)' }];
 
 // options.simulation: the device runs the simulation firmware (env wt32_eth01_sim) and has /api/sim.
@@ -35,6 +58,8 @@ function makeDevice(options = {}) {
     fail: {},           // '/api/x' or 'POST /api/x' -> error text (answers HTTP 400 {ok:false,error})
     sockets: [],
     wsEnabled: true,
+    shedding: false,          // heap low (core/HeapGuard): large POSTs answer 503, no new live connections
+    lowMemoryRestart: false,  // this boot follows the planned low-memory restart
     uptimeS: 1000,
     fireSeq: 1,
 
@@ -64,18 +89,40 @@ function makeDevice(options = {}) {
     // /api/connection
     connection: {
       name: 'FlexRadio', host: '192.168.0.118', port: 4992, link: 'connected',
-      civ: { rigAddress: 0x94, controllerAddress: 0xE0, baud: 19200, pollMs: 200 },
+      civ: { model: 'generic', rigAddress: 0x94, controllerAddress: 0xE0, baud: 19200, pollMs: 200 },
+      civModels: fw.civModels,
+      // Firmware defaults (config/Settings.h CatSettings).
+      serial: { model: 'ftdx10', baud: 9600, stopBits: 2, pollMs: 200, autoInfo: false },
+      serialModels: fw.catModels,
       info: [['Radio', 'FLEX-6600'], ['Firmware', 'v3.5.9'], ['Slices', '2']],
     },
 
     // /api/bridge
     bridge: {
-      enabled: false, address: 0x94, baud: 19200, intervalS: 1, running: false, reason: 'off', interface: '',
-      hasFrequency: false, frequencyHz: 0, mode: '', framesSent: 0, pollsAnswered: 0,
+      enabled: false, model: 'generic', address: 0x94, baud: 19200, intervalS: 1, running: false, reason: 'off', interface: '',
+      hasFrequency: false, frequencyHz: 0, mode: '', framesSent: 0, pollsAnswered: 0, urlCommand: false,
+    },
+
+    // /api/serial-bridge (defaults: config/Settings.h SerialBridgeSettings)
+    serialBridge: {
+      enabled: false, model: 'ftdx10', baud: 9600, stopBits: 2, intervalS: 1, running: false, reason: 'off', interface: '',
+      hasFrequency: false, frequencyHz: 0, mode: '', messagesSent: 0, pollsAnswered: 0, urlCommand: false,
     },
 
     // /api/sim (simulation firmware only)
     sim: { enabled: false, scenario: '', scenarios: SCENARIOS },
+
+    // /api/update (web/FirmwareUpdateApi.cpp). updateRebootPolls: GET answers that still say "done" before the
+    // mock "restarts" into the uploaded firmware; updateBusy: chunks answered 503 (device still writing).
+    update: {
+      running: '1.4.2:' + (options.simulation ? 'simulation' : 'normal'), partition: 'app0', pendingVerify: false, rolledBack: false,
+      maxSize: 1966080, maxChunk: fw.update.maxChunk, state: 'idle', received: 0, size: 0, uploaded: '', error: '',
+    },
+    updateRebootPolls: 1,
+    updateBusy: 0,
+    updateWriteError: '',  // writer.finish() fails with this text (e.g. flash write error)
+    updateRollback: false,  // the uploaded firmware does not start: the bootloader goes back to the running one
+    updateChunks: [],
 
     // /api/settings
     settings: {
@@ -94,17 +141,22 @@ function makeDevice(options = {}) {
   dev.lastBody = (path, method = 'POST') => { const c = dev.callsTo(path, method); return c.length ? c[c.length - 1].body : undefined; };
 
   // Switch the device to a source, as after the reboot that follows switching on the Connect page.
-  dev.useSource = source => {
+  // model: rig model key of that source (CI-V or serial CAT; default: keep the configured one).
+  dev.useSource = (source, model) => {
     dev.source = source;
-    dev.radio = source === 'civ' ? civRadio() : flexRadio();
+    if (model && source === 'civ') dev.connection.civ.model = model;
+    if (model && source === 'serial') dev.connection.serial.model = model;
+    dev.radio = source === 'civ' ? civRadio(dev.connection.civ.model) : source === 'serial' ? catRadio(dev.connection.serial.model) : flexRadio();
     dev.connection.name = dev.radio.source;
     dev.connection.info = source === 'civ'
       ? [['Interface', dev.sim.enabled ? 'simulated Icom rig' : 'none (CI-V hardware not configured yet)'], ['Rig address', '94']]
-      : [['Radio', 'FLEX-6600'], ['Firmware', 'v3.5.9'], ['Slices', '2']];
+      : source === 'serial'
+        ? [['Interface', dev.sim.enabled ? 'simulated CAT rig' : 'none (serial hardware not configured yet)'], ['Model', catModel(dev.connection.serial.model).name]]
+        : [['Radio', 'FLEX-6600'], ['Firmware', 'v3.5.9'], ['Slices', '2']];
   };
 
   dev.state = () => ({
-    uptimeS: dev.uptimeS, network: dev.network, radio: dev.radio, hotSwitch: dev.hotSwitch,
+    uptimeS: dev.uptimeS, lowMemoryRestart: dev.lowMemoryRestart, network: dev.network, radio: dev.radio, hotSwitch: dev.hotSwitch,
     lastFire: { ...dev.makeFire(), busy: false }, fireSeq: dev.fireSeq,
   });
   dev.push = () => dev.sockets.forEach(ws => ws.send(JSON.stringify(dev.state())));
@@ -116,6 +168,7 @@ function makeDevice(options = {}) {
     atUptimeS: 970, ms: 35, ...o,
   });
 
+  const channels = () => (dev.source === 'civ' ? civChannels(dev.connection.civ.model) : dev.source === 'serial' ? fw.channels.serial : fw.channels.flex);
   const withBand = r => ({ ...r, band: bandName(r.minHz) });
   const ok = (rebooting = false) => ({ ok: true, reboot: rebooting });
   const fail = message => ({ __error: message });
@@ -127,12 +180,12 @@ function makeDevice(options = {}) {
     'GET /api/fires': () => ({ ...dev.fires }),
     'GET /api/rules': () => ({
       maxRules: dev.maxRules, maxUrlLength: dev.maxUrlLength, ...dev.limits, frequencyRules: dev.frequencyRules,
-      source: dev.source, ...fw.view[dev.source], channels: fw.channels[dev.source],
+      source: dev.source, ...fw.view[dev.source], channels: channels(),
       bands: dev.bands, placeholders: dev.placeholders, rules: dev.rules.map(withBand),
     }),
     'POST /api/rules': body => {
       if (!Array.isArray(body.rules)) return fail('Expected "rules":[...]');
-      const allowed = fw.channels[dev.source].reduce((m, c) => m | (1 << c.bit), 0);
+      const allowed = channels().reduce((m, c) => m | (1 << c.bit), 0);
       const bad = body.rules.findIndex(r => (r.sliceMask & ~allowed) !== 0);
       if (bad >= 0) return fail('Rule ' + (bad + 1) + ': slice or VFO not available for the active source');
       dev.rules = body.rules; dev.placeholders = body.placeholders || [];
@@ -141,10 +194,31 @@ function makeDevice(options = {}) {
     'POST /api/fire': body => (/^http:\/\//i.test(body.url || '') ? ok() : fail('URL must start with http://')),
     'GET /api/connection': () => ({ source: dev.source, ...dev.connection }),
     'POST /api/connection': body => {
-      if (body.source !== undefined && !['flex', 'civ'].includes(body.source)) return fail('Source must be "flex" or "civ"');
+      if (body.source !== undefined && !['flex', 'civ', 'serial'].includes(body.source)) return fail('Source must be "flex", "civ" or "serial"');
+      const key = (body.civ && body.civ.model) || dev.connection.civ.model;
+      const model = fw.civModels.find(m => m.key === key);
+      if (!model) return fail('Unknown rig model');
+      // Serial CAT settings (SettingsValidator validateCat): fields missing from the body keep their value.
+      const serial = { ...dev.connection.serial, ...body.serial || {} };
+      const cat = fw.catModels.find(m => m.key === serial.model);
+      if (!cat) return fail('Unknown serial rig model');
+      if (!BAUDS.includes(serial.baud)) return fail('Baud rate must be 4800, 9600, 19200, 38400, 57600 or 115200');
+      if (serial.baud > cat.maxBaud) return fail(cat.name + ' supports up to ' + cat.maxBaud + ' baud');
+      if (serial.stopBits !== 1 && serial.stopBits !== 2) return fail('Stop bits must be 1 or 2');
+      if (!(serial.pollMs >= 50 && serial.pollMs <= 5000)) return fail('Poll interval must be 50-5000 ms');
+      // A rig without sub receiver: rules on Sub would be left without a channel (RestApi::postConnection).
+      if (body.source === 'civ' && dev.source === 'civ' && !model.mainSub) {
+        const sub = 1 << fw.channels.civ[1].bit, onSub = dev.rules.filter(r => r.sliceMask & sub).length;
+        if (onSub) return fail(onSub + (onSub === 1 ? ' rule uses' : ' rules use') + ' Sub, which the ' + model.name + ' does not have. Remove Sub from the rules first.');
+      }
       dev.connection.host = body.host; dev.connection.port = body.port;
-      if (body.civ) dev.connection.civ = { ...body.civ };
-      if (body.source === undefined || body.source === dev.source) return ok();
+      if (body.civ) dev.connection.civ = { ...body.civ, model: key };
+      dev.connection.serial = serial;
+      if (body.source === undefined || body.source === dev.source) {
+        if (dev.source === 'civ') dev.radio = civRadio(key);
+        if (dev.source === 'serial') dev.radio = catRadio(serial.model);
+        return ok();
+      }
       dev.rules = [];
       dev.useSource(body.source);
       return ok(true);
@@ -154,9 +228,70 @@ function makeDevice(options = {}) {
       if (typeof body.enabled !== 'boolean') return fail('Expected "enabled": true or false');
       if (!(body.address >= 1 && body.address <= 0xEF)) return fail('CI-V address must be 01-EF (hex)');
       if (!(body.intervalS >= 1 && body.intervalS <= 60)) return fail('Repeat interval must be 1-60 s');
-      Object.assign(dev.bridge, { enabled: body.enabled, address: body.address, baud: body.baud, intervalS: body.intervalS });
+      const model = body.model === undefined ? dev.bridge.model : body.model;
+      if (!fw.civModels.some(m => m.key === model)) return fail('Unknown rig model');
+      Object.assign(dev.bridge, { enabled: body.enabled, model, address: body.address, baud: body.baud, intervalS: body.intervalS });
       dev.bridge.reason = !body.enabled ? 'off' : dev.source === 'civ' ? 'not available while CI-V is the source' : dev.bridge.reason;
       return ok();
+    },
+    'GET /api/serial-bridge': () => ({ ...dev.serialBridge }),
+    'POST /api/serial-bridge': body => {
+      if (typeof body.enabled !== 'boolean') return fail('Expected "enabled": true or false');
+      const model = fw.catModels.find(m => m.key === (body.model === undefined ? dev.serialBridge.model : body.model));
+      if (!model) return fail('Unknown serial rig model');
+      if (!BAUDS.includes(body.baud)) return fail('Baud rate must be 4800, 9600, 19200, 38400, 57600 or 115200');
+      if (body.baud > model.maxBaud) return fail(model.name + ' supports up to ' + model.maxBaud + ' baud');
+      if (body.stopBits !== 1 && body.stopBits !== 2) return fail('Stop bits must be 1 or 2');
+      if (!(body.intervalS >= 1 && body.intervalS <= 60)) return fail('Repeat interval must be 1-60 s');
+      Object.assign(dev.serialBridge, { enabled: body.enabled, model: model.key, baud: body.baud, stopBits: body.stopBits, intervalS: body.intervalS });
+      dev.serialBridge.reason = !body.enabled ? 'off' : dev.source === 'serial' ? 'not available while serial CAT is the source' : dev.serialBridge.reason;
+      return ok();
+    },
+    // URL command for both bridges, as core/BridgeCommand.cpp parses it (no login on the device).
+    'GET /api/bridge/set': q => {
+      const given = v => typeof v === 'string' && v !== '';
+      const count = ['band', 'hz', 'mhz'].filter(k => given(q[k])).length;
+      if (count === 0) return fail('give band, hz or mhz');
+      if (count > 1) return fail('give only one of band, hz or mhz');
+      let hz, band = '';
+      if (given(q.band)) {
+        const b = BANDS.find(x => x.name === q.band.toLowerCase());
+        if (!b) return fail('unknown band');
+        const centre = b.minHz + Math.floor((b.maxHz - b.minHz) / 2);
+        hz = centre - centre % 1000;
+        band = b.name;
+      } else if (given(q.hz)) {
+        hz = /^\d{1,10}$/.test(q.hz) ? Number(q.hz) : 0;
+        if (!(hz > 0 && hz <= 4294967295)) return fail('hz must be a whole number of Hz, e.g. 14074000');
+      } else {
+        const m = /^(\d*)(?:\.(\d*))?$/.exec(q.mhz);
+        hz = m && (m[1] || m[2]) ? Number(m[1] || 0) * 1e6 + Number(((m[2] || '') + '000000').slice(0, 6)) : 0;
+        if (!(hz > 0 && hz <= 4294967295)) return fail('mhz must be a frequency in MHz, e.g. 14.074');
+      }
+      let mode = '';
+      if (given(q.mode)) {
+        mode = q.mode.toUpperCase();
+        const civ = [...fw.civModes.names, ...fw.civModes.aliases].find(x => x.name === mode);
+        if (mode.length > 15 || (!civ && !fw.catModeNames.has(mode))) return fail('unknown mode');
+        mode = fw.bridgeModeName(mode);
+      }
+      // Every running bridge takes it, each with its own mode name (none when its table lacks the mode).
+      const civ = dev.bridge, serial = dev.serialBridge;
+      if (!civ.running && !serial.running) {
+        return { __error: 'no bridge running (CI-V: ' + civ.reason + ', serial: ' + serial.reason + ')', __status: 409 };
+      }
+      const bridges = [];
+      if (civ.running) {
+        const entry = [...fw.civModes.names, ...fw.civModes.aliases].find(x => x.name === mode);
+        const civMode = entry ? fw.civModes.names.find(x => x.code === entry.code).name : '';
+        Object.assign(civ, { hasFrequency: true, frequencyHz: hz, mode: civMode, urlCommand: true });
+        bridges.push('civ');
+      }
+      if (serial.running) {
+        Object.assign(serial, { hasFrequency: true, frequencyHz: hz, mode: mode ? fw.catModeName(serial.model, mode) : '', urlCommand: true });
+        bridges.push('serial');
+      }
+      return { ok: true, frequencyHz: hz, mode, band, bridges };
     },
     'GET /api/settings': () => ({ ...dev.settings }),
     'POST /api/network': body => {
@@ -177,6 +312,42 @@ function makeDevice(options = {}) {
       options: { hotSwitchProtect: dev.settings.hotSwitchProtect },
       placeholders: dev.placeholders, rules: dev.rules.map(withBand),
     }),
+    'GET /api/update': () => {
+      const u = dev.update;
+      if (u.state === 'done' && dev.updateRebootPolls-- <= 0) dev.rebootIntoUpdate();
+      return { ...dev.update };
+    },
+    // As core/FirmwareUpload::accept + loop: chunks in order, offset 0 starts over, marker checked after the last one.
+    'POST /api/update': body => {
+      const u = dev.update, data = body.data || Buffer.alloc(0);
+      const offset = /^\d+$/.test(body.offset) ? Number(body.offset) : NaN, size = /^\d+$/.test(body.size) ? Number(body.size) : NaN;
+      if (Number.isNaN(offset) || Number.isNaN(size)) return fail('Expected ?offset=<n>&size=<total>');
+      if (data.length === 0 || data.length > fw.update.maxChunk) return fail('A chunk must have 1-' + fw.update.maxChunk + ' bytes');
+      if (offset === 0) {
+        Object.assign(u, { state: 'idle', received: 0, error: '', uploaded: '' });
+        dev.updateChunks = [];
+        if (!u.maxSize) return { __error: 'This device has no update partition: flash it once over USB with the update layout', __status: 409 };
+        if (size === 0 || size > u.maxSize) return fail('Firmware size ' + size + ' bytes, allowed 1-' + u.maxSize);
+        if (data[0] !== fw.update.magic) return fail('Not an ESP32 firmware image');
+        Object.assign(u, { state: 'receiving', size });
+      } else {
+        if (u.state !== 'receiving') return { __error: 'No update running: start again at offset 0', __status: 409 };
+        if (size !== u.size) return { __error: 'Size changed during the update', __status: 409 };
+        if (offset !== u.received) return { __error: 'Expected offset ' + u.received, __status: 409 };
+      }
+      if (dev.updateBusy > 0) { dev.updateBusy--; return { __error: 'Busy writing, send the chunk again', __status: 503 }; }
+      if (data.length > u.size - u.received) return fail('Chunk goes beyond the firmware size');
+      dev.updateChunks.push(Buffer.from(data));
+      u.received += data.length;
+      if (u.received === u.size) {
+        const info = firmwareInfoOf(Buffer.concat(dev.updateChunks));
+        dev.updateChunks = [];
+        if (info && dev.updateWriteError) Object.assign(u, { state: 'failed', uploaded: info, error: dev.updateWriteError });
+        else if (info) Object.assign(u, { state: 'done', uploaded: info });
+        else Object.assign(u, { state: 'failed', error: 'Not a Bumblebxx firmware' });
+      }
+      return { ok: true, received: u.received };
+    },
     'POST /api/backup': body => {
       if (body.type !== fw.backup.type || body.version !== fw.backup.version) return fail('Not a Bumblebxx backup (version ' + fw.backup.version + ')');
       if ((body.source || 'flex') !== dev.source) return fail('The backup is for source ' + (body.source || 'flex') + ': choose that source on the Connect page first');
@@ -194,10 +365,35 @@ function makeDevice(options = {}) {
       if (body.scenario && !dev.sim.scenarios.some(s => s.id === body.scenario)) return fail('Unknown scenario');
       dev.sim.enabled = body.enabled;
       if (!body.enabled || body.scenario !== undefined) dev.sim.scenario = body.enabled ? body.scenario : '';
+      // Simulation::setEnabled swaps both ports: sources and bridges get the simulated rigs/PAs (or the hardware back).
+      const iface = dev.connection.info.find(e => e[0] === 'Interface');
+      if (iface && dev.source === 'civ') iface[1] = body.enabled ? 'simulated Icom rig' : 'none (CI-V hardware not configured yet)';
+      if (iface && dev.source === 'serial') iface[1] = body.enabled ? 'simulated CAT rig' : 'none (serial hardware not configured yet)';
+      const port = (bridge, blockedBy, blockedText, pa, none) => {
+        bridge.interface = body.enabled ? pa : '';
+        if (!bridge.enabled) return;
+        bridge.reason = dev.source === blockedBy ? blockedText : body.enabled ? '' : none;
+        bridge.running = bridge.reason === '';
+      };
+      port(dev.bridge, 'civ', 'not available while CI-V is the source', 'simulated PA', 'no CI-V interface (hardware not configured yet)');
+      port(dev.serialBridge, 'serial', 'not available while serial CAT is the source', 'simulated PA (serial)', 'no serial interface (hardware not configured yet)');
       return ok();
     };
+    // Planned low-memory restart (core/HeapGuard forced critical): the device restarts a few seconds later.
+    handlers['POST /api/sim-restart'] = () => { dev.restartPlanned = true; return ok(true); };
   }
   dev.routes = Object.keys(handlers).sort();
+
+  // The restart after an update: the uploaded firmware runs from the other slot, on trial until it is marked valid.
+  dev.rebootIntoUpdate = () => {
+    const u = dev.update;
+    if (dev.updateRollback) {
+      Object.assign(u, { rolledBack: true, pendingVerify: false, state: 'idle', received: 0, size: 0, uploaded: '', error: '' });
+      return;
+    }
+    Object.assign(u, { running: u.uploaded, partition: u.partition === 'app0' ? 'app1' : 'app0', pendingVerify: true,
+      state: 'idle', received: 0, size: 0, uploaded: '', error: '' });
+  };
 
   // Answers like the device: {status, json} or null for an unknown route. Used by the route interceptor and
   // by the contract tests.
@@ -207,7 +403,7 @@ function makeDevice(options = {}) {
     const handler = handlers[method + ' ' + path];
     if (!handler) return null;
     const json = handler(body || {});
-    return json.__error ? { status: 400, json: { ok: false, error: json.__error } } : { status: 200, json };
+    return json.__error ? { status: json.__status || 400, json: { ok: false, error: json.__error } } : { status: 200, json };
   };
 
   dev.install = async page => {
@@ -216,7 +412,15 @@ function makeDevice(options = {}) {
       const path = new URL(req.url()).pathname, method = req.method();
       let body;
       try { body = req.postData() ? JSON.parse(req.postData()) : undefined; } catch (e) { body = req.postData(); }
-      dev.calls.push({ path, method, body });
+      // GET query parameters (URL commands) reach the handler like a body.
+      const query = Object.fromEntries(new URL(req.url()).searchParams);
+      if (body === undefined && method === 'GET' && Object.keys(query).length) body = query;
+      // POST /api/update: query parameters plus the raw chunk (recorded without the bytes).
+      if (method === 'POST' && path === '/api/update') body = { ...query, data: req.postDataBuffer() || Buffer.alloc(0) };
+      dev.calls.push({ path, method, body: body && body.data ? { ...query, length: body.data.length } : body });
+      if (dev.shedding && method === 'POST' && (req.postDataBuffer() || Buffer.alloc(0)).length > fw.shedding.maxBody) {
+        return route.fulfill({ status: 503, json: { ok: false, error: fw.shedding.error } });
+      }
 
       const answer = dev.respond(path, method, body);
       if (!answer) return route.fulfill({ status: 404, json: { ok: false, error: 'not found' } });
@@ -231,7 +435,7 @@ function makeDevice(options = {}) {
     });
 
     await page.routeWebSocket(/\/ws$/, ws => {
-      if (!dev.wsEnabled) { ws.close(); return; }
+      if (!dev.wsEnabled || dev.shedding) { ws.close(); return; }
       dev.sockets.push(ws);
       ws.send(JSON.stringify(dev.state()));
     });
@@ -240,4 +444,26 @@ function makeDevice(options = {}) {
   return dev;
 }
 
-module.exports = { makeDevice, BANDS, RELAY, fw };
+// "<version>:<variant>" after the firmware marker, skipping the bare marker constant (as core/FirmwareMarkerScanner).
+function firmwareInfoOf(image) {
+  const marker = Buffer.from(fw.update.marker, 'latin1');
+  for (let at = image.indexOf(marker); at >= 0; at = image.indexOf(marker, at + 1)) {
+    let end = image.indexOf(0, at + marker.length);
+    if (end < 0) end = image.length;
+    const info = image.subarray(at + marker.length, Math.min(end, at + marker.length + 40)).toString('latin1');
+    if (info) return info;
+  }
+  return null;
+}
+
+// A fake update file: ESP32 magic byte, the bare marker constant (as the real image has it) and the marker with info.
+function fakeFirmware(info = '1.5.0:normal', size = 20000) {
+  const image = Buffer.alloc(size, 0x11);
+  image[0] = fw.update.magic;
+  const zero = String.fromCharCode(0);
+  image.write(fw.update.marker + zero, 8, 'latin1');
+  if (info) image.write(fw.update.marker + info + zero, Math.floor(size / 2), 'latin1');
+  return image;
+}
+
+module.exports = { makeDevice, firmwareInfoOf, fakeFirmware, BANDS, RELAY, fw };

@@ -22,6 +22,8 @@ class HttpUrlTrigger : public IUrlTrigger, public IFireLog {
 
   void fire(const std::string& url, const FireOrigin& origin = FireOrigin()) override;
   void switchTo(const SwitchJob& job) override;
+  int switchedOnRule(SourceId source) const override { return sequencer_.onRule(source); }
+  void assumeOn(const SwitchJob& job) override { sequencer_.assumeOn(job); }
   void loop();
 
   const FireResult& lastResult() const override { return last_; }

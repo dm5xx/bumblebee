@@ -3,21 +3,27 @@
 #include <Arduino.h>
 
 #include "app/CpuMonitor.h"
+#include "core/HeapGuard.h"
 #include "core/ISystem.h"
 
 namespace bumblebxx {
 
-// Tracks heap usage and reboots if the heap stays critically low, which otherwise
-// ends in random allocation failures.
-class HealthMonitor {
+// Watches the heap (core/HeapGuard): sheds web load when it runs low and restarts at a quiet moment when it
+// stays critical. Also measures the CPU load and knows why the chip last reset.
+class HealthMonitor : public IHealthStatus {
  public:
-  static constexpr uint32_t kCriticalFreeHeap = 16384;
-  static constexpr uint32_t kCriticalDurationMs = 5000;
+  HealthMonitor(ISystemControl& system, const IQuietCheck& quiet, IRestartHook& restartHook)
+      : system_(system), quiet_(quiet), restartHook_(restartHook) {}
 
-  explicit HealthMonitor(ISystemControl& system) : system_(system) {}
-
-  void begin();
+  // lowMemoryRestart: this boot follows the planned low-memory restart (app/LowMemoryRestart).
+  void begin(bool lowMemoryRestart);
   void loop();
+
+  // Simulation firmware (POST /api/sim-restart): run the planned low-memory restart as if the heap were critical.
+  void simulateCriticalHeap() { guard_.forceCritical(); }
+
+  bool shedding() const override { return guard_.shedding(); }
+  bool lowMemoryRestart() const override { return lowMemoryRestart_; }
 
   uint32_t minFreeHeap() const { return ESP.getMinFreeHeap(); }
   const String& resetReason() const { return resetReason_; }
@@ -26,11 +32,12 @@ class HealthMonitor {
 
  private:
   ISystemControl& system_;
+  const IQuietCheck& quiet_;
+  IRestartHook& restartHook_;
   CpuMonitor cpu_;
+  HeapGuard guard_;
   uint32_t lastCheckMs_ = 0;
-  uint32_t lowSinceMs_ = 0;
-  bool low_ = false;
-  bool rebootRequested_ = false;
+  bool lowMemoryRestart_ = false;
   String resetReason_;
 };
 

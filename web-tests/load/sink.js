@@ -8,6 +8,7 @@ class Sink {
   constructor() {
     this.counts = {};
     this.total = 0;
+    this.paths = [];  // every arrival in order, e.g. '/ok/r20/on' (restart.js checks ON/OFF order)
     this.sockets = new Set();
     this.server = http.createServer((req, res) => this.handle(req, res));
     this.server.on('connection', socket => {
@@ -33,6 +34,7 @@ class Sink {
     const kind = parts[0] || 'ok';
     this.counts[kind] = (this.counts[kind] || 0) + 1;
     this.total++;
+    if (this.paths.length < 10000) this.paths.push(req.url);
     switch (kind) {
       case 'slow':
         setTimeout(() => res.end('slow ok'), Math.min(Number(parts[1]) || 500, 30000));

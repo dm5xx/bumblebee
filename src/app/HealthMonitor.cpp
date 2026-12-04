@@ -26,8 +26,9 @@ const char* resetReasonText(esp_reset_reason_t reason) {
 
 }  // namespace
 
-void HealthMonitor::begin() {
-  resetReason_ = resetReasonText(esp_reset_reason());
+void HealthMonitor::begin(bool lowMemoryRestart) {
+  lowMemoryRestart_ = lowMemoryRestart;
+  resetReason_ = lowMemoryRestart ? "low memory (planned restart)" : resetReasonText(esp_reset_reason());
   BB_LOG("Reset reason: %s, free heap %u", resetReason_.c_str(), ESP.getFreeHeap());
   cpu_.begin();
 }
@@ -39,19 +40,24 @@ void HealthMonitor::loop() {
   lastCheckMs_ = now;
 
   const uint32_t freeHeap = ESP.getFreeHeap();
-
-  if (freeHeap >= kCriticalFreeHeap) {
-    low_ = false;
-    return;
-  }
-  if (!low_) {
-    low_ = true;
-    lowSinceMs_ = now;
-    BB_LOG("Heap critically low: %u bytes", freeHeap);
-  } else if (!rebootRequested_ && now - lowSinceMs_ >= kCriticalDurationMs) {
-    rebootRequested_ = true;
-    BB_LOG("Heap low for %lu s, rebooting", static_cast<unsigned long>(kCriticalDurationMs / 1000));
-    system_.scheduleReboot(100);
+  const uint32_t largestBlock = ESP.getMaxAllocHeap();
+  switch (guard_.update(freeHeap, largestBlock, quiet_.quiet(), now)) {
+    case HeapGuard::Action::StartShedding:
+      BB_LOG("Heap low (free %u, largest block %u): shedding web load", freeHeap, largestBlock);
+      break;
+    case HeapGuard::Action::StopShedding:
+      BB_LOG("Heap recovered (free %u, largest block %u): normal operation", freeHeap, largestBlock);
+      break;
+    case HeapGuard::Action::RestartPending:
+      BB_LOG("Heap critical (free %u, largest block %u): restarting at the next quiet moment", freeHeap, largestBlock);
+      break;
+    case HeapGuard::Action::Restart:
+      BB_LOG("Heap critical (free %u, largest block %u): planned restart", freeHeap, largestBlock);
+      restartHook_.beforeLowMemoryRestart(freeHeap, largestBlock);
+      system_.scheduleReboot(100);
+      break;
+    case HeapGuard::Action::None:
+      break;
   }
 }
 

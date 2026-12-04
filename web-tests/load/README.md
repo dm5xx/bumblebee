@@ -66,3 +66,21 @@ npm run load -- --device 192.168.1.60 --source flex --duration 5m      # short r
 npm run load -- --device 192.168.1.60 --source flex --duration 2h      # soak run
 npm run load -- --device 192.168.1.60 --source civ --duration 5m       # simulation firmware
 ```
+
+## Restart test (`npm run restart-test -- --device <ip>`, about 2-3 minutes)
+
+Checks that a restart loses nothing and that the planned low-memory restart is invisible. Same preparation as
+above (firewall for TCP 4992 and 8089, password in `BUMBLEBXX_PASSWORD`, run from PowerShell). Uses the fake
+FlexRadio and the URL sink on this PC with two rules on slice A: 20 m and 40 m, each with ON and OFF URL.
+
+1. **Planned low-memory restart** (only with the simulation firmware `wt32_eth01_sim`, else SKIP):
+   `POST /api/sim-restart` makes the heap count as critical, the device restarts at the next quiet moment.
+   PASS when: reset reason "low memory (planned restart)", state `lowMemoryRestart` true, rule 20m is active again
+   and did **not** call its ON URL again, stored data unchanged, and the next band change calls OFF 20m before ON 40m.
+2. **Normal reboot** (`POST /api/reboot`, every firmware): reset reason "software restart", no low-memory flag,
+   rule 20m calls its ON URL exactly once again (by design: a normal reboot does not resume), stored data unchanged.
+
+"Stored data" = rules, placeholders, source, Flex address, options, hostname, network config, login user,
+CI-V settings incl. model, bridge settings (`load/snapshot.js`). The device is restored afterwards (`--keep` skips
+it). Result: `load-results/restart-<time>/summary.json` with every check and every URL call in order. Exit code 0 =
+passed.

@@ -23,7 +23,7 @@ exports.test = base.test.extend({
     await dev.install(page);
     await page.goto(simBuild ? '/?sim' : '/');
     // Wait until the page has opened its WebSocket, so dev.push() reaches it.
-    if (dev.wsEnabled) await base.expect(page.locator('#live')).toHaveText('live');
+    if (dev.wsEnabled && !dev.shedding) await base.expect(page.locator('#live')).toHaveText('live');
     await use({ page, dev, calls: dev.calls, errors });
   },
 });

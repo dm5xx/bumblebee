@@ -24,4 +24,18 @@ const Band* findBand(uint32_t hz) {
   return nullptr;
 }
 
+const Band* findBandByName(std::string_view name) {
+  for (const Band& band : kBands) {
+    const std::string_view candidate(band.name);
+    if (candidate.size() != name.size()) continue;
+    bool same = true;
+    for (size_t i = 0; i < name.size() && same; ++i) {
+      const char c = name[i] >= 'A' && name[i] <= 'Z' ? static_cast<char>(name[i] - 'A' + 'a') : name[i];
+      same = c == candidate[i];
+    }
+    if (same) return &band;
+  }
+  return nullptr;
+}
+
 }  // namespace bumblebxx

@@ -31,6 +31,30 @@ not covered: OM4000A poll vs. listen behaviour, which CI-V address/baud it expec
 - Not in any source read: the reply format of a `12` read. Firmware assumes `12 <00|01> [rx]` (unverified).
 - IC-9700 `1C 00` read: data 00 = receive, 01 = transmit (guide, command table).
 
+## HF model profiles (IC-7300 and newer + IC-7800, IC-7850/51), retrieved 2026-12-04
+source: Hamlib rigs/icom/{ic7300,ic705,ic7610,ic7760,ic7800,ic785x,icom}.c, icom_defs.h at commit 1b47b605096c (github.com/Hamlib/Hamlib,
+LGPL: facts only, no code taken); Icom IC-7300 full manual CI-V command table pp. 19-3..19-7 (manualslib.com/manual/1106166, p. 156/160);
+plicht.de address table. not covered: Icom originals for IC-7610/7760/7800/785x/705/7300MK2 command tables (only Hamlib).
+
+| Model | Default addr | Receivers | Antennas (cmd 12) | Baud (Hamlib min-max) | 25/26 |
+| --- | --- | --- | --- | --- | --- |
+| IC-7300 | 0x94 (Hamlib, plicht) | VFO A/B | 1, no `12` in Icom table | 4800-115200 | yes (Icom table) |
+| IC-7300MK2 | 0xB6 (Hamlib; status BETA) | VFO A/B | 1 | 4800-115200 | yes |
+| IC-705 | 0xA4 (Hamlib, plicht) | VFO A/B | 1 | 4800-19200 | yes |
+| IC-7610 | 0x98 | Main/Sub | 2 (ant_count 2, antack_len 2) | 300-115200 | yes |
+| IC-7760 | 0xB2 (Hamlib; status ALPHA) | Main/Sub | 4 (ant_count 4, antack_len 3) | 4800-19200 | yes |
+| IC-7800 | 0x6A (Hamlib, plicht) | Main/Sub | 4: Icom manual p. 14-3 lists `12 00..03 + RX ANT` = ANT1..ANT4 (manualshive.com/en/manual/icom/ic-7800/4148585?page=182); Hamlib itself is inconsistent (IC7800_ANTS ANT1-4 vs ant_count 3) | 300-19200 | only "possibly" (firmware dependent) |
+| IC-7850/51 | 0x8E (Hamlib, plicht) | Main/Sub | 4 (ant_count 4, antack_len 3) | 300-19200 | yes |
+
+- IC-7300 (Icom table): `07 00/01` VFO A/B (no D0/D1), `1C 00` read RX(00)/TX(01), `1C 03` read TX frequency, `25`/`26` selected/
+  unselected VFO frequency/mode. No `12`.
+- `07 D2` read Main/Sub selection, reply `07 D2 <00=Main | else Sub>` (Hamlib icom_get_vfo): IC-7600 fw 2.0+, IC-7610,
+  IC-7800 fw 3.1+, IC-785x; IC-7760 refuses commands in standby (Hamlib comment). `07 D0`/`D1` select Main/Sub.
+- `12` read reply (Hamlib icom_get_ant): `12 <ant 00..03> [rx-ant option]`, 2 or 3 bytes after the frame header -> confirms the
+  firmware's assumed format; antenna index 0..3 = ANT1..ANT4.
+- OM4000A (manual p. 17/18): TCVR list only by brand ("ICOM"); accepts "frequency information in ICOM format"; no model or
+  address named -> any of the above as emulated rig; baud must match.
+
 ## CIVmasterLib
 - Master (controller) side only: `CIV` (raw read/write frames) + `ICradio` (polls freq, mode, filter of one radio).
   The client/rig-emulation part was removed in this version -> not usable for answering polls as a fake rig.

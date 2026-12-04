@@ -9,6 +9,10 @@ namespace bumblebxx {
 void SimulationApi::begin() {
   server_.on("GET", "/api/sim", [this](HttpRequest& request) { getSim(request); });
   server_.on("POST", "/api/sim", [this](HttpRequest& request) { postSim(request); });
+  server_.on("POST", "/api/sim-restart", [this](HttpRequest& request) {
+    health_.simulateCriticalHeap();
+    request.sendOk(true);
+  });
 }
 
 void SimulationApi::getSim(HttpRequest& request) {

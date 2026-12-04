@@ -1,0 +1,204 @@
+{
+  "radios": [
+    {
+      "enabled": true,
+      "slices": [
+        {
+          "band": "20m"
+        },
+        {
+          "band": "40m"
+        }
+      ],
+      "txSlice": 0,
+      "freqMaxS": 20,
+      "modeMaxS": 60,
+      "pttMaxS": 90,
+      "pttHoldMaxS": 8,
+      "modes": [
+        "LSB",
+        "USB",
+        "AM",
+        "CW",
+        "FM",
+        "DIGL",
+        "DIGU"
+      ]
+    },
+    {
+      "enabled": false,
+      "slices": [
+        {
+          "band": "20m"
+        },
+        {
+          "band": "40m"
+        }
+      ],
+      "txSlice": 0,
+      "freqMaxS": 20,
+      "modeMaxS": 60,
+      "pttMaxS": 90,
+      "pttHoldMaxS": 8,
+      "modes": [
+        "LSB",
+        "USB",
+        "AM",
+        "CW",
+        "FM",
+        "DIGL",
+        "DIGU"
+      ]
+    },
+    {
+      "enabled": false,
+      "slices": [
+        {
+          "band": "20m"
+        },
+        {
+          "band": "40m"
+        }
+      ],
+      "txSlice": 0,
+      "freqMaxS": 20,
+      "modeMaxS": 60,
+      "pttMaxS": 90,
+      "pttHoldMaxS": 8,
+      "modes": [
+        "LSB",
+        "USB",
+        "AM",
+        "CW",
+        "FM",
+        "DIGL",
+        "DIGU"
+      ]
+    },
+    {
+      "enabled": false,
+      "slices": [
+        {
+          "band": "20m"
+        },
+        {
+          "band": "40m"
+        }
+      ],
+      "txSlice": 0,
+      "freqMaxS": 20,
+      "modeMaxS": 60,
+      "pttMaxS": 90,
+      "pttHoldMaxS": 8,
+      "modes": [
+        "LSB",
+        "USB",
+        "AM",
+        "CW",
+        "FM",
+        "DIGL",
+        "DIGU"
+      ]
+    },
+    {
+      "enabled": false,
+      "slices": [
+        {
+          "band": "20m"
+        },
+        {
+          "band": "40m"
+        }
+      ],
+      "txSlice": 0,
+      "freqMaxS": 20,
+      "modeMaxS": 60,
+      "pttMaxS": 90,
+      "pttHoldMaxS": 8,
+      "modes": [
+        "LSB",
+        "USB",
+        "AM",
+        "CW",
+        "FM",
+        "DIGL",
+        "DIGU"
+      ]
+    },
+    {
+      "enabled": false,
+      "slices": [
+        {
+          "band": "20m"
+        },
+        {
+          "band": "40m"
+        }
+      ],
+      "txSlice": 0,
+      "freqMaxS": 20,
+      "modeMaxS": 60,
+      "pttMaxS": 90,
+      "pttHoldMaxS": 8,
+      "modes": [
+        "LSB",
+        "USB",
+        "AM",
+        "CW",
+        "FM",
+        "DIGL",
+        "DIGU"
+      ]
+    },
+    {
+      "enabled": false,
+      "slices": [
+        {
+          "band": "20m"
+        },
+        {
+          "band": "40m"
+        }
+      ],
+      "txSlice": 0,
+      "freqMaxS": 20,
+      "modeMaxS": 60,
+      "pttMaxS": 90,
+      "pttHoldMaxS": 8,
+      "modes": [
+        "LSB",
+        "USB",
+        "AM",
+        "CW",
+        "FM",
+        "DIGL",
+        "DIGU"
+      ]
+    },
+    {
+      "enabled": false,
+      "slices": [
+        {
+          "band": "20m"
+        },
+        {
+          "band": "40m"
+        }
+      ],
+      "txSlice": 0,
+      "freqMaxS": 20,
+      "modeMaxS": 60,
+      "pttMaxS": 90,
+      "pttHoldMaxS": 8,
+      "modes": [
+        "LSB",
+        "USB",
+        "AM",
+        "CW",
+        "FM",
+        "DIGL",
+        "DIGU"
+      ]
+    }
+  ]
+}

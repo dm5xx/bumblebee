@@ -6,17 +6,33 @@
 #include <vector>
 
 #include "core/BandPlan.h"
+#include "core/BridgeCommand.h"
+#include "core/BridgeSchedule.h"
+#include "core/CatBridgeEngine.h"
+#include "core/CivBridgeEngine.h"
+#include "core/CatModels.h"
+#include "core/CatProtocol.h"
+#include "core/CatRigClient.h"
+#include "core/CatRigEmulator.h"
+#include "core/CivModels.h"
+#include "core/ICatPort.h"
+#include "core/ConnectionPolicy.h"
+#include "core/FirmwareUpload.h"
+#include "core/HeapGuard.h"
+#include "core/RestartMemo.h"
 #include "core/CivProtocol.h"
 #include "core/CivRigClient.h"
 #include "core/CivRigEmulator.h"
 #include "core/ICivPort.h"
 #include "core/FireHistory.h"
+#include "core/FixedString.h"
 #include "core/FrequencyFormat.h"
 #include "core/HttpUrl.h"
 #include "core/RuleEngine.h"
 #include "core/RuleValidator.h"
 #include "core/SwitchSequencer.h"
 #include "radio/FlexProtocol.h"
+#include "sim/VirtualCatRig.h"
 
 using namespace bumblebxx;
 
@@ -33,9 +49,17 @@ class RecordingTrigger : public IUrlTrigger {
     origins.push_back(FireOrigin{job.rule, job.channel, false});
     jobs.push_back(job);
   }
+  int switchedOnRule(SourceId source) const override {
+    for (auto it = jobs.rbegin(); it != jobs.rend(); ++it) {
+      if (it->source == source) return it->rule;
+    }
+    return assumed.source == source ? assumed.rule : -1;
+  }
+  void assumeOn(const SwitchJob& job) override { assumed = job; }
   std::vector<std::string> fired;
   std::vector<FireOrigin> origins;
   std::vector<SwitchJob> jobs;
+  SwitchJob assumed;
 };
 
 static void test_placeholders() {
@@ -199,9 +223,14 @@ void test_channels() {
   TEST_ASSERT_EQUAL(kSliceCount, channelsOf(SourceId::Flex).count);
   TEST_ASSERT_EQUAL_HEX16(0x000F, channelMaskOf(SourceId::Flex));
   TEST_ASSERT_EQUAL_HEX16(0x0030, channelMaskOf(SourceId::Civ));
-  TEST_ASSERT_EQUAL_HEX16(kAllChannelsMask, channelMaskOf(SourceId::Flex) | channelMaskOf(SourceId::Civ));
+  TEST_ASSERT_EQUAL_HEX16(0x00C0, channelMaskOf(SourceId::Cat));
+  TEST_ASSERT_EQUAL_HEX16(kAllChannelsMask,
+                          channelMaskOf(SourceId::Flex) | channelMaskOf(SourceId::Civ) | channelMaskOf(SourceId::Cat));
   TEST_ASSERT_TRUE(sourceOfChannel(3) == SourceId::Flex);
   TEST_ASSERT_TRUE(sourceOfChannel(4) == SourceId::Civ);
+  TEST_ASSERT_TRUE(sourceOfChannel(6) == SourceId::Cat);
+  TEST_ASSERT_EQUAL_STRING("A", channelName(6).c_str());
+  TEST_ASSERT_EQUAL_STRING("B", channelName(7).c_str());
   TEST_ASSERT_EQUAL_STRING("A", channelName(0).c_str());
   TEST_ASSERT_EQUAL_STRING("D", channelName(3).c_str());
   TEST_ASSERT_EQUAL_STRING("Main", channelName(4).c_str());
@@ -209,6 +238,8 @@ void test_channels() {
   TEST_ASSERT_EQUAL_STRING("", channelName(kChannelCount).c_str());
   SourceId source = SourceId::Flex;
   TEST_ASSERT_TRUE(parseSourceKey("civ", source) && source == SourceId::Civ);
+  TEST_ASSERT_TRUE(parseSourceKey("serial", source) && source == SourceId::Cat);
+  TEST_ASSERT_EQUAL_STRING("serial", sourceKey(SourceId::Cat));
   TEST_ASSERT_FALSE(parseSourceKey("bcd", source));
   TEST_ASSERT_EQUAL_STRING("flex", sourceKey(SourceId::Flex));
 }
@@ -349,6 +380,431 @@ void test_civ_rig_client_ng_drops_query() {
   TEST_ASSERT_TRUE(client.state().connected());
   TEST_ASSERT_EQUAL_STRING("LSB", client.state().slices[0].mode.c_str());
   TEST_ASSERT_EQUAL_STRING("", client.state().rxAntennaList.c_str());
+}
+
+void test_civ_models() {
+  TEST_ASSERT_EQUAL(8, civModelCount());
+  TEST_ASSERT_EQUAL_STRING("generic", civModelAt(0).key);
+  const struct {
+    const char* key;
+    uint8_t address;
+    bool mainSub;
+    uint8_t antennas;
+  } expected[] = {{"ic7300", 0x94, false, 0}, {"ic7300mk2", 0xB6, false, 0}, {"ic705", 0xA4, false, 0},
+                  {"ic7610", 0x98, true, 2},  {"ic7760", 0xB2, true, 4},      {"ic7800", 0x6A, true, 4},
+                  {"ic785x", 0x8E, true, 4}};
+  for (const auto& e : expected) {
+    const CivModel* model = findCivModel(e.key);
+    TEST_ASSERT_NOT_NULL(model);
+    TEST_ASSERT_EQUAL_HEX8(e.address, model->defaultAddress);
+    TEST_ASSERT_EQUAL(e.mainSub, model->mainSub);
+    TEST_ASSERT_EQUAL(e.antennas, model->antennas);
+    TEST_ASSERT_TRUE(&civModel(model->id) == model);
+  }
+  TEST_ASSERT_NULL(findCivModel("ic9700"));
+  for (size_t i = 0; i < civModelCount(); ++i) {
+    for (size_t j = i + 1; j < civModelCount(); ++j) TEST_ASSERT_TRUE(std::string(civModelAt(i).key) != civModelAt(j).key);
+  }
+}
+
+// Commands (command byte, sub command) one full poll round sends with the given capabilities.
+static std::vector<std::pair<uint8_t, uint8_t>> civPollRound(bool mainSub, uint8_t antennas) {
+  FakeCivPort port;
+  CivRigClient client;
+  CivLinkConfig config{0x98, 0xE0, 100};
+  config.mainSub = mainSub;
+  config.antennas = antennas;
+  client.configure(config, 0);
+  client.setPort(&port, 0);
+  std::vector<std::pair<uint8_t, uint8_t>> sent;
+  for (uint32_t now = 0; now < 1000; now += 100) {
+    port.written.clear();
+    client.loop(now);
+    if (port.written.size() < 6) continue;
+    const std::pair<uint8_t, uint8_t> cmd{port.written[4], port.written.size() > 6 ? port.written[5] : 0};
+    if (std::find(sent.begin(), sent.end(), cmd) != sent.end()) break;
+    sent.push_back(cmd);
+    port.receive({0xFE, 0xFE, 0xE0, 0x98, 0xFB, 0xFD});  // OK keeps every query
+  }
+  return sent;
+}
+
+void test_civ_rig_client_polls_by_model() {
+  using P = std::pair<uint8_t, uint8_t>;
+  const std::vector<P> generic = {{0x03, 0}, {0x04, 0}, {0x1C, 0x00}};
+  TEST_ASSERT_TRUE(civPollRound(false, 0) == generic);
+  const std::vector<P> ic7610 = {{0x03, 0}, {0x04, 0}, {0x07, 0xD2}, {0x25, 0x01}, {0x26, 0x01}, {0x12, 0}, {0x1C, 0x00}};
+  TEST_ASSERT_TRUE(civPollRound(true, 2) == ic7610);
+}
+
+void test_civ_rig_client_main_sub_follow_selection() {
+  FakeCivPort port;
+  CivRigClient client;
+  CivLinkConfig config{0x98, 0xE0, 100};
+  config.mainSub = true;
+  config.antennas = 4;
+  client.configure(config, 0);
+  client.setPort(&port, 0);
+  // Main receiver on 14.074 USB is selected, sub on 7.074 LSB; ANT4.
+  port.receive({0xFE, 0xFE, 0xE0, 0x98, 0x07, 0xD2, 0x00, 0xFD});
+  port.receive({0xFE, 0xFE, 0xE0, 0x98, 0x03, 0x00, 0x40, 0x07, 0x14, 0x00, 0xFD});
+  port.receive({0xFE, 0xFE, 0xE0, 0x98, 0x04, 0x01, 0x01, 0xFD});
+  port.receive({0xFE, 0xFE, 0xE0, 0x98, 0x25, 0x01, 0x00, 0x40, 0x07, 0x07, 0x00, 0xFD});
+  port.receive({0xFE, 0xFE, 0xE0, 0x98, 0x26, 0x01, 0x00, 0x00, 0x01, 0xFD});
+  port.receive({0xFE, 0xFE, 0xE0, 0x98, 0x12, 0x03, 0x00, 0xFD});
+  client.loop(10);
+  const RadioState& s = client.state();
+  TEST_ASSERT_EQUAL_UINT32(14074000, s.slices[0].frequencyHz);
+  TEST_ASSERT_EQUAL_STRING("USB", s.slices[0].mode.c_str());
+  TEST_ASSERT_EQUAL_UINT32(7074000, s.slices[1].frequencyHz);
+  TEST_ASSERT_EQUAL_STRING("LSB", s.slices[1].mode.c_str());
+  TEST_ASSERT_EQUAL_STRING("ANT4", s.slices[0].rxAntenna.c_str());
+  TEST_ASSERT_EQUAL_STRING("ANT1,ANT2,ANT3,ANT4", s.rxAntennaList.c_str());
+
+  // The operator switches to the sub receiver: Main and Sub keep their frequencies, at once and after new polls.
+  port.receive({0xFE, 0xFE, 0xE0, 0x98, 0x07, 0xD2, 0x01, 0xFD});
+  client.loop(20);
+  TEST_ASSERT_EQUAL_UINT32(14074000, client.state().slices[0].frequencyHz);
+  TEST_ASSERT_EQUAL_UINT32(7074000, client.state().slices[1].frequencyHz);
+  // Tuning the (selected) sub receiver arrives as transceive 00.
+  port.receive({0xFE, 0xFE, 0x00, 0x98, 0x00, 0x00, 0x50, 0x07, 0x07, 0x00, 0xFD});
+  port.receive({0xFE, 0xFE, 0xE0, 0x98, 0x25, 0x01, 0x00, 0x40, 0x07, 0x14, 0x00, 0xFD});
+  client.loop(30);
+  TEST_ASSERT_EQUAL_UINT32(14074000, client.state().slices[0].frequencyHz);
+  TEST_ASSERT_EQUAL_UINT32(7075000, client.state().slices[1].frequencyHz);
+  TEST_ASSERT_TRUE(client.state().slices[0].tx);
+  TEST_ASSERT_FALSE(client.state().slices[1].tx);
+
+  // An antenna index beyond the model is ignored.
+  port.receive({0xFE, 0xFE, 0xE0, 0x98, 0x12, 0x00, 0x00, 0xFD});
+  port.receive({0xFE, 0xFE, 0xE0, 0x98, 0x12, 0x04, 0x00, 0xFD});
+  client.loop(40);
+  TEST_ASSERT_EQUAL_STRING("ANT1", client.state().slices[0].rxAntenna.c_str());
+}
+
+void test_civ_rig_client_without_sub_ignores_other_vfo() {
+  FakeCivPort port;
+  CivRigClient client;
+  client.configure(CivLinkConfig{0x94, 0xE0, 100}, 0);  // IC-7300: VFO A/B, no sub receiver, no command 12
+  client.setPort(&port, 0);
+  port.receive({0xFE, 0xFE, 0xE0, 0x94, 0x03, 0x00, 0x40, 0x07, 0x14, 0x00, 0xFD});
+  port.receive({0xFE, 0xFE, 0xE0, 0x94, 0x25, 0x01, 0x00, 0x40, 0x07, 0x07, 0x00, 0xFD});
+  port.receive({0xFE, 0xFE, 0xE0, 0x94, 0x12, 0x01, 0x00, 0xFD});
+  client.loop(10);
+  TEST_ASSERT_TRUE(client.state().slices[0].open);
+  TEST_ASSERT_FALSE(client.state().slices[1].open);
+  TEST_ASSERT_EQUAL_STRING("", client.state().rxAntennaList.c_str());
+}
+
+void test_connection_policy() {
+  using P = ConnectionPolicy;
+  // HTTP: kept while traffic is recent, closed once idle.
+  TEST_ASSERT_FALSE(P::shouldClose(false, 0, P::kIdleTimeoutMs - 1));
+  TEST_ASSERT_TRUE(P::shouldClose(false, 0, P::kIdleTimeoutMs));
+  // WebSocket: an idle live connection stays (the device pushes), a stalled one goes.
+  TEST_ASSERT_FALSE(P::shouldClose(true, 0, P::kIdleTimeoutMs * 10));
+  TEST_ASSERT_FALSE(P::shouldClose(true, 100, P::kStallTimeoutMs - 1));
+  TEST_ASSERT_TRUE(P::shouldClose(true, 100, P::kStallTimeoutMs));
+  // A reply the peer does not take closes HTTP earlier than idle.
+  TEST_ASSERT_TRUE(P::shouldClose(false, 1, P::kStallTimeoutMs));
+  TEST_ASSERT_TRUE(P::kStallTimeoutMs < P::kIdleTimeoutMs);
+}
+
+void test_connection_policy_shedding() {
+  using P = ConnectionPolicy;
+  TEST_ASSERT_FALSE(P::shouldClose(false, 0, P::kIdleTimeoutSheddingMs - 1, true));
+  TEST_ASSERT_TRUE(P::shouldClose(false, 0, P::kIdleTimeoutSheddingMs, true));
+  TEST_ASSERT_FALSE(P::shouldClose(false, 0, P::kIdleTimeoutSheddingMs, false));
+  TEST_ASSERT_FALSE(P::shouldClose(true, 0, P::kIdleTimeoutMs, true));
+  TEST_ASSERT_FALSE(P::refuseBody(P::kMaxBodyWhileShedding, true));
+  TEST_ASSERT_TRUE(P::refuseBody(P::kMaxBodyWhileShedding + 1, true));
+  TEST_ASSERT_FALSE(P::refuseBody(100000, false));
+}
+
+void test_heap_guard_shedding_with_hysteresis() {
+  using G = HeapGuard;
+  HeapGuard guard;
+  const uint32_t plenty = 200000;
+  TEST_ASSERT_TRUE(guard.update(plenty, plenty, true, 0) == G::Action::None);
+  TEST_ASSERT_FALSE(guard.shedding());
+  // Low total or a small largest block start shedding.
+  TEST_ASSERT_TRUE(guard.update(G::kShedBelowFree - 1, plenty, true, 1000) == G::Action::StartShedding);
+  TEST_ASSERT_TRUE(guard.shedding());
+  // Between the thresholds it stays (hysteresis).
+  TEST_ASSERT_TRUE(guard.update(G::kShedBelowFree + 100, G::kShedBelowBlock + 100, true, 2000) == G::Action::None);
+  TEST_ASSERT_TRUE(guard.shedding());
+  TEST_ASSERT_TRUE(guard.update(G::kRecoverFree, G::kRecoverBlock, true, 3000) == G::Action::StopShedding);
+  TEST_ASSERT_FALSE(guard.shedding());
+  TEST_ASSERT_TRUE(guard.update(plenty, G::kShedBelowBlock - 1, true, 4000) == G::Action::StartShedding);
+}
+
+void test_heap_guard_restart_waits_for_quiet() {
+  using G = HeapGuard;
+  HeapGuard guard;
+  const uint32_t plenty = 200000, low = G::kCriticalFree - 1;
+  // A short dip does not restart.
+  guard.update(low, plenty, true, 0);
+  guard.update(plenty, plenty, true, 1000);
+  guard.update(low, plenty, true, 2000);
+  TEST_ASSERT_FALSE(guard.restartPending());
+  TEST_ASSERT_TRUE(guard.update(low, plenty, false, 2000 + G::kCriticalForMs - 1) != G::Action::Restart);
+  // Critical long enough while not quiet: pending, waits.
+  TEST_ASSERT_TRUE(guard.update(low, plenty, false, 2000 + G::kCriticalForMs) == G::Action::RestartPending);
+  TEST_ASSERT_TRUE(guard.restartPending());
+  TEST_ASSERT_TRUE(guard.shedding());
+  // Recovery does not cancel it, and it keeps shedding.
+  TEST_ASSERT_TRUE(guard.update(plenty, plenty, false, 9000) == G::Action::None);
+  TEST_ASSERT_TRUE(guard.shedding());
+  TEST_ASSERT_TRUE(guard.update(plenty, plenty, true, 10000) == G::Action::Restart);
+  TEST_ASSERT_TRUE(guard.update(low, low, true, 11000) == G::Action::None);  // only once
+}
+
+void test_heap_guard_restart_forced_after_wait() {
+  using G = HeapGuard;
+  HeapGuard guard;
+  const uint32_t low = G::kCriticalBlock - 1, plenty = 200000;
+  guard.update(plenty, low, false, 0);
+  TEST_ASSERT_TRUE(guard.update(plenty, low, false, G::kCriticalForMs) == G::Action::RestartPending);
+  TEST_ASSERT_TRUE(guard.update(plenty, low, false, G::kCriticalForMs + G::kMaxQuietWaitMs - 1) == G::Action::None);
+  TEST_ASSERT_TRUE(guard.update(plenty, low, false, G::kCriticalForMs + G::kMaxQuietWaitMs) == G::Action::Restart);
+}
+
+void test_heap_guard_forced_critical() {
+  using G = HeapGuard;
+  HeapGuard guard;
+  const uint32_t plenty = 200000;
+  guard.forceCritical();
+  guard.update(plenty, plenty, false, 0);
+  TEST_ASSERT_TRUE(guard.update(plenty, plenty, false, G::kCriticalForMs) == G::Action::RestartPending);
+  TEST_ASSERT_TRUE(guard.update(plenty, plenty, true, G::kCriticalForMs + 1000) == G::Action::Restart);
+}
+
+void test_restart_memo() {
+  RestartMemo memo;
+  TEST_ASSERT_FALSE(restartMemoValid(memo));
+  memo.activeRule[0] = 3;
+  memo.switchedOn[0] = 3;
+  memo.freeHeap = 12000;
+  sealRestartMemo(memo);
+  TEST_ASSERT_TRUE(restartMemoValid(memo));
+  RestartMemo changed = memo;
+  changed.activeRule[1] = 2;
+  TEST_ASSERT_FALSE(restartMemoValid(changed));
+
+  RuleList rules = {{14000000, 14350000, "http://h/on"}};
+  const uint32_t before = rulesFingerprint(rules);
+  TEST_ASSERT_EQUAL_UINT32(before, rulesFingerprint(rules));
+  rules[0].offUrl = "http://h/off";
+  TEST_ASSERT_NOT_EQUAL(before, rulesFingerprint(rules));
+  rules[0].offUrl.clear();
+  rules[0].channelMask = channelBit(1);
+  TEST_ASSERT_NOT_EQUAL(before, rulesFingerprint(rules));
+}
+
+void test_rule_engine_resume_after_restart() {
+  const RuleList rules = {{14000000, 14350000, "http://h/20"}, {7000000, 7200000, "http://h/40"}};
+  RecordingTrigger trigger;
+  RuleEngine engine(trigger, 500);
+  engine.setRules(rules, 0);
+  engine.resumeActive(0, 0, 120000);
+  // The radio reconnects: link loss on the way must not drop the resume.
+  engine.onSourceLost(SourceId::Flex);
+  engine.onChannelLost(0);
+  engine.onFrequency(0, 14074000, 3000);
+  TEST_ASSERT_FALSE(engine.settling());
+  engine.tick(4000);
+  TEST_ASSERT_EQUAL(0, trigger.fired.size());
+  TEST_ASSERT_EQUAL(0, engine.activeRule(0));
+  // Later changes fire as usual.
+  engine.onFrequency(0, 7074000, 5000);
+  TEST_ASSERT_TRUE(engine.settling());
+  engine.tick(5600);
+  TEST_ASSERT_EQUAL(1, trigger.fired.size());
+  TEST_ASSERT_EQUAL_STRING("http://h/40", trigger.fired[0].c_str());
+
+  // First frequency in another rule: that one fires.
+  RecordingTrigger other;
+  RuleEngine moved(other, 500);
+  moved.setRules(rules, 0);
+  moved.resumeActive(0, 0, 120000);
+  moved.onFrequency(0, 7074000, 1000);
+  moved.tick(1600);
+  TEST_ASSERT_EQUAL(1, other.fired.size());
+
+  // Too late: fires again.
+  RecordingTrigger late;
+  RuleEngine expired(late, 500);
+  expired.setRules(rules, 0);
+  expired.resumeActive(0, 0, 1000);
+  expired.onFrequency(0, 14074000, 1000);
+  expired.tick(1600);
+  TEST_ASSERT_EQUAL(1, late.fired.size());
+
+  // New rules drop the resume; a rule that does not apply to the channel is ignored.
+  RecordingTrigger changed;
+  RuleEngine edited(changed, 500);
+  edited.setRules(rules, 0);
+  edited.resumeActive(0, 0, 120000);
+  edited.resumeActive(1, 0, 120000);  // rule 0 is on channel 0 only
+  edited.setRules(rules, 10);
+  edited.onFrequency(0, 14074000, 1000);
+  edited.onFrequency(1, 14074000, 1000);
+  edited.tick(1600);
+  TEST_ASSERT_EQUAL(1, changed.fired.size());
+}
+
+void test_switch_sequencer_assume_on() {
+  SwitchSequencer sequencer;
+  TEST_ASSERT_EQUAL(-1, sequencer.onRule(SourceId::Flex));
+  sequencer.assumeOn(SwitchJob{0, -1, "http://h/on1", "http://h/off1", SourceId::Flex});
+  TEST_ASSERT_EQUAL(0, sequencer.onRule(SourceId::Flex));
+  TEST_ASSERT_EQUAL(-1, sequencer.onRule(SourceId::Civ));
+  const SwitchSequencer::Step step = sequencer.begin(SwitchJob{1, 0, "http://h/on2", "", SourceId::Flex});
+  TEST_ASSERT_EQUAL_STRING("http://h/off1", step.url.c_str());
+  TEST_ASSERT_TRUE(step.origin.off);
+}
+
+class FakeFirmwareWriter : public IFirmwareWriter {
+ public:
+  size_t maxSize() const override { return limit; }
+  bool begin(size_t size) override { begun = size; return !failBegin; }
+  bool write(const uint8_t* data, size_t length) override {
+    if (failWrite) return false;
+    written.insert(written.end(), data, data + length);
+    return true;
+  }
+  bool finish() override { finished = !failFinish; return !failFinish; }
+  void abort() override { aborted = true; }
+  std::string error() const override { return "flash says no"; }
+  size_t limit = 100000;
+  size_t begun = 0;
+  bool failBegin = false, failWrite = false, failFinish = false, finished = false, aborted = false;
+  std::vector<uint8_t> written;
+};
+
+static std::vector<uint8_t> fakeImage(size_t size, const std::string& id) {
+  std::vector<uint8_t> image(size, 0x55);
+  image[0] = kEsp32ImageMagic;
+  const std::string bare = std::string(kFirmwareMarker);  // the constant itself, followed by '\0'
+  std::copy(bare.begin(), bare.end(), image.begin() + 100);
+  image[100 + bare.size()] = 0;
+  std::copy(id.begin(), id.end(), image.begin() + size / 2);
+  image[size / 2 + id.size()] = 0;
+  return image;
+}
+
+static void sendImage(FirmwareUpload& upload, const std::vector<uint8_t>& image, size_t chunk, uint32_t& now) {
+  for (size_t offset = 0; offset < image.size(); offset += chunk) {
+    const size_t length = std::min(chunk, image.size() - offset);
+    const FirmwareUpload::Answer answer = upload.accept(offset, image.size(), image.data() + offset, length, now);
+    TEST_ASSERT_TRUE_MESSAGE(answer.ok(), answer.error.c_str());
+    upload.loop(now += 10);
+  }
+}
+
+void test_firmware_marker_scanner() {
+  FirmwareMarkerScanner scanner;
+  // Split across pieces, after a near miss that ends like the marker's start ("BUMB" + "BUMBLEBXX...").
+  const std::string text = std::string("xxBUMBBUMBLEBXX-FIRMWARE:0.4.0:normal") + '\0' + "tail";
+  for (size_t i = 0; i < text.size(); i += 3) {
+    scanner.feed(reinterpret_cast<const uint8_t*>(text.data()) + i, std::min<size_t>(3, text.size() - i));
+  }
+  TEST_ASSERT_TRUE(scanner.found());
+  TEST_ASSERT_EQUAL_STRING("0.4.0:normal", scanner.info().c_str());
+  // The bare constant alone is no firmware id.
+  scanner.reset();
+  const std::string bare = std::string(kFirmwareMarker) + '\0' + "BUMBLEBXX-FIRMWARE";
+  scanner.feed(reinterpret_cast<const uint8_t*>(bare.data()), bare.size());
+  TEST_ASSERT_FALSE(scanner.found());
+}
+
+void test_firmware_upload_writes_in_loop_and_finishes() {
+  FakeFirmwareWriter writer;
+  FirmwareUpload upload(writer);
+  const std::vector<uint8_t> image = fakeImage(20000, "BUMBLEBXX-FIRMWARE:0.4.0:simulation");
+  uint32_t now = 0;
+  // No chunk buffer until an upload starts.
+  TEST_ASSERT_FALSE(upload.holdsBuffer());
+  // The handler only buffers: nothing is written before loop().
+  TEST_ASSERT_TRUE(upload.accept(0, image.size(), image.data(), FirmwareUpload::kMaxChunk, now).ok());
+  TEST_ASSERT_TRUE(upload.holdsBuffer());
+  TEST_ASSERT_EQUAL(0, writer.written.size());
+  TEST_ASSERT_TRUE(upload.busy());
+  // A second chunk before the first was written: busy.
+  TEST_ASSERT_EQUAL(503, upload.accept(FirmwareUpload::kMaxChunk, image.size(), image.data(), 10, now).status);
+  upload.loop(now);
+  TEST_ASSERT_EQUAL(FirmwareUpload::kMaxChunk, writer.written.size());
+  TEST_ASSERT_EQUAL(image.size(), writer.begun);
+  // Out of order and changed size are refused.
+  TEST_ASSERT_EQUAL(409, upload.accept(0 + 1, image.size(), image.data(), 10, now).status);
+  TEST_ASSERT_EQUAL(409, upload.accept(FirmwareUpload::kMaxChunk, image.size() + 1, image.data(), 10, now).status);
+  // Restart from 0 and send it all.
+  FakeFirmwareWriter fresh;
+  FirmwareUpload again(fresh);
+  sendImage(again, image, FirmwareUpload::kMaxChunk, now);
+  TEST_ASSERT_TRUE(again.state() == FirmwareUpload::State::Done);
+  TEST_ASSERT_TRUE(fresh.finished);
+  TEST_ASSERT_TRUE(fresh.written == image);
+  TEST_ASSERT_EQUAL_STRING("0.4.0:simulation", again.uploadedInfo().c_str());
+  TEST_ASSERT_FALSE(again.busy());
+  TEST_ASSERT_FALSE(again.holdsBuffer());  // released once done
+  // A stalled upload fails and gives the buffer back as well.
+  TEST_ASSERT_TRUE(upload.holdsBuffer());
+  upload.loop(now + FirmwareUpload::kIdleTimeoutMs + 1);
+  TEST_ASSERT_TRUE(upload.state() == FirmwareUpload::State::Failed);
+  TEST_ASSERT_FALSE(upload.holdsBuffer());
+}
+
+void test_firmware_upload_refuses_bad_images() {
+  uint32_t now = 0;
+  {
+    FakeFirmwareWriter writer;
+    FirmwareUpload upload(writer);
+    std::vector<uint8_t> image = fakeImage(5000, "BUMBLEBXX-FIRMWARE:1:normal");
+    image[0] = 0x00;
+    TEST_ASSERT_EQUAL(400, upload.accept(0, image.size(), image.data(), 1000, now).status);
+    writer.limit = 4000;
+    image[0] = kEsp32ImageMagic;
+    TEST_ASSERT_EQUAL(400, upload.accept(0, image.size(), image.data(), 1000, now).status);
+    writer.limit = 0;
+    TEST_ASSERT_EQUAL(409, upload.accept(0, image.size(), image.data(), 1000, now).status);
+    TEST_ASSERT_EQUAL(409, upload.accept(1000, image.size(), image.data(), 1000, now).status);  // nothing running
+    TEST_ASSERT_EQUAL(400, upload.accept(0, image.size(), image.data(), FirmwareUpload::kMaxChunk + 1, now).status);
+  }
+  {
+    // A valid ESP32 image without the Bumblebxx id is never booted.
+    FakeFirmwareWriter writer;
+    FirmwareUpload upload(writer);
+    std::vector<uint8_t> image(9000, 0x11);
+    image[0] = kEsp32ImageMagic;
+    sendImage(upload, image, 4096, now);
+    TEST_ASSERT_TRUE(upload.state() == FirmwareUpload::State::Failed);
+    TEST_ASSERT_EQUAL_STRING("Not a Bumblebxx firmware", upload.error().c_str());
+    TEST_ASSERT_TRUE(writer.aborted);
+    TEST_ASSERT_FALSE(writer.finished);
+  }
+  {
+    // Flash errors and a stalled upload fail and abort.
+    FakeFirmwareWriter writer;
+    writer.failWrite = true;
+    FirmwareUpload upload(writer);
+    const std::vector<uint8_t> image = fakeImage(9000, "BUMBLEBXX-FIRMWARE:1:normal");
+    TEST_ASSERT_TRUE(upload.accept(0, image.size(), image.data(), 4096, now).ok());
+    upload.loop(now);
+    TEST_ASSERT_TRUE(upload.state() == FirmwareUpload::State::Failed);
+    TEST_ASSERT_EQUAL_STRING("flash says no", upload.error().c_str());
+    TEST_ASSERT_TRUE(writer.aborted);
+
+    FakeFirmwareWriter quiet;
+    FirmwareUpload stalled(quiet);
+    TEST_ASSERT_TRUE(stalled.accept(0, image.size(), image.data(), 4096, 1000).ok());
+    stalled.loop(1000);
+    stalled.loop(1000 + FirmwareUpload::kIdleTimeoutMs - 1);
+    TEST_ASSERT_TRUE(stalled.busy());
+    stalled.loop(1000 + FirmwareUpload::kIdleTimeoutMs);
+    TEST_ASSERT_TRUE(stalled.state() == FirmwareUpload::State::Failed);
+    TEST_ASSERT_TRUE(quiet.aborted);
+  }
 }
 
 void test_civ_rig_emulator() {
@@ -508,7 +964,7 @@ void test_validator_overlap_only_for_shared_slices() {
   TEST_ASSERT_TRUE(validateRules(separate, error));
   RuleList shared = {{14000000, 14350000, "http://a", channelBit(0) | channelBit(1)}, {14100000, 14200000, "http://b", channelBit(1)}};
   TEST_ASSERT_FALSE(validateRules(shared, error));
-  RuleList unknown = {{14000000, 14350000, "http://a", 0x40}};
+  RuleList unknown = {{14000000, 14350000, "http://a", static_cast<ChannelMask>(kAllChannelsMask + 1)}};
   TEST_ASSERT_FALSE(validateRules(unknown, error));
 }
 
@@ -722,6 +1178,567 @@ void test_http_url() {
   TEST_ASSERT_FALSE(parseHttpUrl("http://host/a b", url, error));
 }
 
+void test_band_by_name_and_centre() {
+  TEST_ASSERT_NOT_NULL(findBandByName("20m"));
+  TEST_ASSERT_EQUAL_UINT32(14000000, findBandByName("20M")->minHz);
+  TEST_ASSERT_NULL(findBandByName("2m"));
+  TEST_ASSERT_NULL(findBandByName("20"));
+  TEST_ASSERT_EQUAL_UINT32(14175000, bandCentreHz(14000000, 14350000));
+  TEST_ASSERT_EQUAL_UINT32(5359000, bandCentreHz(5351500, 5366500));
+  TEST_ASSERT_EQUAL_UINT32(1905000, bandCentreHz(1810000, 2000000));
+}
+
+void test_bridge_command_parse() {
+  BridgeCommand c;
+  TEST_ASSERT_NULL(parseBridgeCommand("20m", nullptr, nullptr, nullptr, c));
+  TEST_ASSERT_TRUE(c.value.hasFrequency);
+  TEST_ASSERT_EQUAL_UINT32(14175000, c.value.hz);
+  TEST_ASSERT_FALSE(c.value.hasMode());
+  TEST_ASSERT_EQUAL_STRING("20m", c.band);
+
+  TEST_ASSERT_NULL(parseBridgeCommand(nullptr, "14074000", nullptr, "usb", c));
+  TEST_ASSERT_EQUAL_UINT32(14074000, c.value.hz);
+  TEST_ASSERT_EQUAL_STRING("USB", c.value.mode);
+  TEST_ASSERT_NULL(c.band);
+
+  TEST_ASSERT_NULL(parseBridgeCommand(nullptr, nullptr, "7.1", "CW", c));
+  TEST_ASSERT_EQUAL_UINT32(7100000, c.value.hz);
+  TEST_ASSERT_EQUAL_STRING("CW", c.value.mode);
+  TEST_ASSERT_NULL(parseBridgeCommand(nullptr, nullptr, "21.2", "DIGU", c));
+  TEST_ASSERT_EQUAL_STRING("DIGU", c.value.mode);
+  // Names only a serial CAT table knows are taken too (the CI-V bridge then sends no mode).
+  TEST_ASSERT_NULL(parseBridgeCommand(nullptr, nullptr, "21.2", "data-u", c));
+  TEST_ASSERT_EQUAL_STRING("DATA-U", c.value.mode);
+
+  TEST_ASSERT_EQUAL_STRING("give band, hz or mhz", parseBridgeCommand(nullptr, "", nullptr, "USB", c));
+  TEST_ASSERT_EQUAL_STRING("give only one of band, hz or mhz", parseBridgeCommand("20m", "14000000", nullptr, nullptr, c));
+  TEST_ASSERT_EQUAL_STRING("unknown band", parseBridgeCommand("2m", nullptr, nullptr, nullptr, c));
+  for (const char* bad : {"0", "-1", "14.074", "abc", "99999999999", "4294967296"}) {
+    TEST_ASSERT_EQUAL_STRING("hz must be a whole number of Hz, e.g. 14074000", parseBridgeCommand(nullptr, bad, nullptr, nullptr, c));
+  }
+  TEST_ASSERT_EQUAL_STRING("mhz must be a frequency in MHz, e.g. 14.074", parseBridgeCommand(nullptr, nullptr, "x", nullptr, c));
+  TEST_ASSERT_EQUAL_STRING("mhz must be a frequency in MHz, e.g. 14.074", parseBridgeCommand(nullptr, nullptr, "0", nullptr, c));
+  TEST_ASSERT_EQUAL_STRING("unknown mode", parseBridgeCommand("20m", nullptr, nullptr, "XYZ", c));
+}
+
+void test_tx_slice_value() {
+  RadioState state;
+  state.slices[0].open = state.slices[1].open = true;
+  state.slices[1].tx = true;
+  state.slices[1].hasFrequency = true;
+  state.slices[1].frequencyHz = 7074000;
+  state.slices[1].mode = "DIGU";
+  TEST_ASSERT_FALSE(txSliceValue(state).hasFrequency);  // not connected
+  state.link = RadioLink::Connected;
+  const RigValue value = txSliceValue(state);
+  TEST_ASSERT_TRUE(value.hasFrequency);
+  TEST_ASSERT_EQUAL_UINT32(7074000, value.hz);
+  TEST_ASSERT_EQUAL_STRING("DIGU", value.mode);
+  // Every RTTY variant reaches the bridges as RTTY; each bridge maps it to its rig's normal RTTY mode.
+  for (const char* rtty : {"RTTY-R", "FSK", "FSK-R", "RTTY-L", "RTTY-U", "RTTY-LSB", "RTTY-USB"}) {
+    state.slices[1].mode = rtty;
+    TEST_ASSERT_EQUAL_STRING_MESSAGE("RTTY", txSliceValue(state).mode, rtty);
+  }
+  char code = 0;
+  TEST_ASSERT_TRUE(cat::modeCode(CatModeTable::Kenwood, "RTTY", code) && code == '6');      // FSK
+  TEST_ASSERT_TRUE(cat::modeCode(CatModeTable::Yaesu, "RTTY", code) && code == '6');        // RTTY-L
+  TEST_ASSERT_TRUE(cat::modeCode(CatModeTable::YaesuFt991, "RTTY", code) && code == '6');   // RTTY-LSB
+  TEST_ASSERT_TRUE(cat::modeCode(CatModeTable::YaesuFt891, "RTTY", code) && code == '6');   // RTTY
+  TEST_ASSERT_FALSE(cat::modeCode(CatModeTable::Elecraft, "RTTY", code));
+  uint8_t civCode = 0;
+  TEST_ASSERT_TRUE(civ::modeCode("RTTY", civCode) && civCode == 0x04);
+  BridgeCommand command;
+  TEST_ASSERT_NULL(parseBridgeCommand("20m", nullptr, nullptr, "rtty-u", command));
+  TEST_ASSERT_EQUAL_STRING("RTTY", command.value.mode);
+  state.slices[1].mode = "A-VERY-LONG-MODE-NAME";
+  TEST_ASSERT_FALSE(txSliceValue(state).hasMode());
+  state.slices[1].hasFrequency = false;
+  TEST_ASSERT_FALSE(txSliceValue(state).hasFrequency);
+}
+
+void test_rig_override_until_source_changes() {
+  RigOverride override;
+  RigValue source{true, 7100000};
+  source.setMode("LSB");
+  TEST_ASSERT_TRUE(override.select(source) == source);
+
+  const RigValue url{true, 14175000};
+  override.set(url, source);
+  TEST_ASSERT_TRUE(override.active());
+  TEST_ASSERT_TRUE(override.select(source) == url);
+  TEST_ASSERT_TRUE(override.select(source) == url);
+
+  source.hz = 7101000;  // the radio tunes: it takes over again
+  TEST_ASSERT_TRUE(override.select(source) == source);
+  TEST_ASSERT_FALSE(override.active());
+
+  // Without a source value the URL value stays until the source reports one.
+  const RigValue none;
+  override.set(url, none);
+  TEST_ASSERT_TRUE(override.select(none) == url);
+  source.setMode("USB");
+  TEST_ASSERT_TRUE(override.select(source) == source);
+
+  // Mode change alone ends it as well.
+  override.set(url, source);
+  RigValue moded = source;
+  moded.setMode("CW");
+  TEST_ASSERT_TRUE(override.select(moded) == moded);
+
+  override.set(url, source);
+  override.clear();
+  TEST_ASSERT_TRUE(override.select(source) == source);
+}
+
+// --- serial CAT (Kenwood, Elecraft, Yaesu) ---
+
+struct FakeCatPort : ICatPort {
+  std::string written, toRead;
+  size_t read(uint8_t* buffer, size_t capacity) override {
+    const size_t n = std::min(capacity, toRead.size());
+    std::copy(toRead.begin(), toRead.begin() + n, buffer);
+    toRead.erase(0, n);
+    return n;
+  }
+  void write(const uint8_t* data, size_t length) override { written.append(reinterpret_cast<const char*>(data), length); }
+  const char* description() const override { return "fake"; }
+  // Everything written since the last call.
+  std::string take() {
+    std::string out;
+    out.swap(written);
+    return out;
+  }
+};
+
+CatRigClient catClient(FakeCatPort& port, CatModelId model, bool autoInfo = false) {
+  CatRigClient client;
+  CatLinkConfig config;
+  config.model = model;
+  config.pollIntervalMs = 100;
+  config.autoInfo = autoInfo;
+  client.configure(config, 0);
+  client.setPort(&port, 0);
+  return client;
+}
+
+// Runs one poll step: loop at nowMs, returns what the client sent.
+std::string catStep(CatRigClient& client, FakeCatPort& port, uint32_t nowMs, const std::string& reply = "") {
+  port.toRead += reply;
+  client.loop(nowMs);
+  return port.take();
+}
+
+void test_cat_models() {
+  TEST_ASSERT_EQUAL_size_t(16, catModelCount());
+  for (size_t i = 0; i < catModelCount(); ++i) {
+    for (size_t j = i + 1; j < catModelCount(); ++j) TEST_ASSERT_TRUE(std::string(catModelAt(i).key) != catModelAt(j).key);
+  }
+  const CatModel* ftdx10 = findCatModel("ftdx10");
+  TEST_ASSERT_NOT_NULL(ftdx10);
+  TEST_ASSERT_TRUE(ftdx10->dialect == CatDialect::Yaesu);
+  TEST_ASSERT_EQUAL_UINT8(2, ftdx10->stopBits);
+  TEST_ASSERT_FALSE(findCatModel("ts990s")->readsTransmit);
+  TEST_ASSERT_FALSE(findCatModel("ft891")->txBandQuery);
+  TEST_ASSERT_NULL(findCatModel("ic7300"));
+  TEST_ASSERT_EQUAL_STRING("yaesu", catFamilyKey(CatFamily::Yaesu));
+}
+
+void test_cat_message_parser() {
+  cat::MessageParser parser;
+  std::vector<std::string> got;
+  for (char c : std::string("FA00014074000;\r\nMD2;;")) {
+    if (parser.push(static_cast<uint8_t>(c))) got.emplace_back(parser.text());
+  }
+  TEST_ASSERT_EQUAL_size_t(2, got.size());
+  TEST_ASSERT_EQUAL_STRING("FA00014074000", got[0].c_str());
+  TEST_ASSERT_EQUAL_STRING("MD2", got[1].c_str());
+  // Too long: dropped, the next message is fine again.
+  for (size_t i = 0; i < cat::kMaxMessage + 5; ++i) TEST_ASSERT_FALSE(parser.push('X'));
+  TEST_ASSERT_FALSE(parser.push(';'));
+  for (char c : std::string("TX0")) parser.push(static_cast<uint8_t>(c));
+  TEST_ASSERT_TRUE(parser.push(';'));
+  TEST_ASSERT_EQUAL_STRING("TX0", std::string(parser.text()).c_str());
+}
+
+void test_cat_modes() {
+  TEST_ASSERT_EQUAL_STRING("USB", cat::modeName(CatModeTable::Kenwood, '2'));
+  TEST_ASSERT_EQUAL_STRING("DATA-U", cat::modeName(CatModeTable::Yaesu, 'C'));
+  TEST_ASSERT_EQUAL_STRING("C4FM", cat::modeName(CatModeTable::YaesuFt991, 'E'));
+  TEST_ASSERT_NULL(cat::modeName(CatModeTable::Kenwood, '8'));
+  char code = 0;
+  TEST_ASSERT_TRUE(cat::modeCode(CatModeTable::Yaesu, "CW", code));
+  TEST_ASSERT_EQUAL_CHAR('3', code);
+  TEST_ASSERT_TRUE(cat::modeCode(CatModeTable::Elecraft, "CW-R", code));
+  TEST_ASSERT_EQUAL_CHAR('7', code);
+  TEST_ASSERT_TRUE(cat::modeCode(CatModeTable::Ts890, "DIGU", code));
+  TEST_ASSERT_EQUAL_CHAR('D', code);
+  TEST_ASSERT_TRUE(cat::modeCode(CatModeTable::Yaesu, "DIGL", code));
+  TEST_ASSERT_EQUAL_CHAR('8', code);
+  TEST_ASSERT_FALSE(cat::modeCode(CatModeTable::Kenwood, "DIGU", code));
+  uint32_t hz = 0;
+  TEST_ASSERT_TRUE(cat::parseDigits("014250000", 9, hz));
+  TEST_ASSERT_EQUAL_UINT32(14250000, hz);
+  TEST_ASSERT_FALSE(cat::parseDigits("0142500x0", 9, hz));
+  TEST_ASSERT_FALSE(cat::parseDigits("99999999999", 11, hz));
+  char out[32];
+  TEST_ASSERT_EQUAL_size_t(14, cat::formatFrequency(out, sizeof(out), "FA", 14074000, 11));
+  TEST_ASSERT_EQUAL_STRING("FA00014074000;", out);
+  TEST_ASSERT_EQUAL_size_t(0, cat::formatFrequency(out, sizeof(out), "FA", 1000000000, 9));
+}
+
+void test_cat_client_kenwood() {
+  FakeCatPort port;
+  CatRigClient client = catClient(port, CatModelId::Ts590sg);
+  TEST_ASSERT_TRUE(client.state().link == RadioLink::Connecting);
+  TEST_ASSERT_EQUAL_STRING("FA;", catStep(client, port, 0).c_str());
+  TEST_ASSERT_EQUAL_STRING("FB;", catStep(client, port, 100, "FA00014074000;").c_str());
+  TEST_ASSERT_TRUE(client.state().connected());
+  TEST_ASSERT_EQUAL_UINT32(14074000, client.state().slices[0].frequencyHz);
+  TEST_ASSERT_EQUAL_STRING("IF;", catStep(client, port, 200, "FB00007100000;").c_str());
+  TEST_ASSERT_EQUAL_UINT32(7100000, client.state().slices[1].frequencyHz);
+  // IF: receive, USB, VFO A, simplex.
+  TEST_ASSERT_EQUAL_STRING("AN;", catStep(client, port, 300, "IF00014074000     +0000000000200000000;").c_str());
+  TEST_ASSERT_EQUAL_STRING("USB", client.state().slices[0].mode.c_str());
+  TEST_ASSERT_TRUE(client.state().slices[0].tx);
+  TEST_ASSERT_FALSE(client.state().slices[1].tx);
+  TEST_ASSERT_FALSE(client.state().transmitting);
+  // Antenna: TS-590 answer "AN" P1 P2 P3 with P1 0 = ANT1, 1 = ANT2 (TS-590S/SG reference).
+  TEST_ASSERT_EQUAL_STRING("FA;", catStep(client, port, 400, "AN100;").c_str());
+  TEST_ASSERT_EQUAL_STRING("ANT2", client.state().slices[0].rxAntenna.c_str());
+  TEST_ASSERT_EQUAL_STRING("ANT1,ANT2", client.state().rxAntennaList.c_str());
+  // Transmitting in split: TX VFO is B.
+  catStep(client, port, 500, "IF00014074000     +0000000001300101000;");
+  TEST_ASSERT_TRUE(client.state().transmitting);
+  TEST_ASSERT_FALSE(client.state().slices[0].tx);
+  TEST_ASSERT_TRUE(client.state().slices[1].tx);
+  TEST_ASSERT_EQUAL_STRING("CW", client.state().slices[0].mode.c_str());
+}
+
+void test_cat_client_yaesu() {
+  FakeCatPort port;
+  CatRigClient client = catClient(port, CatModelId::Ftdx10);
+  std::string sent;
+  const char* replies[] = {"FA014250000;", "FB007074000;", "MD02;", "MD1C;", "TX2;", "FT1;"};
+  for (uint32_t i = 0; i < 6; ++i) sent += catStep(client, port, i * 100, i > 0 ? replies[i - 1] : "");
+  TEST_ASSERT_EQUAL_STRING("FA;FB;MD0;MD1;TX;FT;", sent.c_str());
+  catStep(client, port, 600, replies[5]);
+  const RadioState& s = client.state();
+  TEST_ASSERT_EQUAL_UINT32(14250000, s.slices[0].frequencyHz);
+  TEST_ASSERT_EQUAL_UINT32(7074000, s.slices[1].frequencyHz);
+  TEST_ASSERT_EQUAL_STRING("USB", s.slices[0].mode.c_str());
+  TEST_ASSERT_EQUAL_STRING("DATA-U", s.slices[1].mode.c_str());
+  TEST_ASSERT_TRUE(s.transmitting);
+  TEST_ASSERT_TRUE(s.slices[1].tx);
+  TEST_ASSERT_TRUE(s.rxAntennaList.empty());  // FTDX10: no antenna query
+  // IF (auto information) also carries VFO A and the mode.
+  catStep(client, port, 650, "IF000014100000+000000300000;");
+  TEST_ASSERT_EQUAL_UINT32(14100000, client.state().slices[0].frequencyHz);
+  TEST_ASSERT_EQUAL_STRING("CW-U", client.state().slices[0].mode.c_str());
+}
+
+void test_cat_client_drops_refused_query() {
+  FakeCatPort port;
+  CatRigClient client = catClient(port, CatModelId::Ftdx10);
+  std::string sent;
+  for (uint32_t t = 0; t <= 1200; t += 100) {
+    // Answer every query with a frequency, refuse FT.
+    sent += catStep(client, port, t, sent.size() >= 3 && sent.substr(sent.size() - 3) == "FT;" ? "?;" : "FA014250000;");
+  }
+  const size_t first = sent.find("FT;");
+  TEST_ASSERT_TRUE(first != std::string::npos);
+  TEST_ASSERT_TRUE(sent.find("FT;", first + 1) == std::string::npos);
+}
+
+void test_cat_client_link_loss_and_auto_info() {
+  FakeCatPort port;
+  CatRigClient client = catClient(port, CatModelId::K3, true);
+  TEST_ASSERT_EQUAL_STRING("FA;", catStep(client, port, 0).c_str());
+  // First answer: auto information is switched on; polling slows to 1 s.
+  TEST_ASSERT_EQUAL_STRING("AI1;", catStep(client, port, 100, "FA00014074000;").c_str());
+  TEST_ASSERT_EQUAL_STRING("", catStep(client, port, 500).c_str());
+  TEST_ASSERT_EQUAL_STRING("FB;", catStep(client, port, 1000).c_str());
+  // Unsolicited IF (K3 auto info): transmit.
+  catStep(client, port, 1100, "IF00014074000     +000000 0012000001 ;");
+  TEST_ASSERT_TRUE(client.state().transmitting);
+  // Silence for more than 3 s: link lost, values cleared.
+  catStep(client, port, 4200);
+  TEST_ASSERT_TRUE(client.state().link == RadioLink::Connecting);
+  TEST_ASSERT_FALSE(client.state().slices[0].hasFrequency);
+  TEST_ASSERT_FALSE(client.state().transmitting);
+}
+
+void test_cat_client_ts990_bands() {
+  FakeCatPort port;
+  CatRigClient client = catClient(port, CatModelId::Ts990s);
+  std::string sent;
+  const char* replies[] = {"FA00014074000;", "FB00007074000;", "OM02;", "OM13;", "TB1;", "CB0;", "AN00300;"};
+  for (uint32_t i = 0; i < 8; ++i) sent += catStep(client, port, i * 100, i > 0 ? replies[i - 1] : "");
+  TEST_ASSERT_EQUAL_STRING("FA;FB;OM0;OM1;TB;CB;AN0;FA;", sent.c_str());
+  const RadioState& s = client.state();
+  TEST_ASSERT_EQUAL_STRING("USB", s.slices[0].mode.c_str());
+  TEST_ASSERT_EQUAL_STRING("CW", s.slices[1].mode.c_str());
+  TEST_ASSERT_TRUE(s.slices[1].tx);
+  TEST_ASSERT_EQUAL_STRING("ANT3", s.slices[0].rxAntenna.c_str());
+  TEST_ASSERT_FALSE(s.transmitting);  // TS-990S: transmit state is not read
+}
+
+// The emulator's answers read back by the client give the same values (one model per family).
+void test_cat_rig_emulator_round_trip() {
+  for (CatModelId id : {CatModelId::Ftdx10, CatModelId::Ts590sg, CatModelId::K4}) {
+    CatRigEmulator rig;
+    rig.setModel(id);
+    rig.setFrequency(14074000);
+    TEST_ASSERT_TRUE(rig.setMode("USB"));
+    char out[CatRigEmulator::kMaxReply];
+    const size_t n = rig.answer("IF", out, sizeof(out));
+    const size_t expected = id == CatModelId::Ftdx10 ? 28 : 38;
+    TEST_ASSERT_EQUAL_size_t(expected, n);
+    FakeCatPort port;
+    CatRigClient client = catClient(port, id);
+    catStep(client, port, 0);
+    catStep(client, port, 50, std::string(out, n));
+    TEST_ASSERT_EQUAL_UINT32(14074000, client.state().slices[0].frequencyHz);
+    TEST_ASSERT_EQUAL_STRING("USB", client.state().slices[0].mode.c_str());
+    TEST_ASSERT_FALSE(client.state().transmitting);
+  }
+}
+
+void test_cat_rig_emulator() {
+  CatRigEmulator rig;  // default: Yaesu FTDX10
+  char out[CatRigEmulator::kMaxReply];
+  TEST_ASSERT_EQUAL_size_t(0, rig.announce(out, sizeof(out)));
+  TEST_ASSERT_EQUAL_size_t(2, rig.answer("FA", out, sizeof(out)));
+  TEST_ASSERT_EQUAL_STRING("?;", out);
+  rig.setFrequency(14074000);
+  TEST_ASSERT_TRUE(rig.setMode("DIGU"));
+  rig.announce(out, sizeof(out));
+  TEST_ASSERT_EQUAL_STRING("FA014074000;MD0C;", out);
+  rig.answer("FB", out, sizeof(out));
+  TEST_ASSERT_EQUAL_STRING("FB014074000;", out);
+  rig.answer("TX", out, sizeof(out));
+  TEST_ASSERT_EQUAL_STRING("TX0;", out);
+  rig.answer("ID", out, sizeof(out));
+  TEST_ASSERT_EQUAL_STRING("?;", out);
+  TEST_ASSERT_EQUAL_size_t(0, rig.answer("FA014000000", out, sizeof(out)));  // set command: no reply
+  TEST_ASSERT_FALSE(rig.setMode("SAM"));
+  rig.announce(out, sizeof(out));
+  TEST_ASSERT_EQUAL_STRING("FA014074000;", out);
+  rig.setModel(CatModelId::Ts990s);
+  rig.setMode("CW");
+  rig.announce(out, sizeof(out));
+  TEST_ASSERT_EQUAL_STRING("FA00014074000;OM03;", out);
+  rig.setModel(CatModelId::K3);
+  rig.setMode("LSB");
+  rig.answer("MD", out, sizeof(out));
+  TEST_ASSERT_EQUAL_STRING("MD1;", out);
+  rig.answer("TQ", out, sizeof(out));
+  TEST_ASSERT_EQUAL_STRING("TQ0;", out);
+}
+
+// Antenna answers as the command references give them, read back by the client's parser.
+void test_cat_antenna_formats() {
+  char out[16];
+  const struct {
+    CatModelId model;
+    uint8_t index;
+    const char* text;
+  } cases[] = {
+      {CatModelId::Ts480, 1, "AN2;"},      {CatModelId::K3, 0, "AN1;"},         {CatModelId::Ts590sg, 0, "AN000;"},
+      {CatModelId::Ts590s, 1, "AN100;"},   {CatModelId::Ts890s, 1, "AN2000;"},  {CatModelId::Ts990s, 3, "AN00400;"},
+      {CatModelId::Ftdx101d, 2, "AN030;"},
+  };
+  for (const auto& c : cases) {
+    const CatModel& model = catModel(c.model);
+    const size_t n = cat::formatAntenna(out, sizeof(out), model, c.index);
+    TEST_ASSERT_EQUAL_STRING_MESSAGE(c.text, std::string(out, n).c_str(), model.key);
+    TEST_ASSERT_EQUAL_INT8_MESSAGE(c.index, cat::parseAntenna(model, std::string(out, n - 1)), model.key);
+  }
+  TEST_ASSERT_EQUAL(0, cat::formatAntenna(out, sizeof(out), catModel(CatModelId::Ftdx10), 0));  // no AN on FTDX10
+  TEST_ASSERT_EQUAL(0, cat::formatAntenna(out, sizeof(out), catModel(CatModelId::Ts590sg), 2));  // ANT1/ANT2 only
+  TEST_ASSERT_EQUAL_INT8(-1, cat::parseAntenna(catModel(CatModelId::Ts590sg), "AN200"));
+  TEST_ASSERT_EQUAL_INT8(-1, cat::parseAntenna(catModel(CatModelId::Ts990s), "AN01300"));  // sub band
+  TEST_ASSERT_EQUAL_INT8(-1, cat::parseAntenna(catModel(CatModelId::Ts480), "AN0"));
+}
+
+// IF carries transmit at [28] and the mode at [29] on Kenwood and Elecraft.
+void test_cat_info_transmit() {
+  char out[48];
+  for (CatModelId id : {CatModelId::Ts480, CatModelId::K4}) {
+    const size_t n = cat::formatInfo(out, sizeof(out), catModel(id), 7074000, '2', true);
+    TEST_ASSERT_EQUAL(38, n);
+    TEST_ASSERT_EQUAL_CHAR('1', out[28]);
+    TEST_ASSERT_EQUAL_CHAR('2', out[29]);
+    TEST_ASSERT_EQUAL_CHAR('0', out[30]);
+    TEST_ASSERT_EQUAL_CHAR('0', out[32]);
+  }
+  TEST_ASSERT_EQUAL(28, cat::formatInfo(out, sizeof(out), catModel(CatModelId::Ftdx10), 7074000, '2', true));
+}
+
+// Runs client and virtual rig against each other until nowMs.
+void runCat(CatRigClient& client, VirtualCatRig& rig, uint32_t& nowMs, uint32_t untilMs) {
+  for (; nowMs <= untilMs; nowMs += 20) client.loop(nowMs);
+}
+
+// Every model profile: the client reads what the simulated rig of the same model reports.
+void test_virtual_cat_rig_all_models() {
+  for (size_t i = 0; i < catModelCount(); ++i) {
+    const CatModel& model = catModelAt(i);
+    CatModelId id = model.id;
+    VirtualCatRig rig(id);
+    rig.antenna = model.antennas > 1 ? 1 : 0;
+    CatRigClient client;
+    CatLinkConfig config;
+    config.model = id;
+    config.pollIntervalMs = 50;
+    client.configure(config, 0);
+    client.setPort(&rig, 0);
+    uint32_t now = 0;
+    runCat(client, rig, now, 2000);
+    const RadioState& s = client.state();
+    TEST_ASSERT_TRUE_MESSAGE(s.connected(), model.key);
+    TEST_ASSERT_EQUAL_UINT32_MESSAGE(14074000, s.slices[0].frequencyHz, model.key);
+    TEST_ASSERT_EQUAL_UINT32_MESSAGE(7074000, s.slices[1].frequencyHz, model.key);
+    TEST_ASSERT_EQUAL_STRING_MESSAGE("USB", s.slices[0].mode.c_str(), model.key);
+    TEST_ASSERT_TRUE_MESSAGE(s.slices[0].tx, model.key);
+    if (model.antennas > 1) TEST_ASSERT_EQUAL_STRING_MESSAGE("ANT2", s.slices[0].rxAntenna.c_str(), model.key);
+
+    rig.transmitting = true;
+    rig.a.hz = 14075000;
+    runCat(client, rig, now, 4000);
+    TEST_ASSERT_EQUAL_MESSAGE(model.readsTransmit, client.state().transmitting, model.key);
+
+    rig.transmitting = false;
+    rig.a.mode = "CW";  // Yaesu: CW-U, Elecraft/Kenwood: CW
+    runCat(client, rig, now, 6000);
+    TEST_ASSERT_EQUAL_UINT32_MESSAGE(14075000, client.state().slices[0].frequencyHz, model.key);
+    const char* cw = model.family == CatFamily::Yaesu && model.modes != CatModeTable::YaesuFt891 ? "CW-U" : "CW";
+    TEST_ASSERT_EQUAL_STRING_MESSAGE(cw, client.state().slices[0].mode.c_str(), model.key);
+
+    rig.silent = true;
+    runCat(client, rig, now, 6000 + CatRigClient::kSilenceTimeoutMs + 500);
+    TEST_ASSERT_FALSE_MESSAGE(client.state().connected(), model.key);
+  }
+}
+
+// With auto information on, the rig reports a change at once (IF on Kenwood/Elecraft, FA + mode on Yaesu).
+void test_virtual_cat_rig_auto_info() {
+  for (CatModelId id : {CatModelId::Ts590sg, CatModelId::Ftdx10, CatModelId::K3}) {
+    VirtualCatRig rig(id);
+    const uint8_t on[] = {'A', 'I', '1', ';'};
+    rig.write(on, sizeof(on));
+    TEST_ASSERT_TRUE(rig.autoInfo());
+    rig.a.hz = 21074000;
+    rig.announce();
+    uint8_t buffer[64];
+    const std::string sent(reinterpret_cast<char*>(buffer), rig.read(buffer, sizeof(buffer)));
+    TEST_ASSERT_TRUE_MESSAGE(sent.find("21074000") != std::string::npos, sent.c_str());
+    const uint8_t off[] = {'A', 'I', '0', ';'};
+    rig.write(off, sizeof(off));
+    rig.announce();
+    TEST_ASSERT_EQUAL(0, rig.read(buffer, sizeof(buffer)));
+  }
+}
+
+void test_fixed_string() {
+  FixedString<8> text;
+  TEST_ASSERT_TRUE(text.empty());
+  text = "ANT1,ANT2";  // 9 characters: cut at 8
+  TEST_ASSERT_EQUAL_STRING("ANT1,ANT", text.c_str());
+  TEST_ASSERT_EQUAL(8, text.size());
+  text = std::string_view("XVTA");
+  TEST_ASSERT_TRUE(text == "XVTA");
+  FixedString<8> copy = text;
+  TEST_ASSERT_TRUE(copy == text);
+  copy.clear();
+  TEST_ASSERT_TRUE(copy != text);
+  TEST_ASSERT_EQUAL_STRING("", copy.c_str());
+  text = static_cast<const char*>(nullptr);
+  TEST_ASSERT_TRUE(text.empty());
+}
+
+void test_bridge_schedule() {
+  BridgeSchedule schedule;
+  TEST_ASSERT_TRUE(schedule.due(false, 0, 1000));  // nothing sent yet
+  TEST_ASSERT_FALSE(schedule.due(false, 500, 1000));
+  TEST_ASSERT_TRUE(schedule.due(true, 600, 1000));  // change: at once
+  TEST_ASSERT_FALSE(schedule.due(false, 1500, 1000));
+  TEST_ASSERT_TRUE(schedule.due(false, 1600, 1000));  // interval since the last send
+  schedule.reset();
+  TEST_ASSERT_TRUE(schedule.due(false, 1700, 1000));
+}
+
+RigValue rigValue(uint32_t hz, const char* mode) {
+  RigValue value{true, hz};
+  value.setMode(mode);
+  return value;
+}
+
+void test_civ_bridge_engine() {
+  FakeCivPort port;
+  CivBridgeEngine engine;
+  engine.run(rigValue(14074000, "USB"), 0x94, 1000, 0);  // no port: nothing
+  TEST_ASSERT_EQUAL(0, engine.framesSent());
+  engine.setPort(&port);
+  engine.run(rigValue(14074000, "DIGU"), 0x94, 1000, 0);
+  TEST_ASSERT_EQUAL(1, engine.framesSent());  // transceive 00 + 01 in one write
+  TEST_ASSERT_TRUE(engine.rig().modeKnown());
+  TEST_ASSERT_EQUAL_UINT8(0x01, engine.rig().mode());  // DIGU -> USB
+  engine.run(rigValue(14074000, "DIGU"), 0x94, 1000, 500);
+  TEST_ASSERT_EQUAL(1, engine.framesSent());
+  engine.run(rigValue(14074000, "DIGU"), 0x94, 1000, 1000);
+  TEST_ASSERT_EQUAL(2, engine.framesSent());
+  engine.run(rigValue(7074000, "LSB"), 0x94, 1000, 1100);
+  TEST_ASSERT_EQUAL(3, engine.framesSent());
+  // A PA polls the frequency: answered and counted.
+  port.receive({0xFE, 0xFE, 0x94, 0xE1, 0x03, 0xFD});
+  engine.run(rigValue(7074000, "LSB"), 0x94, 1000, 1200);
+  TEST_ASSERT_EQUAL(1, engine.pollsAnswered());
+  // URL command until the source changes.
+  engine.command(rigValue(21074000, "USB"), rigValue(7074000, "LSB"));
+  engine.run(rigValue(7074000, "LSB"), 0x94, 1000, 1300);
+  TEST_ASSERT_EQUAL_UINT32(21074000, engine.rig().frequencyHz());
+  TEST_ASSERT_TRUE(engine.commandActive());
+  engine.run(rigValue(7075000, "LSB"), 0x94, 1000, 1400);
+  TEST_ASSERT_EQUAL_UINT32(7075000, engine.rig().frequencyHz());
+  TEST_ASSERT_FALSE(engine.commandActive());
+  // Stopped: nothing reported; the next run announces at once.
+  engine.stop();
+  TEST_ASSERT_FALSE(engine.rig().hasFrequency());
+  const uint32_t sent = engine.framesSent();
+  engine.run(rigValue(7075000, "LSB"), 0x94, 1000, 1450);
+  TEST_ASSERT_EQUAL(sent + 1, engine.framesSent());
+  // No TX slice: nothing announced.
+  engine.run(RigValue{}, 0x94, 1000, 5000);
+  TEST_ASSERT_EQUAL(sent + 1, engine.framesSent());
+}
+
+void test_cat_bridge_engine() {
+  FakeCatPort port;
+  CatBridgeEngine engine;
+  engine.setPort(&port);
+  engine.run(rigValue(14074000, "DIGU"), CatModelId::Ftdx10, 1000, 0);
+  TEST_ASSERT_EQUAL_STRING("FA014074000;MD0C;", port.take().c_str());  // DIGU -> DATA-U (C)
+  engine.run(rigValue(14074000, "DIGU"), CatModelId::Ftdx10, 1000, 999);
+  TEST_ASSERT_EQUAL_STRING("", port.take().c_str());
+  engine.run(rigValue(14074000, "DIGU"), CatModelId::Ftdx10, 1000, 1000);
+  TEST_ASSERT_EQUAL_STRING("FA014074000;MD0C;", port.take().c_str());
+  // Reads are answered and counted; an unknown read gets "?;" and is not counted.
+  port.toRead = "FA;ZZ;";
+  engine.run(rigValue(14074000, "DIGU"), CatModelId::Ftdx10, 1000, 1100);
+  TEST_ASSERT_EQUAL_STRING("FA014074000;?;", port.take().c_str());
+  TEST_ASSERT_EQUAL(1, engine.pollsAnswered());
+  // Another model changes the format at once.
+  engine.run(rigValue(14074000, "RTTY"), CatModelId::Ts590sg, 1000, 1200);
+  TEST_ASSERT_EQUAL_STRING("FA00014074000;MD6;", port.take().c_str());  // RTTY -> FSK (6)
+  // URL command until the source changes; stop drops it.
+  engine.command(rigValue(7100000, "CW"), rigValue(14074000, "RTTY"));
+  engine.run(rigValue(14074000, "RTTY"), CatModelId::Ts590sg, 1000, 1300);
+  TEST_ASSERT_EQUAL_STRING("FA00007100000;MD3;", port.take().c_str());
+  engine.stop();
+  TEST_ASSERT_FALSE(engine.commandActive());
+  TEST_ASSERT_FALSE(engine.rig().hasFrequency());
+}
+
 int main(int, char**) {
   UNITY_BEGIN();
   RUN_TEST(test_band_plan);
@@ -739,6 +1756,22 @@ int main(int, char**) {
   RUN_TEST(test_civ_modes);
   RUN_TEST(test_civ_rig_client);
   RUN_TEST(test_civ_rig_client_ng_drops_query);
+  RUN_TEST(test_civ_models);
+  RUN_TEST(test_civ_rig_client_polls_by_model);
+  RUN_TEST(test_civ_rig_client_main_sub_follow_selection);
+  RUN_TEST(test_civ_rig_client_without_sub_ignores_other_vfo);
+  RUN_TEST(test_connection_policy);
+  RUN_TEST(test_connection_policy_shedding);
+  RUN_TEST(test_heap_guard_shedding_with_hysteresis);
+  RUN_TEST(test_heap_guard_restart_waits_for_quiet);
+  RUN_TEST(test_heap_guard_restart_forced_after_wait);
+  RUN_TEST(test_heap_guard_forced_critical);
+  RUN_TEST(test_restart_memo);
+  RUN_TEST(test_rule_engine_resume_after_restart);
+  RUN_TEST(test_switch_sequencer_assume_on);
+  RUN_TEST(test_firmware_marker_scanner);
+  RUN_TEST(test_firmware_upload_writes_in_loop_and_finishes);
+  RUN_TEST(test_firmware_upload_refuses_bad_images);
   RUN_TEST(test_civ_rig_emulator);
   RUN_TEST(test_engine_source_lost_clears_only_its_channels);
   RUN_TEST(test_engine_rule_without_url_does_not_fire);
@@ -757,6 +1790,28 @@ int main(int, char**) {
   RUN_TEST(test_flex_slice_status);
   RUN_TEST(test_flex_slice_antennas);
   RUN_TEST(test_flex_interlock_status);
+  RUN_TEST(test_band_by_name_and_centre);
+  RUN_TEST(test_bridge_command_parse);
+  RUN_TEST(test_tx_slice_value);
+  RUN_TEST(test_fixed_string);
+  RUN_TEST(test_bridge_schedule);
+  RUN_TEST(test_civ_bridge_engine);
+  RUN_TEST(test_cat_bridge_engine);
+  RUN_TEST(test_rig_override_until_source_changes);
   RUN_TEST(test_flex_response_and_info);
+  RUN_TEST(test_cat_models);
+  RUN_TEST(test_cat_message_parser);
+  RUN_TEST(test_cat_modes);
+  RUN_TEST(test_cat_client_kenwood);
+  RUN_TEST(test_cat_client_yaesu);
+  RUN_TEST(test_cat_client_drops_refused_query);
+  RUN_TEST(test_cat_client_link_loss_and_auto_info);
+  RUN_TEST(test_cat_client_ts990_bands);
+  RUN_TEST(test_cat_rig_emulator_round_trip);
+  RUN_TEST(test_cat_rig_emulator);
+  RUN_TEST(test_cat_antenna_formats);
+  RUN_TEST(test_cat_info_transmit);
+  RUN_TEST(test_virtual_cat_rig_all_models);
+  RUN_TEST(test_virtual_cat_rig_auto_info);
   return UNITY_END();
 }

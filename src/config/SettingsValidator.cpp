@@ -98,6 +98,45 @@ bool validateCiv(long rigAddress, long controllerAddress, long baud, long pollMs
   return true;
 }
 
+namespace {
+
+// Baud rate within what the model supports, 1 or 2 stop bits.
+bool validCatSerial(const CatModel& model, long baud, long stopBits, String& error) {
+  if (!isBaudRate(baud)) {
+    error = F("Baud rate must be 4800, 9600, 19200, 38400, 57600 or 115200");
+    return false;
+  }
+  if (static_cast<unsigned long>(baud) > model.maxBaud) {
+    error = String(model.name) + F(" supports up to ") + String(model.maxBaud) + F(" baud");
+    return false;
+  }
+  if (stopBits != 1 && stopBits != 2) {
+    error = F("Stop bits must be 1 or 2");
+    return false;
+  }
+  return true;
+}
+
+}  // namespace
+
+bool validateSerialBridge(const CatModel& model, long baud, long stopBits, long intervalS, String& error) {
+  if (!validCatSerial(model, baud, stopBits, error)) return false;
+  if (intervalS < 1 || intervalS > 60) {
+    error = F("Repeat interval must be 1-60 s");
+    return false;
+  }
+  return true;
+}
+
+bool validateCat(const CatModel& model, long baud, long stopBits, long pollMs, String& error) {
+  if (!validCatSerial(model, baud, stopBits, error)) return false;
+  if (pollMs < 50 || pollMs > 5000) {
+    error = F("Poll interval must be 50-5000 ms");
+    return false;
+  }
+  return true;
+}
+
 bool validateBridge(long address, long baud, long intervalS, String& error) {
   if (!isCivAddress(address)) {
     error = F("CI-V address must be 01-EF (hex)");

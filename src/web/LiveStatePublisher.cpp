@@ -4,13 +4,18 @@
 
 namespace bumblebxx {
 
-LiveStatePublisher::LiveStatePublisher(mg_mgr& manager, const StateJsonBuilder& state, uint32_t intervalMs)
-    : manager_(manager), state_(state), intervalMs_(intervalMs) {}
+LiveStatePublisher::LiveStatePublisher(mg_mgr& manager, const StateJsonBuilder& state, const IHealthStatus& health,
+                                       uint32_t intervalMs)
+    : manager_(manager), state_(state), health_(health), intervalMs_(intervalMs) {}
 
 void LiveStatePublisher::begin(HttpServer& server) {
   server.on("GET", "/ws", [this](HttpRequest& request) {
     if (clientCount() >= kMaxClients) {
       request.sendText(503, "Too many live connections");
+      return;
+    }
+    if (health_.shedding()) {
+      request.sendText(503, "Low on memory, no new live connections");
       return;
     }
     mg_ws_upgrade(request.connection(), request.message(), nullptr);
@@ -28,7 +33,8 @@ size_t LiveStatePublisher::clientCount() const {
 
 void LiveStatePublisher::loop() {
   const uint32_t now = millis();
-  if (now - lastCheckMs_ < intervalMs_) return;
+  const uint32_t interval = health_.shedding() && intervalMs_ < kSheddingIntervalMs ? kSheddingIntervalMs : intervalMs_;
+  if (now - lastCheckMs_ < interval) return;
   lastCheckMs_ = now;
   if (clientCount() == 0) return;
 

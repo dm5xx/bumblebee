@@ -33,6 +33,10 @@ class IUrlTrigger {
   // Must not block; implementations queue the request.
   virtual void fire(const std::string& url, const FireOrigin& origin = FireOrigin()) = 0;
   virtual void switchTo(const SwitchJob& job) = 0;
+  // The rule switched on last for the source (its OFF URL comes before the next ON); -1 if none.
+  virtual int switchedOnRule(SourceId source) const = 0;
+  // After a planned restart: the job's rule is still on at the device, take it as switched on without a call.
+  virtual void assumeOn(const SwitchJob& job) = 0;
 };
 
 struct FireResult {

@@ -1,7 +1,12 @@
-# Bumblebxx, 4 MB flash: one factory app (no OTA, updates over USB only), small LittleFS, coredump.
+# Bumblebxx, 4 MB flash: two app slots for updates from the web UI (OTA, user decision 2026-12-04), small LittleFS,
+# coredump. Same offsets as the Arduino core's min_spiffs.csv. nvs, spiffs and coredump kept their offsets from the
+# former single-app layout, so switching to this table keeps settings and rules; it needs one USB flash of
+# bootloader, partitions, boot_app0 (otadata) and firmware (dist/<variant>/usb).
 # The filesystem keeps the label "spiffs": LittleFS.begin() looks for that label by default.
 # Name,   Type, SubType,  Offset,   Size,     Flags
 nvs,      data, nvs,      0x9000,   0x5000,
-factory,  app,  factory,  0x10000,  0x3C0000,
+otadata,  data, ota,      0xE000,   0x2000,
+app0,     app,  ota_0,    0x10000,  0x1E0000,
+app1,     app,  ota_1,    0x1F0000, 0x1E0000,
 spiffs,   data, spiffs,   0x3D0000, 0x20000,
 coredump, data, coredump, 0x3F0000, 0x10000,

@@ -3,6 +3,7 @@
 #include <cstring>
 #include <string>
 
+#include "core/ConnectionPolicy.h"
 #include "util/Log.h"
 #include "web/IndexHtml.h"
 
@@ -17,6 +18,7 @@ const char* statusText(int code) {
     case 400: return "Bad Request";
     case 401: return "Unauthorized";
     case 404: return "Not Found";
+    case 409: return "Conflict";
     case 413: return "Payload Too Large";
     case 503: return "Service Unavailable";
     default: return "";
@@ -30,6 +32,10 @@ bool equals(mg_str text, const char* value) { return mg_strcmp(text, mg_str(valu
 bool HttpRequest::headerEquals(const char* name, const char* value) const {
   const mg_str* header = mg_http_get_header(message_, name);
   return header != nullptr && equals(*header, value);
+}
+
+bool HttpRequest::query(const char* name, char* out, size_t size) const {
+  return mg_http_get_var(&message_->query, name, out, size) >= 0;
 }
 
 void HttpRequest::sendHead(int code, const char* contentType, size_t length, const char* extraHeaders) {
@@ -78,7 +84,11 @@ void HttpRequest::sendError(const char* message, int code) {
 }
 
 void HttpServer::on(const char* method, const char* path, Handler handler) {
-  routes_.push_back(Route{method, path, std::move(handler)});
+  routes_.push_back(Route{method, path, std::move(handler), true});
+}
+
+void HttpServer::onPublic(const char* method, const char* path, Handler handler) {
+  routes_.push_back(Route{method, path, std::move(handler), false});
 }
 
 void HttpServer::begin() {
@@ -86,6 +96,7 @@ void HttpServer::begin() {
     BB_LOG("Web server: cannot listen on port 80");
     return;
   }
+  listening_ = true;
   BB_LOG("Web server listening on port 80");
 }
 
@@ -98,6 +109,16 @@ void HttpServer::handleEvent(mg_connection* connection, int event, void* eventDa
     case MG_EV_ACCEPT:
       // Each connection holds a socket and buffers; a few browser tabs need far fewer.
       if (++openConnections_ > kMaxConnections) connection->is_closing = 1;
+      touch(connection);
+      break;
+
+    case MG_EV_READ:
+    case MG_EV_WRITE:
+      if (connection->is_accepted) touch(connection);
+      break;
+
+    case MG_EV_POLL:
+      if (connection->is_accepted && !connection->is_closing) closeIfDead(connection);
       break;
 
     case MG_EV_CLOSE:
@@ -115,10 +136,38 @@ void HttpServer::handleEvent(mg_connection* connection, int event, void* eventDa
   }
 }
 
+// The time of the last traffic lives in the connection's scratch space (mg_connection::data). Mongoose uses
+// that space only for file serving, uploads and its own TCP/IP stack, none of which this server uses.
+void HttpServer::touch(mg_connection* connection) {
+  static_assert(sizeof(connection->data) >= sizeof(uint32_t), "mg_connection::data too small");
+  const uint32_t now = millis();
+  memcpy(connection->data, &now, sizeof(now));
+}
+
+void HttpServer::closeIfDead(mg_connection* connection) const {
+  uint32_t lastMs = 0;
+  memcpy(&lastMs, connection->data, sizeof(lastMs));
+  const uint32_t quietMs = millis() - lastMs;
+  if (!ConnectionPolicy::shouldClose(connection->is_websocket, connection->send.len, quietMs, health_.shedding())) return;
+  BB_LOG("Closing %s connection: %s for %lu s", connection->is_websocket ? "live" : "HTTP",
+         connection->send.len > 0 ? "peer takes no data" : "idle", static_cast<unsigned long>(quietMs / 1000));
+  connection->is_closing = 1;
+}
+
 void HttpServer::handleRequest(HttpRequest& request) {
   mg_http_message* message = request.message();
+  for (Route& route : routes_) {
+    if (!route.requiresAuth && equals(message->method, route.method) && equals(message->uri, route.path)) {
+      route.handler(request);
+      return;
+    }
+  }
   if (!authorized(message)) {
     request.send(401, "text/plain", "", 0, "WWW-Authenticate: Basic realm=\"Bumblebxx\"\r\n");
+    return;
+  }
+  if (ConnectionPolicy::refuseBody(message->body.len, health_.shedding())) {
+    request.sendError("Bumblebxx is low on memory right now. Please try again in a moment.", 503);
     return;
   }
   if (equals(message->method, "GET") && equals(message->uri, "/")) {

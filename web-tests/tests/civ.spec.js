@@ -1,8 +1,11 @@
-// Icom CI-V as the active source: switching on the Connect page, the CI-V settings, rules with Main/Sub and one
-// antenna, the status view, and the bridge mode card.
+// Icom CI-V as the active source: switching on the Connect page, the CI-V settings, the TRX model, rules with
+// Main/Sub and one antenna, the status view, and the bridge mode card.
 const { test, expect, openTab, ruleRows, hintOf, withDevice, fw } = require('./fixtures');
 
-const civDevice = withDevice(dev => { dev.useSource('civ'); dev.rules = []; });
+// IC-7610: Main and Sub receiver, ANT1/ANT2 (core/CivModels.cpp).
+const civDevice = withDevice(dev => { dev.useSource('civ', 'ic7610'); dev.rules = []; });
+const modelOf = key => fw.civModels.find(m => m.key === key);
+const hex = n => n.toString(16).toUpperCase().padStart(2, '0');
 
 test.describe('switching the source', () => {
   test('shows the CI-V fields only for the CI-V source', async ({ app }) => {
@@ -148,6 +151,119 @@ test.describe('CI-V source', () => {
   });
 });
 
+test.describe('TRX model', () => {
+  test('lists the firmware models and presets the address; the address stays editable', async ({ app, dev }) => {
+    const { page } = app;
+    await openTab(page, 'connect');
+    await page.locator('#src').selectOption('civ');
+    await expect(page.locator('#civModel')).toBeVisible();
+    await expect(page.locator('#civModel')).toHaveValue('generic');
+    await expect(page.locator('#civModel option')).toHaveText(fw.civModels.map(m => m.name + ' (' + hex(m.address) + ')'));
+    await expect(page.locator('#civCaps')).toHaveText('Main only (VFO A/B), no antenna selection');
+    await page.locator('#civModel').selectOption('ic7610');
+    await expect(page.locator('#civRig')).toHaveValue(hex(modelOf('ic7610').address));
+    await expect(page.locator('#civCaps')).toHaveText('Main and Sub receiver, antennas ANT1-ANT2');
+    await page.locator('#civModel').selectOption('ic705');
+    await expect(page.locator('#civRig')).toHaveValue(hex(modelOf('ic705').address));
+    await page.locator('#civRig').fill('5a');
+    page.once('dialog', d => d.accept());
+    await page.locator('#saveConn').click();
+    await expect(page.locator('#connMsg')).toContainText('reboots with the new source');
+    expect(dev.lastBody('/api/connection').civ).toMatchObject({ model: 'ic705', rigAddress: 0x5A });
+    expect(dev.connection.civ.model).toBe('ic705');
+  });
+
+  test('the TRX row is hidden with the Flex source', async ({ app }) => {
+    await openTab(app.page, 'connect');
+    await expect(app.page.locator('#civModel')).toBeHidden();
+  });
+
+  test.describe('rig without sub receiver', () => {
+    test.use(withDevice(dev => { dev.useSource('civ', 'ic7300'); dev.rules = []; }));
+
+    test('rules offer only Main; the status shows one VFO', async ({ app }) => {
+      const { page } = app;
+      await expect(page.locator('#slices .card')).toHaveCount(1);
+      await expect(page.locator('#slices .card').nth(0)).toContainText('VFO Main');
+      await openTab(page, 'rules');
+      await page.locator('#add').click();
+      await expect(ruleRows(page).nth(0).locator('.sls label')).toHaveText([fw.channels.civ[0].name]);
+    });
+
+    test('the connect page shows the saved model', async ({ app }) => {
+      await openTab(app.page, 'connect');
+      await expect(app.page.locator('#civModel')).toHaveValue('ic7300');
+      await expect(app.page.locator('#civCaps')).toHaveText('Main only (VFO A/B), no antenna selection');
+    });
+  });
+
+  test.describe('changing the model of the active CI-V source', () => {
+    test.use(civDevice);
+
+    test('switches without reboot; the rules get the new channels', async ({ app, dev }) => {
+      const { page } = app;
+      await openTab(page, 'connect');
+      await expect(page.locator('#civModel')).toHaveValue('ic7610');
+      await page.locator('#civModel').selectOption('ic7300');
+      await page.locator('#saveConn').click();
+      await expect(page.locator('#connMsg')).toHaveText('Saved');
+      expect(dev.connection.civ).toMatchObject({ model: 'ic7300', rigAddress: modelOf('ic7300').address });
+      await openTab(page, 'rules');
+      await page.locator('#add').click();
+      await expect(ruleRows(page).nth(0).locator('.sls label')).toHaveText([fw.channels.civ[0].name]);
+    });
+
+    test('asks before discarding unsaved rule edits; cancel sends nothing', async ({ app, dev }) => {
+      const { page } = app;
+      await openTab(page, 'rules');
+      await page.locator('#add').click();
+      await openTab(page, 'connect');
+      await page.locator('#civModel').selectOption('ic7300');
+      let text = '';
+      page.once('dialog', d => { text = d.message(); d.dismiss(); });
+      await page.locator('#saveConn').click();
+      await expect.poll(() => text).toContain('Discard your unsaved rule changes?');
+      expect(dev.callsTo('/api/connection', 'POST')).toHaveLength(0);
+    });
+
+    test('refuses a model without Sub while rules use Sub', async ({ app, dev }) => {
+      const sub = 1 << fw.channels.civ[1].bit;
+      dev.rules = [
+        { minHz: 14000000, maxHz: 14350000, url: 'http://x/1', offUrl: '', sliceMask: sub, rxAnt: '', txAnt: '' },
+        { minHz: 7000000, maxHz: 7200000, url: 'http://x/2', offUrl: '', sliceMask: 1 << fw.channels.civ[0].bit, rxAnt: '', txAnt: '' },
+      ];
+      const { page } = app;
+      await openTab(page, 'connect');
+      await page.locator('#civModel').selectOption('ic705');
+      await page.locator('#saveConn').click();
+      await expect(page.locator('#connMsg')).toHaveText('1 rule uses Sub, which the IC-705 does not have. Remove Sub from the rules first.');
+      expect(dev.connection.civ.model).toBe('ic7610');
+      expect(dev.rules).toHaveLength(2);
+    });
+  });
+
+  test('the bridge model presets the bridge address and is saved', async ({ app, dev }) => {
+    const { page } = app;
+    await openTab(page, 'connect');
+    await expect(page.locator('#brModel')).toHaveValue('generic');
+    await page.locator('#brModel').selectOption('ic7300');
+    await expect(page.locator('#brAddr')).toHaveValue(hex(modelOf('ic7300').address));
+    await page.locator('#brModel').selectOption('ic785x');
+    await expect(page.locator('#brAddr')).toHaveValue(hex(modelOf('ic785x').address));
+    await page.locator('#saveBridge').click();
+    await expect(page.locator('#bridgeMsg')).toHaveText('Saved');
+    expect(dev.lastBody('/api/bridge')).toMatchObject({ model: 'ic785x', address: modelOf('ic785x').address });
+    expect(dev.bridge.model).toBe('ic785x');
+  });
+
+  test('shows the error of an unknown model', async ({ app, dev }) => {
+    dev.fail['POST /api/bridge'] = 'Unknown rig model';
+    await openTab(app.page, 'connect');
+    await app.page.locator('#saveBridge').click();
+    await expect(app.page.locator('#bridgeMsg')).toHaveText('Unknown rig model');
+  });
+});
+
 test.describe('bridge mode card', () => {
   test('loads and saves the bridge settings', async ({ app, dev }) => {
     const { page } = app;
@@ -160,7 +276,7 @@ test.describe('bridge mode card', () => {
     await page.locator('#brInt').fill('5');
     await page.locator('#saveBridge').click();
     await expect(page.locator('#bridgeMsg')).toHaveText('Saved');
-    expect(dev.lastBody('/api/bridge')).toEqual({ enabled: true, address: 0x98, baud: 9600, intervalS: 5 });
+    expect(dev.lastBody('/api/bridge')).toEqual({ enabled: true, model: 'generic', address: 0x98, baud: 9600, intervalS: 5 });
   });
 
   test('shows what the bridge sends while it runs', async ({ app, dev }) => {

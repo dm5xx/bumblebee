@@ -8,6 +8,8 @@
 
 namespace bumblebxx {
 
+static_assert(AntennaList::kCapacity >= flex::SliceUpdate::kAntennaListLength, "antenna lists from the radio must fit");
+
 FlexRadioSource::FlexRadioSource(const INetworkStatus& network, mg_mgr& manager)
     : network_(network), manager_(manager) {}
 

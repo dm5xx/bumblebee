@@ -21,8 +21,15 @@ bool LittleFsRuleRepository::load(RuleList& rules, PlaceholderList& placeholders
     return false;
   }
 
+  const JsonArrayConst items = doc["rules"].as<JsonArrayConst>();
+  if (items.size() > kMaxRules) {
+    BB_LOG("Stored rules: %u, more than %u, stored rules ignored", static_cast<unsigned>(items.size()),
+           static_cast<unsigned>(kMaxRules));
+    return false;
+  }
   RuleList loaded;
-  for (JsonObjectConst item : doc["rules"].as<JsonArrayConst>()) {
+  loaded.reserve(items.size());
+  for (JsonObjectConst item : items) {
     if (!readRule(item, loaded.emplace_back())) {
       BB_LOG("Stored rule %u is invalid, stored rules ignored", static_cast<unsigned>(loaded.size()));
       return false;

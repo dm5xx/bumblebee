@@ -13,18 +13,24 @@ struct CivLinkConfig {
   uint8_t rigAddress = civ::kDefaultRig;
   uint8_t controllerAddress = civ::kDefaultController;
   uint16_t pollIntervalMs = 200;
+  // Capabilities of the rig model (core/CivModels): main + sub receiver, number of antennas (0 = no command 12).
+  bool mainSub = false;
+  uint8_t antennas = 0;
 
   bool operator==(const CivLinkConfig& o) const {
-    return rigAddress == o.rigAddress && controllerAddress == o.controllerAddress && pollIntervalMs == o.pollIntervalMs;
+    return rigAddress == o.rigAddress && controllerAddress == o.controllerAddress && pollIntervalMs == o.pollIntervalMs &&
+           mainSub == o.mainSub && antennas == o.antennas;
   }
   bool operator!=(const CivLinkConfig& o) const { return !(*this == o); }
 };
 
-// Controller side of CI-V: polls one Icom rig for main frequency and mode, sub receiver frequency
-// and mode, antenna and transmit state, and also takes the rig's transceive messages. Reports the
-// result as a RadioState (slice 0 = main, slice 1 = sub). Queries the rig does not support (NG
-// reply, or no answer while it answers others) are dropped until the link is lost.
-// The sub, antenna and transmit commands are model specific (see knowledge/civ.md).
+// Controller side of CI-V: polls one Icom rig and takes its transceive messages; reports a RadioState
+// (slice 0 = main, slice 1 = sub). Always: operating frequency/mode (03/04) and transmit state (1C 00).
+// Rigs with main + sub receiver: which one is selected (07 D2) and the other one's frequency/mode
+// (25/26 01), so Main and Sub stay the physical receivers when the operator switches; if the rig
+// refuses 07 D2 the selected receiver counts as Main. Rigs with antennas: command 12 (ANT1..ANTn).
+// Queries the rig does not support (NG reply, or no answer while it answers others) are dropped
+// until the link is lost. Model facts: knowledge/civ.md.
 class CivRigClient {
  public:
   static constexpr uint32_t kSilenceTimeoutMs = 3000;
@@ -43,12 +49,13 @@ class CivRigClient {
   uint32_t framesReceived() const { return framesReceived_; }
 
  private:
-  enum Query : uint8_t { MainFrequency, MainMode, SubFrequency, SubMode, Antenna, Transmit, kQueryCount };
+  enum Query : uint8_t { Frequency, Mode, Selection, OtherFrequency, OtherMode, Antenna, Transmit, kQueryCount };
 
   void reset(uint32_t nowMs);
   void handle(const civ::Frame& frame, uint32_t nowMs);
   void sendQuery(Query query, uint32_t nowMs);
   void markUnsupported(Query query);
+  bool wanted(Query query) const;
   // Rebuilds state_ from the decoded values; true when it changed. Only called when dirty_.
   bool refresh();
 
@@ -60,18 +67,23 @@ class CivRigClient {
   bool supported_[kQueryCount] = {};
   uint8_t misses_[kQueryCount] = {};
   bool pending_ = false;
-  Query pendingQuery_ = MainFrequency;
-  Query nextQuery_ = MainFrequency;
+  Query pendingQuery_ = Frequency;
+  Query nextQuery_ = Frequency;
   uint32_t lastPollMs_ = 0;
   uint32_t lastHeardMs_ = 0;
   bool heard_ = false;
   uint32_t framesReceived_ = 0;
 
-  bool mainKnown_ = false, subKnown_ = false;
-  uint32_t mainHz_ = 0, subHz_ = 0;
-  const char* mainMode_ = nullptr;
-  const char* subMode_ = nullptr;
-  int8_t antenna_ = -1;  // 0 = ANT1, 1 = ANT2, -1 = unknown
+  // The receiver the operator works on (03/04, transceive) and the other one (25/26 01).
+  struct Receiver {
+    bool known = false;
+    uint32_t hz = 0;
+    const char* mode = nullptr;
+  };
+  Receiver selected_, other_;
+  bool selectionKnown_ = false;
+  bool subSelected_ = false;
+  int8_t antenna_ = -1;  // 0 = ANT1 .. 3 = ANT4, -1 = unknown
   RadioLink link_ = RadioLink::Disconnected;
   bool transmitting_ = false;
   bool dirty_ = false;  // a decoded value changed since the last refresh()

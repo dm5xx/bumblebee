@@ -1,0 +1,271 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="color-scheme" content="dark">
+<title>Bumblebxx FlexRadio simulator</title>
+<!-- Look and feel follow web/index.html (colors, header, cards, badges, tags, buttons): keep them in step. -->
+<style>
+:root{--bg:#0f1012;--panel:#1a1c20;--field:#24272d;--line:#33373f;--text:#fff;--lime:#32cd32;--orange:#ffb347;--gray:#808080;--bad:#ff6b6b;--blue:#4da6ff;--red:#ff3b3b}
+*{box-sizing:border-box}
+[hidden]{display:none!important}
+body{margin:0;font-family:system-ui,Segoe UI,Roboto,sans-serif;background:var(--bg);color:var(--text)}
+header{display:flex;align-items:center;gap:16px;padding:8px 20px;background:#000;border-bottom:2px solid var(--lime);flex-wrap:wrap}
+h1{margin:0;line-height:0}
+h1 svg{height:48px;width:168px}
+main{max-width:1440px;margin:0 auto;padding:20px}
+#radios{display:grid;grid-template-columns:repeat(auto-fill,minmax(520px,1fr));gap:16px}
+.card{background:var(--panel);border:1px solid var(--line);border-radius:8px;padding:16px}
+.card.off{opacity:.55}
+.card.tx{border-color:var(--red);box-shadow:0 0 0 1px var(--red)}
+h2{margin:0 0 12px;font-size:15px;display:flex;gap:10px;align-items:center;flex-wrap:wrap}
+.l{font-size:13px;opacity:.75}
+.b{display:inline-block;padding:2px 10px;border-radius:12px;font-size:13px;font-weight:600;border:1px solid}
+.connected{color:var(--lime)}
+.connecting{color:var(--orange)}
+.disconnected{color:var(--gray)}
+.err{color:var(--bad)}
+.tag{font-size:13px;font-weight:600;padding:1px 8px;border-radius:6px;border:1px solid}
+.mode{color:var(--orange)}
+.txa{color:var(--red)}
+.ptt{width:12px;height:12px;border-radius:50%;background:var(--gray);flex:none}
+.ptt.on{background:var(--red);box-shadow:0 0 6px var(--red)}
+.mono{font-variant-numeric:tabular-nums;font-size:17px;font-weight:600}
+table{width:100%;border-collapse:collapse;margin:8px 0}
+th,td{padding:6px;text-align:left;border-bottom:1px solid var(--line)}
+th{font-weight:500;font-size:13px;opacity:.75}
+input,select{width:100%;background:var(--field);border:1px solid var(--line);color:var(--text);padding:7px 8px;border-radius:5px;font-size:14px}
+input:focus,select:focus{outline:0;border-color:var(--orange)}
+.chk{display:flex;gap:6px;align-items:center}
+.chk input{width:auto;margin:0}
+.grid{display:grid;grid-template-columns:repeat(4,1fr);gap:8px 12px;margin-top:8px}
+.grid label{display:flex;flex-direction:column;gap:4px}
+.row{display:flex;gap:8px 14px;align-items:center;flex-wrap:wrap;margin-top:12px}
+.row label{display:flex;gap:6px;align-items:center}
+.row select{width:auto}
+.modes{display:flex;flex-wrap:wrap;gap:6px 14px;margin-top:10px}
+button.x{background:var(--field);border:1px solid var(--line);color:var(--text);padding:7px 14px;border-radius:5px;cursor:pointer;font-size:14px;white-space:nowrap;transition:background .15s,border-color .15s,filter .15s,opacity .15s,transform .05s}
+button.x:hover:not(:disabled){border-color:var(--orange);filter:brightness(1.2)}
+button.x:active:not(:disabled){transform:translateY(1px)}
+button.x:disabled{opacity:.4;cursor:default}
+button.d{color:var(--bad);border-color:var(--bad)}
+button.d:hover:not(:disabled){border-color:var(--bad);background:rgba(255,80,80,.15)}
+button.d.on{background:var(--red);border-color:var(--red);color:var(--text)}
+.msg{background:var(--panel);border:1px solid var(--bad);color:var(--bad);border-radius:8px;padding:10px 16px;margin-bottom:16px}
+.hint{font-size:12px;opacity:.75}
+#sink{margin-bottom:16px}
+.hits>div{padding:4px 0;border-bottom:1px solid var(--line);font-size:13px;display:flex;gap:12px}
+.hits>div:last-child{border-bottom:0}
+.hits .u{word-break:break-all}
+</style>
+</head>
+<body>
+<header>
+  <h1><svg viewBox="0 0 350 100" role="img" aria-label="Bumblebxx" fill="#32cd32">
+    <g fill="none" stroke="#32cd32" stroke-width="3" stroke-linecap="round"><ellipse cx="32" cy="35" rx="13" ry="8" transform="rotate(-20 32 35)"/><ellipse cx="48" cy="33" rx="11" ry="7" transform="rotate(20 48 33)"/><path d="M72 50 80 30"/><path d="M87 22a11 11 0 0 1 0 16M93 16a19 19 0 0 1 0 28" stroke-width="2.5"/></g>
+    <circle cx="80" cy="30" r="3.5"/><path d="M16 52 4 58l12 6z"/><rect x="14" y="44" width="48" height="28" rx="14"/><circle cx="71" cy="58" r="9"/><path d="M28 44h6v28h-6zm13 0h6v28h-6z" fill="#000"/>
+    <text x="112" y="60" font-family="Segoe UI,Arial,sans-serif" font-weight="700" font-size="42" textLength="232" lengthAdjust="spacingAndGlyphs">bumblebxx</text>
+    <path d="M114 80h120" stroke="#32cd32" stroke-width="2"/>
+    <text x="344" y="86" text-anchor="end" font-family="Arial,sans-serif" font-weight="700" font-size="16" letter-spacing="6">FLEXSIM</text>
+  </svg></h1>
+  <span class="l" id="addresses"></span>
+  <span id="live" class="b disconnected">offline</span>
+</header>
+<main>
+  <div id="error" class="msg" hidden></div>
+  <div class="card" id="sink" hidden>
+    <h2>URL sink <span class="l" data-sink="addr"></span><span class="b" data-sink="status"></span><button class="x" data-sink="clear">Clear</button></h2>
+    <div class="l">Target of the simulation ruleset (Bumblebxx simulation firmware, Settings &gt; Simulation). Answers every URL with HTTP 200.</div>
+    <div class="hits" data-sink="hits"></div>
+  </div>
+  <div id="radios"></div>
+</main>
+<script>
+'use strict';
+let state = null;
+const rendered = [];  // config JSON per card, to rebuild only on change
+const LETTERS = 'ABCD';
+
+const $ = (sel, root = document) => root.querySelector(sel);
+const mhz = hz => (hz / 1e6).toFixed(6);
+
+function showError(text) {
+  const el = $('#error');
+  el.textContent = text || '';
+  el.hidden = !text;
+}
+
+async function api(method, url, body) {
+  const res = await fetch(url, { method, headers: { 'Content-Type': 'application/json' }, body: body && JSON.stringify(body) });
+  const data = await res.json();
+  if (!res.ok) throw new Error(data.error || res.statusText);
+  return data;
+}
+
+const options = (list, selected) => list.map(([value, text]) =>
+  `<option value="${value}"${String(value) === String(selected) ? ' selected' : ''}>${text}</option>`).join('');
+
+function cardHtml(i, { config }) {
+  const rows = config.slices.map((s, k) => `<tr data-slice="${k}"><td>${LETTERS[k]}</td>
+      <td><select data-band="${k}">${options(state.bands.map(b => [b.name, b.name]), s.band)}</select></td>
+      <td class="mono" data-live="hz">-</td><td><span class="tag mode" data-live="mode"></span></td><td data-live="tx"></td></tr>`).join('');
+  const num = (key, label, min) =>
+    `<label class="l">${label}<input type="number" min="${min}" max="3600" data-key="${key}" value="${config[key]}"></label>`;
+  return `<h2><span class="ptt" data-live="ptt"></span>
+      <label class="chk"><input type="checkbox" data-key="enabled"${config.enabled ? ' checked' : ''}>Flex ${i + 1}</label>
+      <span class="l" data-live="addr"></span>
+      <span class="b" data-live="status"></span></h2>
+    <div class="l" data-live="clients"></div>
+    <div class="row">
+      <label class="l">Slices <select data-key="count">${options([1, 2, 3, 4].map(c => [c, c]), config.slices.length)}</select></label>
+      <label class="l">TX slice <select data-key="txSlice">${options(config.slices.map((_, k) => [k, LETTERS[k]]), config.txSlice)}</select></label>
+      <button class="x d" data-ptt>PTT</button>
+    </div>
+    <table><thead><tr><th>Slice</th><th>Band</th><th>Frequency MHz</th><th>Mode</th><th></th></tr></thead><tbody>${rows}</tbody></table>
+    <div class="grid">
+      ${num('freqMaxS', 'Frequency max s', 0)}${num('modeMaxS', 'Mode max s', 0)}
+      ${num('pttMaxS', 'PTT every max s', 0)}${num('pttHoldMaxS', 'PTT hold max s', 1)}
+    </div>
+    <div class="modes">${state.modes.map(m =>
+      `<label class="chk"><input type="checkbox" data-mode="${m}"${config.modes.includes(m) ? ' checked' : ''}>${m}</label>`).join('')}</div>
+    <div class="hint" style="margin-top:8px">Intervals are random between 1 s and max; 0 = off. PTT button keys until clicked again.</div>`;
+}
+
+function readConfig(card, config) {
+  const count = Number($('[data-key=count]', card).value);
+  const slices = [];
+  for (let k = 0; k < count; ++k) {
+    const sel = $(`[data-band="${k}"]`, card);
+    slices.push({ band: sel ? sel.value : (config.slices[k] || config.slices[config.slices.length - 1]).band });
+  }
+  const value = key => Number($(`[data-key=${key}]`, card).value);
+  return {
+    enabled: $('[data-key=enabled]', card).checked,
+    slices,
+    txSlice: value('txSlice'),
+    freqMaxS: value('freqMaxS'), modeMaxS: value('modeMaxS'), pttMaxS: value('pttMaxS'), pttHoldMaxS: value('pttHoldMaxS'),
+    modes: [...card.querySelectorAll('[data-mode]')].filter(c => c.checked).map(c => c.dataset.mode),
+  };
+}
+
+async function submit(i, body, path = '') {
+  try {
+    state = await api('POST', `/api/radio/${i + 1}${path}`, body);
+    showError('');
+    render(true);
+  } catch (e) {
+    showError(`Flex ${i + 1}: ${e.message}`);
+  }
+}
+
+function buildCard(i) {
+  const card = document.createElement('section');
+  card.className = 'card';
+  card.dataset.radio = i;
+  card.addEventListener('change', e => {
+    if (e.target.matches('[data-mode]') && !card.querySelector('[data-mode]:checked')) {
+      e.target.checked = true;  // at least one mode
+      return;
+    }
+    submit(i, readConfig(card, state.radios[i].config));
+  });
+  card.addEventListener('click', e => {
+    if (e.target.matches('[data-ptt]')) submit(i, { on: !state.radios[i].live.manualPtt }, '/ptt');
+  });
+  return card;
+}
+
+function updateLive(card, { config, live }) {
+  const ip = state.addresses[0] ? state.addresses[0].address : '<PC-IP>';
+  const transmitting = live.listening && live.interlock !== 'READY';
+  card.classList.toggle('off', !config.enabled);
+  card.classList.toggle('tx', transmitting);
+  $('[data-live=ptt]', card).classList.toggle('on', transmitting);
+  $('[data-live=ptt]', card).title = live.listening ? live.interlock : '';
+  $('[data-live=addr]', card).textContent = `${ip}:${live.port}`;
+  const status = $('[data-live=status]', card);
+  status.className = 'b ' + (live.error ? 'err' : !live.listening ? 'disconnected' : live.clients.length ? 'connected' : 'connecting');
+  status.textContent = live.error ? live.error : !live.listening ? 'off'
+    : live.clients.length ? `${live.clients.length} client${live.clients.length > 1 ? 's' : ''}` : 'waiting';
+  $('[data-live=clients]', card).textContent = live.listening && live.clients.length ? `Connected: ${live.clients.join(', ')}` : '';
+  card.querySelectorAll('tr[data-slice]').forEach(row => {
+    const k = Number(row.dataset.slice);
+    const s = live.slices[k];
+    $('[data-live=hz]', row).textContent = s ? mhz(s.hz) : '-';
+    $('[data-live=mode]', row).textContent = s ? s.mode : '';
+    $('[data-live=tx]', row).innerHTML = s && k === live.txSlice ? '<span class="tag txa">TX</span>' : '';
+  });
+  const ptt = $('[data-ptt]', card);
+  ptt.classList.toggle('on', live.manualPtt);
+  ptt.disabled = !live.listening;
+}
+
+function renderSink() {
+  const sink = state.sink, card = $('#sink');
+  card.hidden = !sink;
+  if (!sink) return;
+  const ip = state.addresses[0] ? state.addresses[0].address : '<PC-IP>';
+  $('[data-sink=addr]').textContent = `http://${ip}:${sink.port}`;
+  const status = $('[data-sink=status]');
+  status.className = 'b ' + (sink.error ? 'err' : sink.listening ? 'connected' : 'disconnected');
+  status.textContent = sink.error ? sink.error : sink.listening ? `${sink.count} hit${sink.count === 1 ? '' : 's'}` : 'off';
+  const hits = $('[data-sink=hits]');
+  hits.replaceChildren(...(sink.hits.length ? sink.hits : [null]).map(h => {
+    const row = document.createElement('div');
+    if (!h) { row.className = 'l'; row.textContent = 'No URL called yet'; return row; }
+    const time = document.createElement('span');
+    time.className = 'l';
+    time.textContent = `${new Date(h.at).toLocaleTimeString()}  ${h.from}`;
+    const url = document.createElement('span');
+    url.className = 'u';
+    url.textContent = `${h.method} ${h.path}`;
+    row.append(time, url);
+    return row;
+  }));
+}
+
+function render(force) {
+  renderSink();
+  const root = $('#radios');
+  $('#addresses').textContent = state.addresses.length
+    ? `Flex address for Bumblebxx: ${state.addresses.map(a => `${a.address} (${a.name})`).join(', ')}, port per radio`
+    : 'No network address found';
+  state.radios.forEach((radio, i) => {
+    let card = root.children[i];
+    if (!card) card = root.appendChild(buildCard(i));
+    const json = JSON.stringify(radio.config);
+    const editing = card.contains(document.activeElement) && document.activeElement.matches('input[type=number]');
+    if (rendered[i] !== json && (force || !editing)) {
+      card.innerHTML = cardHtml(i, radio);
+      rendered[i] = json;
+    }
+    updateLive(card, radio);
+  });
+}
+
+function setLive(ok) {
+  const live = $('#live');
+  live.className = 'b ' + (ok ? 'connected' : 'disconnected');
+  live.textContent = ok ? 'live' : 'offline';
+}
+
+$('[data-sink=clear]').addEventListener('click', async () => {
+  try { state = await api('POST', '/api/sink/clear', {}); render(true); } catch (e) { showError(e.message); }
+});
+
+async function poll() {
+  try {
+    state = await api('GET', '/api/state');
+    setLive(true);
+    render(false);
+  } catch (e) {
+    setLive(false);
+  }
+  setTimeout(poll, 500);
+}
+
+poll();
+</script>
+</body>
+</html>

@@ -61,13 +61,16 @@ void writeBandPlan(JsonArray out) {
 }
 
 void writeSourceView(JsonObject out, SourceId source) {
-  const bool civ = source == SourceId::Civ;
-  out["channelWord"] = civ ? "VFO" : "Slice";
-  out["antennaMode"] = civ ? "single" : "rxtx";
+  // CI-V and serial CAT rigs: VFOs with one antenna (stored as rxAnt = txAnt); Flex: slices with RX and TX antenna.
+  const bool rig = source == SourceId::Civ || source == SourceId::Cat;
+  out["channelWord"] = rig ? "VFO" : "Slice";
+  out["antennaMode"] = rig ? "single" : "rxtx";
 }
 
 void StateJsonBuilder::write(JsonObject out) const {
   out["uptimeS"] = millis() / 1000;
+  // The page shows once that the device restarted by itself because its memory ran low.
+  out["lowMemoryRestart"] = health_.lowMemoryRestart();
 
   JsonObject net = out["network"].to<JsonObject>();
   net["state"] = networkStateName(network_.state());
@@ -80,8 +83,8 @@ void StateJsonBuilder::write(JsonObject out) const {
   radio["tag"] = source.tag();
   writeSourceView(radio, radios_.activeId());
   radio["link"] = radioLinkName(state.link);
-  radio["rxAntennas"] = state.rxAntennaList;
-  radio["txAntennas"] = state.txAntennaList;
+  radio["rxAntennas"] = state.rxAntennaList.c_str();
+  radio["txAntennas"] = state.txAntennaList.c_str();
   radio["ptt"] = state.transmitting;
   JsonObject hotSwitch = out["hotSwitch"].to<JsonObject>();
   hotSwitch["enabled"] = rules_.hotSwitchProtect();

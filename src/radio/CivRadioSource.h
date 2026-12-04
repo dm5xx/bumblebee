@@ -7,8 +7,8 @@
 
 namespace bumblebxx {
 
-// An Icom rig over CI-V: main and sub receiver (channels Main/Sub), mode, antenna ANT1/ANT2 and
-// transmit state. Reads its settings on every pass, so changes on the Connect page apply at once.
+// An Icom rig over CI-V: main (and, on rigs with two receivers, sub) receiver as channels Main/Sub,
+// mode, antenna (models with command 12) and transmit state; what is polled follows settings.model. Reads its settings on every pass, so changes on the Connect page apply at once.
 // Without a port (no CI-V hardware yet) the link stays disconnected.
 class CivRadioSource : public IRadioSource, public ICivPortUser {
  public:
@@ -21,6 +21,10 @@ class CivRadioSource : public IRadioSource, public ICivPortUser {
   const RadioState& state() const override { return client_.state(); }
   void setListener(IRadioListener* listener) override { listener_ = listener; }
   void describe(InfoList& out) const override;
+  // Main only for rigs without sub receiver.
+  size_t channelCount(size_t blockCount) const override {
+    return civModel(settings_.model).mainSub ? blockCount : (blockCount < 1 ? blockCount : 1);
+  }
 
   void setPort(ICivPort* port) override;
 

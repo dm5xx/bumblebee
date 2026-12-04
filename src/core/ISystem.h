@@ -26,4 +26,28 @@ class ISystemControl {
   virtual void scheduleReboot(uint32_t delayMs) = 0;
 };
 
+// Memory state for the parts that shed load (core/HeapGuard).
+class IHealthStatus {
+ public:
+  virtual ~IHealthStatus() = default;
+  // Heap low: do less on the web side (radio following and switching go on).
+  virtual bool shedding() const = 0;
+  // This boot follows a planned restart because the heap ran low (shown once in the UI).
+  virtual bool lowMemoryRestart() const = 0;
+};
+
+// Whether a restart now would disturb the user.
+class IQuietCheck {
+ public:
+  virtual ~IQuietCheck() = default;
+  virtual bool quiet() const = 0;
+};
+
+// Called right before the planned low-memory restart.
+class IRestartHook {
+ public:
+  virtual ~IRestartHook() = default;
+  virtual void beforeLowMemoryRestart(uint32_t freeHeap, uint32_t largestBlock) = 0;
+};
+
 }  // namespace bumblebxx

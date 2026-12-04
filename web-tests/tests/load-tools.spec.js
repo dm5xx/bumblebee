@@ -15,6 +15,8 @@ const { Sink } = require('../load/sink');
 const { FrameReader, LiveClient } = require('../load/ws-client');
 const { analyze, slope } = require('../load/analyze');
 const { writeReport } = require('../load/report');
+const { persisted, diff } = require('../load/snapshot');
+const { parseArgs, parseDuration } = require('../load/common');
 
 const expand = (url, placeholders) => url.replace(/\[(\w+)\]/g, (_, n) => placeholders.find(p => p.name === n).value);
 
@@ -162,4 +164,42 @@ test('report files are written and the password never appears in them', () => {
   expect(fs.readFileSync(path.join(dir, 'samples.csv'), 'utf8').split('\n')[0]).toMatch(/^t,ok,uptimeS,freeHeap/);
   expect(fs.readFileSync(path.join(dir, 'summary.json'), 'utf8')).not.toMatch(/password/i);
   fs.rmSync(dir, { recursive: true, force: true });
+});
+
+test('restart test: stored data is compared without volatile fields', () => {
+  const device = () => ({
+    settings: { hostname: 'bb', netConfig: { dhcp: true }, authUser: 'admin', hotSwitchProtect: false, version: '1.0',
+      system: { uptimeS: 10, freeHeap: 1 } },
+    connection: { source: 'flex', link: 'connected', civ: { model: 'ic7300', rigAddress: 0x94 }, info: [['x', 'y']] },
+    backup: { source: 'flex', rules: [{ minHz: 1, url: 'a' }], placeholders: [], flex: { host: 'h', port: 4992 }, options: {} },
+    bridge: { enabled: false, model: 'generic', address: 0x94, baud: 19200, intervalS: 1, framesSent: 3, running: false },
+  });
+  const a = device(), b = device();
+  b.settings.system.uptimeS = 2;
+  b.connection.link = 'connecting';
+  b.bridge.framesSent = 0;
+  expect(diff(persisted(a), persisted(b))).toEqual([]);
+  b.backup.rules[0].url = 'b';
+  b.connection.civ.model = 'generic';
+  b.backup.placeholders.push({ name: 'x', value: 'y' });
+  expect(diff(persisted(a), persisted(b))).toEqual([
+    'civ.model: "ic7300" -> "generic"',
+    'placeholders.0: undefined -> {"name":"x","value":"y"}',
+    'rules.0.url: "a" -> "b"',
+  ]);
+});
+
+test('URL sink records every path in order', async () => {
+  const sink = new Sink();
+  const port = await sink.listen(0, '127.0.0.1');
+  try {
+    for (const p of ['/ok/r20/on', '/ok/r20/off', '/ok/r40/on']) await fetch(`http://127.0.0.1:${port}${p}`);
+    expect(sink.paths).toEqual(['/ok/r20/on', '/ok/r20/off', '/ok/r40/on']);
+  } finally { await sink.close(); }
+});
+
+test('shared helpers: arguments and durations', () => {
+  expect(parseArgs(['--device', '1.2.3.4', '--keep'])).toEqual({ device: '1.2.3.4', keep: true });
+  expect(parseDuration('2m')).toBe(120);
+  expect(() => parseArgs(['x'])).toThrow();
 });

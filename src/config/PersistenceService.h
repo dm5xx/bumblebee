@@ -32,6 +32,8 @@ class PersistenceService : public ISaveScheduler {
   void requestFactoryReset() override { factoryResetPending_ = true; }
 
   void loop();
+  // A save or factory reset waits for the next loop().
+  bool pending() const { return settingsDirty_ || rulesDirty_ || factoryResetPending_; }
 
  private:
   void factoryReset();

@@ -52,6 +52,32 @@ test.describe('live connection', () => {
       await expect(page.locator('#live')).toHaveClass(/disconnected/);
     });
 
+    // Regression: a poll answer that arrived after the socket reopened switched the badge back to "polling"
+    // and overwrote the live state with an older one (flaky "reconnects" tests under load).
+    test('a late poll answer does not switch a live socket back to polling', async ({ app }) => {
+      const { page, dev } = app;
+      await polling(page);
+      let release;
+      const held = new Promise(r => { release = r; });
+      await page.route('**/api/state', async route => {
+        const stale = { ...dev.state(), radio: { ...dev.radio, slices: [{ ...dev.radio.slices[0], mode: 'STALE' }] } };
+        await held;
+        await route.fulfill({ json: stale });
+      });
+      dev.wsEnabled = true;
+      await page.clock.fastForward(5100);  // polls go out and are held; the socket reconnects
+      await expect(page.locator('#live')).toHaveText('live');
+      dev.radio.slices[0].mode = 'CW';
+      dev.push();
+      await expect(page.locator('#slices .sl').nth(0).locator('.mode')).toHaveText('CW');
+      const answered = page.waitForResponse('**/api/state');
+      release();
+      await answered;
+      await page.waitForTimeout(300);
+      await expect(page.locator('#live')).toHaveText('live');
+      await expect(page.locator('#slices .sl').nth(0).locator('.mode')).toHaveText('CW');
+    });
+
     test('reconnects the WebSocket after 5 seconds', async ({ app }) => {
       const { page, dev } = app;
       await polling(page);

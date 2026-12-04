@@ -13,10 +13,12 @@ namespace bumblebxx {
 // main or sub receiver of a CI-V rig, the band lines of a BCD interface). Rules address channels
 // with a bit mask that is stored in rules.json, so a block must never move: add new sources at
 // the end of both lists.
-enum class SourceId : uint8_t { Flex, Civ };
-constexpr size_t kSourceCount = 2;
+enum class SourceId : uint8_t { Flex, Civ, Cat };
+constexpr size_t kSourceCount = 3;
 
 inline constexpr const char* kCivChannelNames[] = {"Main", "Sub"};
+// Serial CAT: VFO A / VFO B (Main / Sub band on TS-990S and FTDX101, read with FA/FB as well).
+inline constexpr const char* kCatChannelNames[] = {"A", "B"};
 
 struct ChannelBlock {
   uint8_t first;
@@ -30,10 +32,11 @@ struct ChannelBlock {
 inline constexpr ChannelBlock kChannelBlocks[kSourceCount] = {
     {0, kSliceCount, "FLEX", nullptr},          // SourceId::Flex, slices A-D
     {kSliceCount, 2, "CIV", kCivChannelNames},  // SourceId::Civ, main and sub receiver
+    {kSliceCount + 2, 2, "CAT", kCatChannelNames},  // SourceId::Cat, VFO A and B
 };
 
 // Sum of all blocks; checked below.
-constexpr size_t kChannelCount = kSliceCount + 2;
+constexpr size_t kChannelCount = kSliceCount + 4;
 
 using ChannelMask = uint16_t;
 
@@ -66,13 +69,16 @@ inline std::string channelName(size_t channel) {
 }
 
 // "flex" / "civ": the source as stored in settings.json and used by the REST API.
-inline const char* sourceKey(SourceId source) { return source == SourceId::Civ ? "civ" : "flex"; }
+inline const char* sourceKey(SourceId source) {
+  return source == SourceId::Civ ? "civ" : source == SourceId::Cat ? "serial" : "flex";
+}
 
 inline bool parseSourceKey(const char* text, SourceId& out) {
   if (text == nullptr) return false;
   const std::string key(text);
   if (key == "flex") out = SourceId::Flex;
   else if (key == "civ") out = SourceId::Civ;
+  else if (key == "serial") out = SourceId::Cat;
   else return false;
   return true;
 }

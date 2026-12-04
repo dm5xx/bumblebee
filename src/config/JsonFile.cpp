@@ -10,6 +10,12 @@ bool readJsonFile(const char* path, JsonDocument& doc) {
   if (!LittleFS.exists(path)) return false;
   File file = LittleFS.open(path, "r");
   if (!file) return false;
+  if (file.size() > kMaxJsonFileSize) {
+    BB_LOG("Cannot read %s: %u bytes, more than %u", path, static_cast<unsigned>(file.size()),
+           static_cast<unsigned>(kMaxJsonFileSize));
+    file.close();
+    return false;
+  }
   const DeserializationError error = deserializeJson(doc, file);
   file.close();
   if (error) {

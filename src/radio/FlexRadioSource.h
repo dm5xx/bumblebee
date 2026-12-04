@@ -111,8 +111,8 @@ class FlexRadioSource : public IRadioSource, public INetworkEndpoint {
   std::string lastError_;
   InfoList info_;
   Slice slices_[kMaxRadioSlices];
-  std::string rxAntennaList_;
-  std::string txAntennaList_;
+  AntennaList rxAntennaList_;
+  AntennaList txAntennaList_;
   RadioState state_;
 };
 

@@ -23,6 +23,10 @@ class SwitchSequencer {
   // when the job is done.
   Step finished(bool ok);
 
+  // Rule switched on for the source, -1 if none; assumeOn() sets it without a call (after a restart).
+  int onRule(SourceId source) const { return on(source).valid ? on(source).job.rule : -1; }
+  void assumeOn(const SwitchJob& job) { on(job.source) = OnState{true, job}; }
+
   // The job ended without its ON call because OFF failed.
   bool onSkipped() const { return skipped_; }
   const SwitchJob& job() const { return job_; }

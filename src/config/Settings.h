@@ -2,7 +2,9 @@
 
 #include <Arduino.h>
 
+#include "core/CatModels.h"
 #include "core/Channels.h"
+#include "core/CivModels.h"
 #include "core/CivProtocol.h"
 
 namespace bumblebxx {
@@ -28,18 +30,45 @@ struct FlexSettings {
 
 // CI-V rig as source. The UART pins are not chosen yet (no hardware); baud is kept for it.
 struct CivSettings {
+  // Rig model: decides which commands are polled (main/sub, antennas); presets the address in the UI.
+  CivModelId model = CivModelId::Generic;
   uint8_t rigAddress = civ::kDefaultRig;
   uint8_t controllerAddress = civ::kDefaultController;
   uint32_t baud = 19200;
   uint16_t pollMs = 200;
 };
 
+// Serial CAT rig (Kenwood, Elecraft, Yaesu ASCII CAT) as source. UART pins: later, with the hardware (TX/RX only,
+// RS-232 through a TTL converter). Data format 8 bits, no parity, stopBits 1 or 2.
+struct CatSettings {
+  // Rig model: decides what is read (core/CatModels); the UI presets stop bits from it.
+  CatModelId model = CatModelId::Ftdx10;
+  uint32_t baud = 9600;
+  uint8_t stopBits = 2;
+  uint16_t pollMs = 200;
+  // Auto information: the rig reports changes by itself (AI command), polling continues at 1 s at least.
+  bool autoInfo = false;
+};
+
 // Bridge mode: the active source's TX frequency goes out over CI-V as from an Icom rig.
 struct BridgeSettings {
   bool enabled = false;
+  // Emulated rig model: only presets the address in the UI; what is sent is the same for all models.
+  CivModelId model = CivModelId::Generic;
   uint8_t address = civ::kDefaultRig;
   uint32_t baud = 19200;
   // Transceive messages are repeated this often even without a change.
+  uint16_t intervalS = 1;
+};
+
+// Serial bridge (app/CatBridge): emulated Kenwood/Elecraft/Yaesu rig on the serial CAT port. Serial format
+// defaults follow the model (Hamlib); the UI presets the stop bits when the model changes.
+struct SerialBridgeSettings {
+  bool enabled = false;
+  CatModelId model = CatModelId::Ftdx10;
+  uint32_t baud = 9600;
+  uint8_t stopBits = 2;
+  // FA + mode are repeated this often even without a change.
   uint16_t intervalS = 1;
 };
 
@@ -51,7 +80,9 @@ struct Settings {
   SourceId source = SourceId::Flex;
   FlexSettings flex;
   CivSettings civ;
+  CatSettings cat;
   BridgeSettings bridge;
+  SerialBridgeSettings serialBridge;
   // Shows the PTT state and holds back rules while transmitting.
   bool hotSwitchProtect = true;
 };

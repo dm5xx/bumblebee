@@ -37,8 +37,8 @@ void writeSourceView(JsonObject out, SourceId source);
 class StateJsonBuilder {
  public:
   StateJsonBuilder(const RadioHub& radios, const RuleEngine& rules, const IFireLog& fireLog,
-                   const INetworkStatus& network)
-      : radios_(radios), rules_(rules), fireLog_(fireLog), network_(network) {}
+                   const INetworkStatus& network, const IHealthStatus& health)
+      : radios_(radios), rules_(rules), fireLog_(fireLog), network_(network), health_(health) {}
 
   void write(JsonObject out) const;
 
@@ -47,6 +47,7 @@ class StateJsonBuilder {
   const RuleEngine& rules_;
   const IFireLog& fireLog_;
   const INetworkStatus& network_;
+  const IHealthStatus& health_;
 };
 
 }  // namespace bumblebxx

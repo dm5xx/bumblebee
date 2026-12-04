@@ -43,8 +43,16 @@ class RadioHub {
   // nullptr when the source is not known.
   const IRadioSource* source(SourceId id) const { return sources_[static_cast<size_t>(id)]; }
 
-  // Channels a rule may use: those of the active source.
-  ChannelMask ruleChannels() const { return channelMaskOf(active_); }
+  // Channels a rule may use: those of the active source that it uses now (CivRadioSource: model).
+  size_t ruleChannelCount() const {
+    const ChannelBlock& block = channelsOf(active_);
+    const IRadioSource* source = sources_[static_cast<size_t>(active_)];
+    const size_t count = source != nullptr ? source->channelCount(block.count) : block.count;
+    return count < block.count ? count : block.count;
+  }
+  ChannelMask ruleChannels() const {
+    return static_cast<ChannelMask>(((1u << ruleChannelCount()) - 1) << channelsOf(active_).first);
+  }
 
   // Channels of the active source when it reports only the band (rules there must be whole bands).
   ChannelMask bandOnlyChannels() const {

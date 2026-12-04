@@ -161,6 +161,28 @@ test.describe('fired URLs', () => {
     await expect(app.page.locator('#fires')).toHaveText('nothing fired yet');
   });
 
+  test('a fire reported while the list is loading is not lost', async ({ app }) => {
+    const { page, dev } = app;
+    await expect(page.locator('#fires')).toHaveText('nothing fired yet');
+    // Hold the first reload with the data of its request time, report a second fire meanwhile.
+    let release;
+    const gate = new Promise(r => { release = r; });
+    let held = false;
+    await page.route('**/api/fires', async route => {
+      if (held) return route.fallback();
+      held = true;
+      const stale = JSON.stringify({ ...dev.fires });
+      await gate;
+      return route.fulfill({ contentType: 'application/json', body: stale });
+    });
+    const fire = url => { dev.fires.recent = [dev.makeFire({ url, atUptimeS: 990 + dev.fireSeq }), ...dev.fires.recent]; dev.fireSeq++; dev.push(); };
+    fire('http://10.0.0.1/first');
+    await expect.poll(() => held).toBe(true);
+    fire('http://10.0.0.1/second');
+    release();
+    await expect(page.locator('#fires > div')).toHaveCount(2);
+  });
+
   test.describe('with history', () => {
     test.use(withDevice(dev => {
         dev.fires.recent = [

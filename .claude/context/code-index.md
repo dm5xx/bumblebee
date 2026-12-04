@@ -5,25 +5,47 @@ Types and public methods per header, line counts, constants and UI functions. Op
 
 ### src/
 
-- main.cpp (152)
+- main.cpp (189)
 
 ### src/app/
 
-- CivBridge.cpp (89)
-- **CivBridge.h (51)**
-  - **CivBridge** - Bridge mode: sends the frequency and mode of the active source's TX slice over CI-V as an Icom rig would (transceive messages on change and every intervalS) and answers frequency/mode polls to its ...  
-    `CivBridge, setPort, loop, blockedReason, running, rig, portDescription, framesSent, pollsAnswered`
+- CatBridge.cpp (28)
+- **CatBridge.h (44)**
+  - **CatBridge** - Serial bridge: sends the frequency and mode of the active source's TX slice over serial CAT as a Kenwood, Elecraft or Yaesu rig (settings.model) would (core/CatBridgeEngine: FA + mode on every chan...  
+    `CatBridge, setPort, loop, blockedReason, running, rig, portDescription, messagesSent, pollsAnswered, command, commandActive`
+- CivBridge.cpp (28)
+- **CivBridge.h (45)**
+  - **CivBridge** - Bridge mode: sends the frequency and mode of the active source's TX slice over CI-V as an Icom rig would (core/CivBridgeEngine: transceive messages on change and every intervalS, answers frequency/...  
+    `CivBridge, setPort, loop, blockedReason, running, rig, portDescription, framesSent, pollsAnswered, command, commandActive`
 - CpuMonitor.cpp (91)
 - **CpuMonitor.h (50)**
   - **CpuMonitor** - Estimates the load of both cores from the time their FreeRTOS idle tasks get to run (the framework is built without run-time stats), and the longest pass through loop().  
     `begin, loop, loadPercent, recentMaxPassUs, takeReport`
-- HealthMonitor.cpp (58)
-- **HealthMonitor.h (37)**
-  - **HealthMonitor** - Tracks heap usage and reboots if the heap stays critically low, which otherwise ends in random allocation failures.  
-    `HealthMonitor, begin, loop, minFreeHeap, resetReason, cpu`
-- **RadioHub.h (62)**
+- FirmwareInfo.cpp (24)
+- **FirmwareInfo.h (11)**
+  functions: `firmwareId, firmwareInfo`
+- FirmwareValidation.cpp (35)
+- **FirmwareValidation.h (36)**
+  - **FirmwareValidation** - Rollback after a web update (user decision 2026-12-04): a new firmware starts as "pending verify" and counts as good once it has run kValidAfterMs with Ethernet connected and the web server listeni...  
+    `FirmwareValidation, begin, loop, pendingVerify, rolledBack, partition`
+- HealthMonitor.cpp (64)
+- **HealthMonitor.h (44)**
+  - **HealthMonitor** - Watches the heap (core/HeapGuard): sheds web load when it runs low and restarts at a quiet moment when it stays critical. Also measures the CPU load and knows why the chip last reset.  
+    `system_, begin, loop, simulateCriticalHeap, shedding, lowMemoryRestart, minFreeHeap, resetReason, cpu`
+- LowMemoryRestart.cpp (69)
+- **LowMemoryRestart.h (32)**
+  - **LowMemoryRestart** - Hands the active rules across the planned low-memory restart in RTC memory (kept over a software reset, ESP-IDF RTC_NOINIT_ATTR), so the user notices as little as possible: after the restart the sa...  
+    `LowMemoryRestart, resumeAfterBoot, beforeLowMemoryRestart`
+- OtaFirmwareWriter.cpp (32)
+- **OtaFirmwareWriter.h (22)**
+  - **OtaFirmwareWriter** - IFirmwareWriter on Arduino's Update: writes into the next OTA partition and boots it after finish().  
+    `maxSize, begin, write, finish, abort, error`
+- **QuietCheck.h (33)**
+  - **QuietCheck** - A restart now would go unnoticed: no transmission, no URL call or OFF->ON switch running, no rule waiting in its debounce, nothing waiting to be saved, no firmware upload running.  
+    `radios_`
+- **RadioHub.h (70)**
   - **RadioHub** - The radio sources the firmware knows (Flex, CI-V; later Serial, BCD). Exactly one is active: it alone is started and driven from loop() and feeds the rule engine through its bridge. A new source is...  
-    `RadioHub, setActive, activeId, active, source, ruleChannels`
+    `RadioHub, setActive, activeId, active, source`
 - **RadioRuleBridge.h (41)**
   - **RadioRuleBridge** - Feeds the frequency of every open slice of one source into the rule engine, as the channels of that source's block (slice i -> channel first + i).  
     `RadioRuleBridge`
@@ -32,77 +54,147 @@ Types and public methods per header, line counts, constants and UI functions. Op
 
 ### src/config/
 
-- JsonFile.cpp (84)
-- **JsonFile.h (11)**
+- JsonFile.cpp (90)
+- **JsonFile.h (16)**
   functions: `readJsonFile, writeJsonFile`
-- LittleFsSettingsRepository.cpp (62)
+- LittleFsSettingsRepository.cpp (123)
 - **LittleFsSettingsRepository.h (18)**
   - **LittleFsSettingsRepository**  
     `LittleFsSettingsRepository, load, save`
 - PersistenceService.cpp (53)
-- **PersistenceService.h (49)**
+- **PersistenceService.h (51)**
   - **ISaveScheduler**  
     `~ISaveScheduler, requestSettingsSave, requestRulesSave, requestFactoryReset`
   - **PersistenceService** - Writes to flash later in loop(), so request handlers can answer before the slow flash write.  
-    `system_, requestSettingsSave, requestRulesSave, requestFactoryReset, loop`
+    `system_, requestSettingsSave, requestRulesSave, requestFactoryReset, loop, pending`
 - RuleJson.cpp (58)
 - **RuleJson.h (22)**
   functions: `writeRules, readRule, writePlaceholders, readPlaceholders`
-- RuleRepository.cpp (48)
+- RuleRepository.cpp (55)
 - **RuleRepository.h (26)**
   - **IRuleRepository**  
     `~IRuleRepository, load, save`
   - **LittleFsRuleRepository**  
     `LittleFsRuleRepository, load, save`
-- **Settings.h (66)**
+- **Settings.h (97)**
   - **NetworkSettings**
   - **AuthSettings**
   - **FlexSettings**
   - **CivSettings** - CI-V rig as source. The UART pins are not chosen yet (no hardware); baud is kept for it.
+  - **CatSettings** - Serial CAT rig (Kenwood, Elecraft, Yaesu ASCII CAT) as source. UART pins: later, with the hardware (TX/RX only, RS-232 through a TTL converter). Data format 8 bits, no parity, stopBits 1 or 2.
   - **BridgeSettings** - Bridge mode: the active source's TX frequency goes out over CI-V as from an Icom rig.
+  - **SerialBridgeSettings** - Serial bridge (app/CatBridge): emulated Kenwood/Elecraft/Yaesu rig on the serial CAT port. Serial format defaults follow the model (Hamlib); the UI presets the stop bits when the model changes.
   - **Settings**
   - **ISettingsRepository**  
     `~ISettingsRepository, load, save`
-- SettingsValidator.cpp (117)
-- **SettingsValidator.h (16)**
-  functions: `validateNetwork, validateAuth, validateFlexEndpoint, validateCiv, validateBridge`
+- SettingsValidator.cpp (156)
+- **SettingsValidator.h (20)**
+  functions: `validateNetwork, validateAuth, validateFlexEndpoint, validateCiv, validateCat, validateBridge, validateSerialBridge`
 
 ### src/core/
 
-- BandPlan.cpp (27)
-- **BandPlan.h (20)**
+- BandPlan.cpp (41)
+- **BandPlan.h (23)**
   - **Band**
-  functions: `bandCount, bandAt, findBand`
-- **Channels.h (94)**
+  functions: `bandCount, bandAt, findBand, findBandByName`
+- BridgeCommand.cpp (100)
+- **BridgeCommand.h (81)**
+  - **RigValue** - What a bridge reports as a rig: frequency and mode name (as the source or URL command gives it, e.g. USB, DIGU, DATA-U; empty = none). Each bridge maps the name to its own code (CI-V, Kenwood, Elec...  
+    `hasMode`
+  - **BridgeCommand** - URL command for the bridges (GET /api/bridge/set): exactly one of band (name from the band plan, sends the band centre rounded down to whole kHz), hz (whole Hz) or mhz (decimal MHz), and optionally...
+  - **RigOverride** - A value set by URL command wins over the source until the source's value changes (frequency, mode or TX slice switched to another frequency); then the source takes over again.  
+    `clear, active`
+  functions: `bridgeModeName, txSliceValue, bandCentreHz`
+- **BridgeSchedule.h (24)**
+  - **BridgeSchedule** - When a bridge sends its value unasked: at once on a change or when nothing was sent yet, otherwise every interval.  
+    `reset`
+- CatBridgeEngine.cpp (60)
+- **CatBridgeEngine.h (43)**
+  - **CatBridgeEngine** - The serial bridge without hardware or framework: reports a value (source or URL command) as a Kenwood, Elecraft or Yaesu rig of the given model on its port. run() answers read commands and sends FA...  
+    `setPort, port, run, stop, command, rig, commandActive, messagesSent, pollsAnswered`
+- CatModels.cpp (67)
+- **CatModels.h (80)**
+  - **CatModelId** - Kenwood, Elecraft and Yaesu (ASCII CAT generation) HF rigs the serial source and the serial bridge know. Facts and their sources: .claude/context/knowledge/cat.md and the command references in docs...
+  - **CatDialect** - How the rig's state is read.
+  - **CatModeTable** - Mode code tables (one character per mode, from the command references).
+  - **CatAntennaQuery** - Antenna read command and answer layout (Hamlib kenwood_get_ant, newcat; command references).
+  - **CatModel**
+  functions: `catModelCount, catModelAt, catModel, findCatModel, catFamilyKey`
+- CatProtocol.cpp (213)
+- **CatProtocol.h (51)**
+  - **MessageParser** - Collects one ASCII CAT message up to its ';' (CR/LF and other control characters are ignored).  
+    `push, text`
+  functions: `modeName, modeCode, frequencyDigits, parseDigits, formatFrequency, formatInfo, formatAntenna, parseAntenna`
+- CatRigClient.cpp (275)
+- **CatRigClient.h (99)**
+  - **CatLinkConfig**
+  - **CatRigClient** - Controller side of serial CAT (Kenwood, Elecraft, Yaesu ASCII): polls one rig round robin and takes the messages it sends by itself (auto information); reports a RadioState with slice 0 = VFO A / M...  
+    `configure, config, setPort, port, loop, state, messagesReceived`
+- CatRigEmulator.cpp (78)
+- **CatRigEmulator.h (52)**
+  - **CatRigEmulator** - Rig side of serial CAT, for devices that expect a Kenwood, Elecraft or Yaesu rig (e.g. the OM Power OM4000A on its TCVR RS-232 port): reports one frequency (VFO A = VFO B) and mode, on receive, sim...  
+    `setModel, model, setMode, clear, hasFrequency, frequencyHz, modeKnown, modeCode, announce, answer`
+- **Channels.h (100)**
   - **ChannelBlock**
   functions: `channelBit, channelsOf`
+- CivBridgeEngine.cpp (65)
+- **CivBridgeEngine.h (49)**
+  - **CivBridgeEngine** - The CI-V bridge without hardware or framework: reports a value (source or URL command) as an Icom rig at address on its port. run() answers frequency/mode polls and sends transceive 00/01 on every ...  
+    `setPort, port, run, stop, command, rig, commandActive, framesSent, pollsAnswered`
+- CivModels.cpp (42)
+- **CivModels.h (32)**
+  - **CivModel**
+  functions: `civModelCount, civModelAt, civModel, findCivModel`
 - CivProtocol.cpp (135)
-- **CivProtocol.h (76)**
+- **CivProtocol.h (77)**
   - **Frame**  
     `command`
   - **FrameParser** - Splits a byte stream into frames. Bytes outside a frame, jammer codes and frames longer than kMaxBody are dropped.  
     `push, frame`
   functions: `buildFrame, encodeFrequency, decodeFrequency, modeName, modeCode`
-- CivRigClient.cpp (219)
-- **CivRigClient.h (80)**
+- CivRigClient.cpp (238)
+- **CivRigClient.h (92)**
   - **CivLinkConfig**
-  - **CivRigClient** - Controller side of CI-V: polls one Icom rig for main frequency and mode, sub receiver frequency and mode, antenna and transmit state, and also takes the rig's transceive messages. Reports the resul...  
+  - **CivRigClient** - Controller side of CI-V: polls one Icom rig and takes its transceive messages; reports a RadioState (slice 0 = main, slice 1 = sub). Always: operating frequency/mode (03/04) and transmit state (1C ...  
     `configure, config, setPort, port, loop, state, framesReceived`
 - CivRigEmulator.cpp (46)
 - **CivRigEmulator.h (52)**
   - **CivRigEmulator** - Rig side of CI-V, for devices that expect an Icom rig (e.g. an OM Power PA): reports one frequency and mode. announce() builds the transceive messages (00 frequency, 01 mode, sent to 00) and answer...  
     `setAddress, address, clear, hasFrequency, frequencyHz, modeKnown, mode, announce, answer`
+- **ConnectionPolicy.h (29)**
+  - **ConnectionPolicy** - When the web server drops an accepted connection that no longer does anything. Without it a vanished browser (sleeping laptop, pulled cable) keeps its socket and buffers forever, and after a few of...  
+    `refuseBody`
 - FireHistory.cpp (27)
 - **FireHistory.h (34)**
   - **FireHistory** - The most recent URL calls made by rules, plus the latest result per URL. RAM only.  
     `record, recent, lastFor, sequence`
+- FirmwareUpload.cpp (128)
+- **FirmwareUpload.h (95)**
+  - **FirmwareMarkerScanner** - Finds kFirmwareMarker in a byte stream that arrives in pieces and reads the text after it ("0.3.0:normal").  
+    `reset, feed, found, info`
+  - **IFirmwareWriter** - Writes a new firmware into the update partition (implemented with Arduino's Update on the device).  
+    `~IFirmwareWriter, maxSize, begin, write, finish, abort, error`
+  - **FirmwareUpload** - Firmware upload from the web UI in chunks (POST /api/update?offset=&size=, raw body): the request handler only checks and buffers a chunk, loop() writes it to flash (no flash writes in request hand...  
+    `FirmwareUpload, accept, loop, state, busy, received, maxSize, size, error, uploadedInfo, holdsBuffer`
+- **FixedString.h (52)**
+  - **FixedString**  
+    `FixedString, clear, c_str, size, empty, view`
 - FrequencyFormat.cpp (50)
 - **FrequencyFormat.h (16)**
   functions: `parseMHz, formatMHz`
+- HeapGuard.cpp (39)
+- **HeapGuard.h (46)**
+  - **HeapGuard** - Two-stage reaction to a low heap (user decision 2026-12-04), so the user ideally notices nothing: 1. Shedding: the web side does less (slower live updates, no new live clients, short idle timeout, ...  
+    `update, forceCritical, shedding, restartPending`
 - HttpUrl.cpp (69)
 - **HttpUrl.h (17)**
   - **HttpUrl**
   functions: `parseHttpUrl`
+- **ICatPort.h (27)**
+  - **ICatPort** - Byte access to a serial CAT line (RS-232 via a TTL converter, TX/RX only): a UART, or a simulated device. Unlike the CI-V bus there is no echo: a sent byte is not received back.  
+    `~ICatPort, read, write, description`
+  - **ICatPortUser** - Something that talks over a CAT port which can be exchanged at run time (no port = nullptr).  
+    `~ICatPortUser, setPort`
 - **ICivPort.h (27)**
   - **ICivPort** - Byte access to a CI-V bus: a UART with the CI-V interface, or a simulated device. On the real one-wire bus every sent byte is also received (echo).  
     `~ICivPort, read, write, description`
@@ -112,26 +204,32 @@ Types and public methods per header, line counts, constants and UI functions. Op
   - **INetworkEndpoint** - A radio source reached over TCP/IP (FlexRadio API, later TCI).  
     `~INetworkEndpoint, setEndpoint`
 - IRadioSource.cpp (17)
-- **IRadioSource.h (86)**
+- **IRadioSource.h (93)**
   - **SliceState**
   - **RadioState**  
     `connected`
   - **IRadioListener**  
     `~IRadioListener, onRadioStateChanged`
   - **IRadioSource** - A rig that reports frequency and mode per slice (FlexRadio today; TCI, CI-V, BCD later report a single slice A). Several sources run in parallel through app/RadioHub; slice i of a source is rule ch...  
-    `~IRadioSource, name, tag, providesExactFrequency, begin, loop, state, setListener, describe`
+    `~IRadioSource, name, tag, providesExactFrequency, channelCount, begin, loop, state, setListener, describe`
   functions: `radioLinkName`
-- **ISystem.h (29)**
+- **ISystem.h (53)**
   - **INetworkStatus**  
     `~INetworkStatus, state, isConnected, ipAddress, macAddress, linkDescription, dnsServer`
   - **ISystemControl**  
     `~ISystemControl, scheduleReboot`
-- **IUrlTrigger.h (62)**
+  - **IHealthStatus** - Memory state for the parts that shed load (core/HeapGuard).  
+    `~IHealthStatus, shedding, lowMemoryRestart`
+  - **IQuietCheck** - Whether a restart now would disturb the user.  
+    `~IQuietCheck, quiet`
+  - **IRestartHook** - Called right before the planned low-memory restart.  
+    `~IRestartHook, beforeLowMemoryRestart`
+- **IUrlTrigger.h (66)**
   - **FireOrigin** - Who asked for a URL call: a rule fired by a channel, or a button in the UI (rule < 0).  
     `manual`
   - **SwitchJob** - A rule switching on: the OFF URL of the rule currently on for the same source is called first, then onUrl. Each source keeps its own rule that is on, so radios used in parallel do not switch each o...
   - **IUrlTrigger**  
-    `~IUrlTrigger, fire, switchTo`
+    `~IUrlTrigger, fire, switchTo, switchedOnRule, assumeOn`
   - **FireResult**  
     `ok`
   - **IFireLog**  
@@ -140,22 +238,26 @@ Types and public methods per header, line counts, constants and UI functions. Op
 - **Placeholder.h (32)**
   - **Placeholder** - A part of a URL that rule URLs use as [name]. Names compare case-insensitively.
   functions: `isValidPlaceholderName, validatePlaceholders`
+- RestartMemo.cpp (71)
+- **RestartMemo.h (33)**
+  - **RestartMemo** - What a planned low-memory restart hands to the next boot (kept in RTC memory, see app/LowMemoryRestart): the active rule per channel, so the same rule does not fire again after the restart (user de...
+  functions: `rulesFingerprint, sealRestartMemo, restartMemoValid`
 - **Rule.h (45)**
   - **Rule** - A frequency range [minHz, maxHz] (inclusive) mapped to a URL, for the channels in channelMask (core/Channels.h; bit 0 = Flex slice A; stored as "sliceMask") tuned to rxAntenna / txAntenna (empty = ...  
     `contains, appliesTo`
-- RuleEngine.cpp (133)
-- **RuleEngine.h (77)**
+- RuleEngine.cpp (157)
+- **RuleEngine.h (89)**
   - **RuleEngine** - Per channel (core/Channels.h): fires a rule's URL when the channel's frequency and antennas settle in a rule other than its active one. Matching no rule keeps the active rule, so returning to it do...  
-    `RuleEngine, setRules, setPlaceholders, placeholders, expandUrl, onChannelLost, onSourceLost, tick, setHotSwitchProtect, setTransmitting, hotSwitchProtect, holding, rules, activeRule`
+    `RuleEngine, setRules, setPlaceholders, placeholders, expandUrl, onChannelLost, onSourceLost, tick, setHotSwitchProtect, setTransmitting, hotSwitchProtect, holding, resumeActive, settling`
 - RuleValidator.cpp (107)
 - **RuleValidator.h (22)**
   functions: `isValidHttpUrl, isValidAntennaName`
 - **Slices.h (13)**
   functions: `sliceLetter`
 - SwitchSequencer.cpp (43)
-- **SwitchSequencer.h (49)**
+- **SwitchSequencer.h (53)**
   - **SwitchSequencer** - Runs one SwitchJob at a time as up to two URL calls: the OFF URL of the rule that is on for the job's source, then the ON URL of the new rule. The OFF step is chosen when the job starts, so queued ...  
-    `begin, finished, onSkipped, job, offRule`
+    `begin, finished, onRule, assumeOn, onSkipped, job, offRule`
 
 ### src/net/
 
@@ -164,9 +266,9 @@ Types and public methods per header, line counts, constants and UI functions. Op
   - **EthernetManager** - Wired Ethernet of the WT32-ETH01 (LAN8720 PHY) with DHCP or a static address. WiFi and Bluetooth stay off.  
     `EthernetManager, begin, loop, state, ipAddress, macAddress, linkDescription, dnsServer`
 - HttpUrlTrigger.cpp (175)
-- **HttpUrlTrigger.h (67)**
+- **HttpUrlTrigger.h (69)**
   - **HttpUrlTrigger** - Non-blocking HTTP GET over Mongoose (DNS included), with an overall timeout. Only the status code is evaluated; the connection is closed once the headers arrived. One request at a time, small queue...  
-    `HttpUrlTrigger, fire, switchTo, loop, lastResult, busy, history`
+    `HttpUrlTrigger, fire, switchTo, switchedOnRule, assumeOn, loop, lastResult, busy, history`
 - **Mongoose.h (6)**
 - NetworkServices.cpp (54)
 - **NetworkServices.h (38)**
@@ -175,16 +277,20 @@ Types and public methods per header, line counts, constants and UI functions. Op
 
 ### src/radio/
 
-- CivRadioSource.cpp (58)
-- **CivRadioSource.h (35)**
-  - **CivRadioSource** - An Icom rig over CI-V: main and sub receiver (channels Main/Sub), mode, antenna ANT1/ANT2 and transmit state. Reads its settings on every pass, so changes on the Connect page apply at once. Without...  
+- CatRadioSource.cpp (48)
+- **CatRadioSource.h (36)**
+  - **CatRadioSource** - A Kenwood, Elecraft or Yaesu rig over serial CAT: VFO A and VFO B (Main/Sub band on TS-990S and FTDX101) as channels A/B, mode, antenna (models that report it) and transmit state; what is read foll...  
+    `CatRadioSource, name, tag, begin, loop, state, setListener, describe, setPort`
+- CivRadioSource.cpp (63)
+- **CivRadioSource.h (39)**
+  - **CivRadioSource** - An Icom rig over CI-V: main (and, on rigs with two receivers, sub) receiver as channels Main/Sub, mode, antenna (models with command 12) and transmit state; what is polled follows settings.model. R...  
     `CivRadioSource, name, tag, begin, loop, state, setListener, describe, setPort`
 - FlexProtocol.cpp (180)
 - **FlexProtocol.h (73)**
   - **Response**
   - **SliceUpdate**
   functions: `classify, parseResponse, statusBody, parseSliceStatus, parseInterlockStatus, parseKeyValues`
-- FlexRadioSource.cpp (362)
+- FlexRadioSource.cpp (364)
 - **FlexRadioSource.h (119)**
   - **FlexRadioSource** - Connects to a FlexRadio via the SmartSDR TCP API and reports slices A-D. Uses a Mongoose TCP connection and reconnects with backoff when the link drops.  
     `FlexRadioSource, setEndpoint, name, tag, begin, loop, state, setListener, describe, receivedBytes, receivedLines`
@@ -201,19 +307,28 @@ Types and public methods per header, line counts, constants and UI functions. Op
 - **CivByteQueue.h (40)**
   - **CivByteQueue** - Fixed-size byte FIFO for the simulated CI-V bus; drops bytes when full, like an overrun UART.  
     `clear`
-- Simulation.cpp (144)
-- **Simulation.h (60)**
+- Simulation.cpp (173)
+- **Simulation.h (77)**
   - **ScenarioInfo**
-  - **Simulation** - Switches the CI-V users (the CI-V source and the bridge) between the hardware port and the simulated rig/PA, and runs a scenario that changes the rig. RAM only: off after every reboot.  
-    `rig_, scenarios, setEnabled, enabled, start, scenario, loop`
-- SimulationApi.cpp (55)
-- **SimulationApi.h (28)**
-  - **SimulationApi** - GET /api/sim -> {enabled, scenario, scenarios:[{id,name}]} POST /api/sim {"enabled":true|false, "scenario":"<id>" or ""} (scenario optional)  
-    `SimulationApi, begin`
-- VirtualIcomRig.cpp (115)
-- **VirtualIcomRig.h (53)**
-  - **VirtualIcomRig** - An Icom rig on a simulated CI-V bus, standing in for the hardware: answers the requests of CivRigClient at the configured rig address (03, 04, 25, 26, 12, 1C 00; sets 05, 06, 07, 12), sends transce...  
-    `VirtualIcomRig, read, write, description, reset, announceMain`
+  - **SimPorts**
+  - **Simulation** - Switches both ports (CI-V: source + bridge, serial CAT: source + bridge) between their hardware and the simulated rigs/PAs, and runs a scenario that changes the rig. The scenario drives the Icom ri...  
+    `cat_, scenarios, setEnabled, enabled, start, scenario, loop`
+- SimulationApi.cpp (59)
+- **SimulationApi.h (33)**
+  - **SimulationApi** - GET /api/sim -> {enabled, scenario, scenarios:[{id,name}]} POST /api/sim {"enabled":true|false, "scenario":"<id>" or ""} (scenario optional) POST /api/sim-restart {} -> the heap counts as critical:...  
+    `server_, begin`
+- VirtualCatPa.cpp (68)
+- **VirtualCatPa.h (46)**
+  - **VirtualCatPa** - A PA on the simulated RS-232 line of the serial bridge: takes what the bridge sends (FA, mode, IF) and also polls it (FA and the mode read of the bridge's model, in turn), since it is not known whi...  
+    `VirtualCatPa, read, write, description, reset, loop`
+- VirtualCatRig.cpp (99)
+- **VirtualCatRig.h (64)**
+  - **VirtualCatRig** - A Kenwood, Elecraft or Yaesu rig on a simulated RS-232 line, standing in for the serial hardware. Behaves like the model in settings.cat.model (core/CatModels): answers the reads CatRigClient sends...  
+    `VirtualCatRig, read, write, description, reset, announce, antennaCount, autoInfo`
+- VirtualIcomRig.cpp (132)
+- **VirtualIcomRig.h (61)**
+  - **VirtualIcomRig** - An Icom rig on a simulated CI-V bus, standing in for the hardware. Behaves like the model in settings.model (core/CivModels): 03/04/05/06 and transceive work on the selected receiver; rigs with mai...  
+    `VirtualIcomRig, read, write, description, reset, announceMain, antennaCount`
 - VirtualPa.cpp (52)
 - **VirtualPa.h (44)**
   - **VirtualPa** - A PA on the simulated CI-V bus, for the bridge: listens to transceive messages and also polls the bridge's address for frequency and mode (03/04), since it is not known which of the two a real PA u...  
@@ -225,43 +340,67 @@ Types and public methods per header, line counts, constants and UI functions. Op
 
 ### src/web/
 
-- HttpServer.cpp (153)
-- **HttpServer.h (73)**
+- BridgeApi.cpp (154)
+- **BridgeApi.h (39)**
+  - **BridgeApiDependencies**
+  - **BridgeApi** - Bridge settings and status: GET/POST /api/bridge (CI-V), GET/POST /api/serial-bridge, and the URL command GET /api/bridge/set (no login) for every running bridge.  
+    `BridgeApi, begin`
+- ConnectionApi.cpp (170)
+- **ConnectionApi.h (42)**
+  - **ConnectionApiDependencies**
+  - **ConnectionApi** - GET/POST /api/connection: the active source and its settings (FlexRadio, Icom CI-V, serial CAT) on the Connect page. Another source is saved and the device reboots without rules.  
+    `ConnectionApi, begin`
+- FirmwareUpdateApi.cpp (88)
+- **FirmwareUpdateApi.h (36)**
+  - **FirmwareUpdateApi** - Firmware update from the web UI (Settings > Firmware update): GET  /api/update -> {running, partition, pendingVerify, rolledBack, maxSize, maxChunk, state, received, size, uploaded, error} POST /ap...  
+    `server_, begin, loop`
+- HttpServer.cpp (202)
+- **HttpServer.h (87)**
   - **HttpRequest** - One HTTP request inside a Mongoose MG_EV_HTTP_MSG event, with response helpers.  
-    `HttpRequest, connection, message, body, headerEquals, send, sendText, sendJson, sendOk, sendError`
-  - **HttpServer** - HTTP server on port 80 with Basic auth on every route and the UI page on "/".  
-    `HttpServer, on, begin, openConnections`
-- LiveStatePublisher.cpp (50)
-- **LiveStatePublisher.h (37)**
-  - **LiveStatePublisher** - Pushes the live state to WebSocket clients on /ws whenever it changes. Skips a client whose send buffer is still full from the previous message.  
+    `HttpRequest, connection, message, body, headerEquals, query, send, sendText, sendJson, sendOk, sendError`
+  - **HttpServer** - HTTP server on port 80 with Basic auth on every route (except those added with onPublic) and the UI page on "/".  
+    `settings_, on, onPublic, begin, listening, openConnections`
+- JsonRoutes.cpp (29)
+- **JsonRoutes.h (27)**
+  - **JsonRoutes** - Registers /api routes on the HTTP server; POST handlers get the parsed JSON body. Shared by the REST API classes.  
+    `JsonRoutes, get, post, server`
+- LiveStatePublisher.cpp (56)
+- **LiveStatePublisher.h (41)**
+  - **LiveStatePublisher** - Pushes the live state to WebSocket clients on /ws whenever it changes. Skips a client whose send buffer is still full from the previous message. While the heap is low (IHealthStatus::shedding) it p...  
     `LiveStatePublisher, begin, loop, clientCount`
-- RestApi.cpp (413)
-- **RestApi.h (78)**
+- RestApi.cpp (267)
+- **RestApi.h (69)**
   - **RestApiDependencies**
-  - **RestApi** - JSON endpoints under /api used by the web UI.  
+  - **RestApi** - JSON endpoints under /api used by the web UI: state, rules, fires, backup, device settings. The connection (web/ConnectionApi) and the bridges (web/BridgeApi) have their own classes.  
     `RestApi, begin`
-- StateJson.cpp (146)
-- **StateJson.h (52)**
+- StateJson.cpp (149)
+- **StateJson.h (53)**
   - **StateJsonBuilder** - Live state shown in the web UI: radio (the active source), band, active rule, last fired URL. fireSeq changes with every rule call; the UI then fetches /api/fires.  
     `radios_, write`
   functions: `networkStateName, writeDeviceInfo, writeSystemInfo, writeBandPlan, writeFireResult, writeFireHistory, writeSourceView`
 
 ### test/test_core/
 
-- test_main.cpp (762)
+- test_main.cpp (1817)
 
 ### tools/
 
 - build_web.py (96)
 - gen_context.py (151)
+- make_dist.py (147)
 - **serial-config.html (291)**
   JS: `log, showMsg, setControls, syncDhcp, setBadge, send, command, showInfo, handleLine, readLoop, disconnect`
 - web_variant.py (43)
 
+### tools/flexsim/
+
+- **gui.html (271)**
+  JS: `mhz, showError, api, options, cardHtml, readConfig, submit, buildCard, updateLive, renderSink, render, setLive, poll`
+
 ### web/
 
-- **index.html (860)**
-  JS: `el, wordLow, firstMask, fmt, fmtShort, parse, bandFor, msg, setLink, api, fill, action, sliceCard, applySlices, ruleText, applyState, loadFires, ago, fireResult, showFires, showInfo, startPoll, socket, bandSelect, antennaSelect, chNames, urlOk, phFind, expand, expanded, phUses, checkPlaceholders, renamePlaceholder, renderPlaceholders, showPlaceholderChecks, checkRules, showChecks, render, markDirty, loadRules, saveRules, fire, freeBand, bandRule, setRules, hex, civAddress, syncSource, loadConn, loadBridge, loadSim, simPost, loadSettings, syncDhcp, post`
+- **index.html (1258)**
+  JS: `el, wordLow, firstMask, fmt, fmtShort, parse, bandFor, msg, setLink, api, fill, action, sliceCard, applySlices, ruleText, bootStart, showMemRestart, applyState, loadFires, ago, fireResult, showFires, showInfo, startPoll, socket, bandSelect, antennaSelect, chNames, urlOk, phFind, expand, expanded, phUses, checkPlaceholders, renamePlaceholder, renderPlaceholders, showPlaceholderChecks, checkRules, showChecks, render, markDirty, loadRules, rulesOut, placeholdersOut, saveRules, fire, freeBand, bandRule, setRules, stamp, rulesetError, hex, civAddress, civModelOf, civCaps, fillCivModels, catModelOf, catCaps, catHint, fillCatBauds, fillCatModels, showCatModel, sbHint, syncSource, loadConn, loadBridge, loadSerialBridge, bridgeQuery, showBridgeUrl, loadSim, simPost, simPlaceholder, prefillSimBase, loadSettings, syncDhcp, post, pause, fwSplit, fwText, fwSync, fwInfoOf, loadUpdate, fwUpload, fwWait`
 
 ### Constants
 
@@ -270,33 +409,51 @@ Types and public methods per header, line counts, constants and UI functions. Op
 - kAntenna = 0x12  (src/core/CivProtocol.h)
 - kAntennaLength = 15  (src/radio/FlexProtocol.h)
 - kAntennaListLength = 95  (src/radio/FlexProtocol.h)
+- kAutoInfoPollMs = 1000  (src/core/CatRigClient.h)
 - kBroadcast = 0x00  (src/core/CivProtocol.h)
-- kChannelCount = kSliceCount + 2  (src/core/Channels.h)
+- kCapacity = N  (src/core/FixedString.h)
+- kChannelCount = kSliceCount + 4  (src/core/Channels.h)
 - kConnectTimeoutMs = 5000  (src/radio/FlexRadioSource.h)
 - kCores = 2  (src/app/CpuMonitor.h)
-- kCriticalDurationMs = 5000  (src/app/HealthMonitor.h)
-- kCriticalFreeHeap = 16384  (src/app/HealthMonitor.h)
+- kCriticalBlock = 8192  (src/core/HeapGuard.h)
+- kCriticalForMs = 5000  (src/core/HeapGuard.h)
+- kCriticalFree = 16384  (src/core/HeapGuard.h)
 - kDefaultController = 0xE0  (src/core/CivProtocol.h)
 - kDefaultPort = 4992  (src/radio/FlexRadioSource.h)
 - kDefaultRig = 0x94  (src/core/CivProtocol.h)
 - kEnd = 0xFD  (src/core/CivProtocol.h)
+- kEsp32ImageMagic = 0xE9  (src/core/FirmwareUpload.h)
 - kFrequencyBytes = 5  (src/core/CivProtocol.h)
 - kHandshakeTimeoutMs = 5000  (src/radio/FlexRadioSource.h)
+- kIdleTimeoutMs = 30000  (src/core/ConnectionPolicy.h)
+- kIdleTimeoutMs = 30000  (src/core/FirmwareUpload.h)
+- kIdleTimeoutSheddingMs = 5000  (src/core/ConnectionPolicy.h)
 - kJammer = 0xFC  (src/core/CivProtocol.h)
 - kLineBufferSize = 1536  (src/radio/FlexRadioSource.h)
+- kMagic = 0xB5B1EB02  (src/core/RestartMemo.h)
+- kMainSubSelection = 0xD2  (src/core/CivProtocol.h)
 - kMaxAntennaLength = 15  (src/core/Rule.h)
 - kMaxBody = 16  (src/core/CivProtocol.h)
+- kMaxBodyWhileShedding = 1024  (src/core/ConnectionPolicy.h)
 - kMaxBytesPerLoop = 256  (src/serial/SerialConfigService.h)
+- kMaxChunk = 8192  (src/core/FirmwareUpload.h)
 - kMaxClients = 3  (src/web/LiveStatePublisher.h)
 - kMaxConnections = 8  (src/web/HttpServer.h)
 - kMaxFrame = kMaxBody + 5  (src/core/CivProtocol.h)
+- kMaxInfo = 40  (src/core/FirmwareUpload.h)
+- kMaxJsonFileSize = 32768  (src/config/JsonFile.h)
 - kMaxLineLength = 384  (src/serial/SerialConfigService.h)
+- kMaxMessage = 48  (src/core/CatProtocol.h)
+- kMaxMisses = 3  (src/core/CatRigClient.h)
 - kMaxMisses = 3  (src/core/CivRigClient.h)
+- kMaxMode = 15  (src/core/BridgeCommand.h)
 - kMaxPlaceholderName = 10  (src/core/Placeholder.h)
 - kMaxPlaceholderValue = 100  (src/core/Placeholder.h)
 - kMaxPlaceholders = 20  (src/core/Placeholder.h)
 - kMaxQueuedBytes = 2048  (src/web/LiveStatePublisher.h)
+- kMaxQuietWaitMs = 45000  (src/core/HeapGuard.h)
 - kMaxRadioSlices = 16  (src/radio/FlexRadioSource.h)
+- kMaxReply = 48  (src/core/CatRigEmulator.h)
 - kMaxRetryDelayMs = 30000  (src/radio/FlexRadioSource.h)
 - kMaxRuleUrlLength = 100  (src/core/Rule.h)
 - kMaxRules = 32  (src/core/Rule.h)
@@ -308,6 +465,7 @@ Types and public methods per header, line counts, constants and UI functions. Op
 - kNoRule = -1  (src/core/RuleEngine.h)
 - kOk = 0xFB  (src/core/CivProtocol.h)
 - kPingIntervalMs = 10000  (src/radio/FlexRadioSource.h)
+- kPollIntervalMs = 2000  (src/sim/VirtualCatPa.h)
 - kPollIntervalMs = 2000  (src/sim/VirtualPa.h)
 - kPollIntervalMs = 250  (src/net/EthernetManager.h)
 - kPollTimeoutMs = 10  (src/net/NetworkServices.h)
@@ -315,15 +473,25 @@ Types and public methods per header, line counts, constants and UI functions. Op
 - kQueueSize = 4  (src/net/HttpUrlTrigger.h)
 - kReadFrequency = 0x03  (src/core/CivProtocol.h)
 - kReadMode = 0x04  (src/core/CivProtocol.h)
+- kRebootDelayMs = 2000  (src/web/FirmwareUpdateApi.h)
 - kRecentCount = 10  (src/core/FireHistory.h)
+- kRecoverBlock = 20480  (src/core/HeapGuard.h)
+- kRecoverFree = 49152  (src/core/HeapGuard.h)
+- kResumeWindowMs = 120000  (src/app/LowMemoryRestart.h)
 - kSelectVfo = 0x07  (src/core/CivProtocol.h)
 - kSendFrequency = 0x00  (src/core/CivProtocol.h)
 - kSendMode = 0x01  (src/core/CivProtocol.h)
+- kShedBelowBlock = 16384  (src/core/HeapGuard.h)
+- kShedBelowFree = 40960  (src/core/HeapGuard.h)
+- kSheddingIntervalMs = 1000  (src/web/LiveStatePublisher.h)
+- kSilenceTimeoutMs = 3000  (src/core/CatRigClient.h)
 - kSilenceTimeoutMs = 3000  (src/core/CivRigClient.h)
 - kSilenceTimeoutMs = 30000  (src/radio/FlexRadioSource.h)
 - kSize = 512  (src/sim/CivByteQueue.h)
 - kSliceCount = 4  (src/core/Slices.h)
-- kSourceCount = 2  (src/core/Channels.h)
+- kSourceCount = 3  (src/core/Channels.h)
+- kStallTimeoutMs = 15000  (src/core/ConnectionPolicy.h)
 - kTransceiverStatus = 0x1C  (src/core/CivProtocol.h)
+- kValidAfterMs = 60000  (src/app/FirmwareValidation.h)
 - kVfoFrequency = 0x25  (src/core/CivProtocol.h)
 - kVfoMode = 0x26  (src/core/CivProtocol.h)

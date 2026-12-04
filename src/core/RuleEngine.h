@@ -43,6 +43,13 @@ class RuleEngine {
   bool holding() const;
   bool holding(SourceId source) const { return sources_[static_cast<size_t>(source)].held; }
 
+  // After a planned restart: the channel had this rule active. If its first frequency until untilMs matches
+  // the same rule, the rule becomes active without firing again; any other frequency fires as usual.
+  // Survives channel and source loss (the radio reconnects after the restart); setRules() drops it.
+  void resumeActive(size_t channel, int rule, uint32_t untilMs);
+  // A rule waits in its debounce and fires soon.
+  bool settling() const;
+
   const RuleList& rules() const { return rules_; }
   int activeRule(size_t channel) const { return channel < kChannelCount ? channels_[channel].active : kNoRule; }
 
@@ -55,6 +62,10 @@ class RuleEngine {
     uint32_t hz = 0;
     std::string rxAntenna;
     std::string txAntenna;
+  };
+  struct Resume {
+    int rule = kNoRule;
+    uint32_t untilMs = 0;
   };
   struct SourceTracking {
     bool transmitting = false;
@@ -70,6 +81,7 @@ class RuleEngine {
   RuleList rules_;
   PlaceholderList placeholders_;
   ChannelTracking channels_[kChannelCount];
+  Resume resume_[kChannelCount];
   SourceTracking sources_[kSourceCount];
   bool protect_ = true;
 };

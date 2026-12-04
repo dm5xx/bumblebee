@@ -6,56 +6,117 @@
 
 namespace bumblebxx {
 
+namespace {
+
+// One list of every stored field (JSON section, key, member, default), walked by the Reader on load and by the
+// Writer on save, so both always agree. Keys are the file format of /settings.json: never rename them.
+template <typename Io, typename S>
+void visitSettings(Io& io, S& s, const Settings& d) {
+  io.value(nullptr, "hostname", s.hostname, d.hostname);
+  io.value("network", "dhcp", s.network.dhcp, d.network.dhcp);
+  io.value("network", "ip", s.network.ip, d.network.ip);
+  io.value("network", "subnet", s.network.subnet, d.network.subnet);
+  io.value("network", "gateway", s.network.gateway, d.network.gateway);
+  io.value("network", "dns", s.network.dns, d.network.dns);
+  io.value("auth", "user", s.auth.user, d.auth.user);
+  io.value("auth", "password", s.auth.password, d.auth.password);
+  io.value("flex", "host", s.flex.host, d.flex.host);
+  io.value("flex", "port", s.flex.port, d.flex.port);
+  io.value(nullptr, "hotSwitchProtect", s.hotSwitchProtect, d.hotSwitchProtect);
+  io.value(nullptr, "source", s.source, d.source);
+  io.value("civ", "model", s.civ.model, d.civ.model);
+  io.value("civ", "rigAddress", s.civ.rigAddress, d.civ.rigAddress);
+  io.value("civ", "controllerAddress", s.civ.controllerAddress, d.civ.controllerAddress);
+  io.value("civ", "baud", s.civ.baud, d.civ.baud);
+  io.value("civ", "pollMs", s.civ.pollMs, d.civ.pollMs);
+  io.value("serial", "model", s.cat.model, d.cat.model);
+  io.value("serial", "baud", s.cat.baud, d.cat.baud);
+  io.value("serial", "stopBits", s.cat.stopBits, d.cat.stopBits);
+  io.value("serial", "pollMs", s.cat.pollMs, d.cat.pollMs);
+  io.value("serial", "autoInfo", s.cat.autoInfo, d.cat.autoInfo);
+  io.value("bridge", "enabled", s.bridge.enabled, d.bridge.enabled);
+  io.value("bridge", "model", s.bridge.model, d.bridge.model);
+  io.value("bridge", "address", s.bridge.address, d.bridge.address);
+  io.value("bridge", "baud", s.bridge.baud, d.bridge.baud);
+  io.value("bridge", "intervalS", s.bridge.intervalS, d.bridge.intervalS);
+  io.value("serialBridge", "enabled", s.serialBridge.enabled, d.serialBridge.enabled);
+  io.value("serialBridge", "model", s.serialBridge.model, d.serialBridge.model);
+  io.value("serialBridge", "baud", s.serialBridge.baud, d.serialBridge.baud);
+  io.value("serialBridge", "stopBits", s.serialBridge.stopBits, d.serialBridge.stopBits);
+  io.value("serialBridge", "intervalS", s.serialBridge.intervalS, d.serialBridge.intervalS);
+}
+
+// Missing or invalid entries take the default.
+struct Reader {
+  JsonDocument& doc;
+
+  JsonVariantConst at(const char* section, const char* key) const {
+    const JsonDocument& in = doc;
+    if (section != nullptr) return in[section][key];
+    return in[key];
+  }
+  template <typename T>
+  void value(const char* section, const char* key, T& field, const T& fallback) {
+    field = at(section, key) | fallback;
+  }
+  void value(const char* section, const char* key, String& field, const String& fallback) {
+    field = at(section, key) | fallback.c_str();
+  }
+  void value(const char* section, const char* key, SourceId& field, const SourceId& fallback) {
+    if (!parseSourceKey(at(section, key) | sourceKey(fallback), field)) field = fallback;
+  }
+  void value(const char* section, const char* key, CivModelId& field, const CivModelId& fallback) {
+    const CivModel* model = findCivModel(at(section, key) | civModel(fallback).key);
+    field = model != nullptr ? model->id : fallback;
+  }
+  void value(const char* section, const char* key, CatModelId& field, const CatModelId& fallback) {
+    const CatModel* model = findCatModel(at(section, key) | catModel(fallback).key);
+    field = model != nullptr ? model->id : fallback;
+  }
+};
+
+struct Writer {
+  JsonDocument& doc;
+
+  template <typename V>
+  void set(const char* section, const char* key, const V& v) {
+    if (section != nullptr) {
+      doc[section][key] = v;
+    } else {
+      doc[key] = v;
+    }
+  }
+  template <typename T>
+  void value(const char* section, const char* key, const T& field, const T&) {
+    set(section, key, field);
+  }
+  void value(const char* section, const char* key, const SourceId& field, const SourceId&) {
+    set(section, key, sourceKey(field));
+  }
+  void value(const char* section, const char* key, const CivModelId& field, const CivModelId&) {
+    set(section, key, civModel(field).key);
+  }
+  void value(const char* section, const char* key, const CatModelId& field, const CatModelId&) {
+    set(section, key, catModel(field).key);
+  }
+};
+
+}  // namespace
+
 bool LittleFsSettingsRepository::load(Settings& settings) {
   JsonDocument doc;
   if (!readJsonFile(path_, doc)) return false;
-
   const Settings defaults;
-  settings.hostname = doc["hostname"] | defaults.hostname.c_str();
-  settings.network.dhcp = doc["network"]["dhcp"] | defaults.network.dhcp;
-  settings.network.ip = doc["network"]["ip"] | "";
-  settings.network.subnet = doc["network"]["subnet"] | "";
-  settings.network.gateway = doc["network"]["gateway"] | "";
-  settings.network.dns = doc["network"]["dns"] | "";
-  settings.auth.user = doc["auth"]["user"] | defaults.auth.user.c_str();
-  settings.auth.password = doc["auth"]["password"] | defaults.auth.password.c_str();
-  settings.flex.host = doc["flex"]["host"] | "";
-  settings.flex.port = doc["flex"]["port"] | defaults.flex.port;
-  settings.hotSwitchProtect = doc["hotSwitchProtect"] | defaults.hotSwitchProtect;
-  if (!parseSourceKey(doc["source"] | "flex", settings.source)) settings.source = defaults.source;
-  settings.civ.rigAddress = doc["civ"]["rigAddress"] | defaults.civ.rigAddress;
-  settings.civ.controllerAddress = doc["civ"]["controllerAddress"] | defaults.civ.controllerAddress;
-  settings.civ.baud = doc["civ"]["baud"] | defaults.civ.baud;
-  settings.civ.pollMs = doc["civ"]["pollMs"] | defaults.civ.pollMs;
-  settings.bridge.enabled = doc["bridge"]["enabled"] | defaults.bridge.enabled;
-  settings.bridge.address = doc["bridge"]["address"] | defaults.bridge.address;
-  settings.bridge.baud = doc["bridge"]["baud"] | defaults.bridge.baud;
-  settings.bridge.intervalS = doc["bridge"]["intervalS"] | defaults.bridge.intervalS;
+  Reader reader{doc};
+  visitSettings(reader, settings, defaults);
   return true;
 }
 
 bool LittleFsSettingsRepository::save(const Settings& settings) {
   JsonDocument doc;
-  doc["hostname"] = settings.hostname;
-  doc["network"]["dhcp"] = settings.network.dhcp;
-  doc["network"]["ip"] = settings.network.ip;
-  doc["network"]["subnet"] = settings.network.subnet;
-  doc["network"]["gateway"] = settings.network.gateway;
-  doc["network"]["dns"] = settings.network.dns;
-  doc["auth"]["user"] = settings.auth.user;
-  doc["auth"]["password"] = settings.auth.password;
-  doc["flex"]["host"] = settings.flex.host;
-  doc["flex"]["port"] = settings.flex.port;
-  doc["hotSwitchProtect"] = settings.hotSwitchProtect;
-  doc["source"] = sourceKey(settings.source);
-  doc["civ"]["rigAddress"] = settings.civ.rigAddress;
-  doc["civ"]["controllerAddress"] = settings.civ.controllerAddress;
-  doc["civ"]["baud"] = settings.civ.baud;
-  doc["civ"]["pollMs"] = settings.civ.pollMs;
-  doc["bridge"]["enabled"] = settings.bridge.enabled;
-  doc["bridge"]["address"] = settings.bridge.address;
-  doc["bridge"]["baud"] = settings.bridge.baud;
-  doc["bridge"]["intervalS"] = settings.bridge.intervalS;
+  const Settings defaults;
+  Writer writer{doc};
+  visitSettings(writer, settings, defaults);
   return writeJsonFile(path_, doc);
 }
 

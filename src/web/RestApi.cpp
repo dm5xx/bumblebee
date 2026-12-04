@@ -7,53 +7,21 @@
 
 namespace bumblebxx {
 
-namespace {
-
-// 32 rules with two 100 character URLs and 20 placeholders serialize to roughly 13 KB; backups
-// are pretty-printed.
-constexpr size_t kMaxJsonBody = 20480;
-
-}  // namespace
-
 void RestApi::begin() {
-  get("/api/state", &RestApi::getState);
-  get("/api/rules", &RestApi::getRules);
-  get("/api/connection", &RestApi::getConnection);
-  get("/api/settings", &RestApi::getSettings);
-  get("/api/backup", &RestApi::getBackup);
-  get("/api/fires", &RestApi::getFires);
-  get("/api/bridge", &RestApi::getBridge);
+  routes_.get("/api/state", [this](HttpRequest& request) { getState(request); });
+  routes_.get("/api/rules", [this](HttpRequest& request) { getRules(request); });
+  routes_.get("/api/settings", [this](HttpRequest& request) { getSettings(request); });
+  routes_.get("/api/backup", [this](HttpRequest& request) { getBackup(request); });
+  routes_.get("/api/fires", [this](HttpRequest& request) { getFires(request); });
 
-  post("/api/rules", &RestApi::postRules);
-  post("/api/fire", &RestApi::postFire);
-  post("/api/connection", &RestApi::postConnection);
-  post("/api/bridge", &RestApi::postBridge);
-  post("/api/network", &RestApi::postNetwork);
-  post("/api/auth", &RestApi::postAuth);
-  post("/api/options", &RestApi::postOptions);
-  post("/api/reboot", &RestApi::postReboot);
-  post("/api/backup", &RestApi::postBackup);
-  post("/api/factory-reset", &RestApi::postFactoryReset);
-}
-
-void RestApi::get(const char* path, void (RestApi::*handler)(HttpRequest&)) {
-  server_.on("GET", path, [this, handler](HttpRequest& request) { (this->*handler)(request); });
-}
-
-void RestApi::post(const char* path, JsonHandler handler) {
-  server_.on("POST", path, [this, handler](HttpRequest& request) {
-    const mg_str body = request.body();
-    if (body.len > kMaxJsonBody) {
-      request.sendError("Request too large", 413);
-      return;
-    }
-    JsonDocument doc;
-    if (body.len > 0 && deserializeJson(doc, body.buf, body.len)) {
-      request.sendError("Invalid JSON");
-      return;
-    }
-    (this->*handler)(request, doc.as<JsonVariantConst>());
-  });
+  routes_.post("/api/rules", [this](HttpRequest& request, JsonVariantConst body) { postRules(request, body); });
+  routes_.post("/api/fire", [this](HttpRequest& request, JsonVariantConst body) { postFire(request, body); });
+  routes_.post("/api/network", [this](HttpRequest& request, JsonVariantConst body) { postNetwork(request, body); });
+  routes_.post("/api/auth", [this](HttpRequest& request, JsonVariantConst body) { postAuth(request, body); });
+  routes_.post("/api/options", [this](HttpRequest& request, JsonVariantConst body) { postOptions(request, body); });
+  routes_.post("/api/reboot", [this](HttpRequest& request, JsonVariantConst body) { postReboot(request, body); });
+  routes_.post("/api/backup", [this](HttpRequest& request, JsonVariantConst body) { postBackup(request, body); });
+  routes_.post("/api/factory-reset", [this](HttpRequest& request, JsonVariantConst body) { postFactoryReset(request, body); });
 }
 
 void RestApi::getState(HttpRequest& request) {
@@ -76,7 +44,7 @@ void RestApi::getRules(HttpRequest& request) {
   writeSourceView(doc.as<JsonObject>(), source);
   const ChannelBlock& block = channelsOf(source);
   JsonArray channels = doc["channels"].to<JsonArray>();
-  for (size_t i = 0; i < block.count; ++i) {
+  for (size_t i = 0; i < deps_.radios.ruleChannelCount(); ++i) {
     JsonObject channel = channels.add<JsonObject>();
     channel["bit"] = block.first + i;
     channel["name"] = channelName(block.first + i);
@@ -227,120 +195,6 @@ void RestApi::getFires(HttpRequest& request) {
   JsonDocument doc;
   writeFireHistory(doc.to<JsonObject>(), deps_.fireLog.history(), deps_.ruleEngine);
   request.sendJson(doc);
-}
-
-void RestApi::getConnection(HttpRequest& request) {
-  const IRadioSource& radio = deps_.radios.active();
-  InfoList info;
-  radio.describe(info);
-
-  JsonDocument doc;
-  doc["source"] = sourceKey(deps_.radios.activeId());
-  doc["name"] = radio.name();
-  doc["link"] = radioLinkName(radio.state().link);
-  doc["host"] = deps_.settings.flex.host;
-  doc["port"] = deps_.settings.flex.port;
-  JsonObject civ = doc["civ"].to<JsonObject>();
-  civ["rigAddress"] = deps_.settings.civ.rigAddress;
-  civ["controllerAddress"] = deps_.settings.civ.controllerAddress;
-  civ["baud"] = deps_.settings.civ.baud;
-  civ["pollMs"] = deps_.settings.civ.pollMs;
-  JsonArray items = doc["info"].to<JsonArray>();
-  for (const auto& entry : info) {
-    JsonArray pair = items.add<JsonArray>();
-    pair.add(entry.first);
-    pair.add(entry.second);
-  }
-  request.sendJson(doc);
-}
-
-void RestApi::postConnection(HttpRequest& request, JsonVariantConst body) {
-  SourceId source = deps_.radios.activeId();
-  if (!body["source"].isNull() && !parseSourceKey(body["source"].as<const char*>(), source)) {
-    request.sendError("Source must be \"flex\" or \"civ\"");
-    return;
-  }
-  String host = body["host"] | "";
-  host.trim();
-  const long port = body["port"] | 4992L;
-  String error;
-  if (!validateFlexEndpoint(host, port, error)) {
-    request.sendError(error.c_str());
-    return;
-  }
-  const CivSettings& current = deps_.settings.civ;
-  const long rigAddress = body["civ"]["rigAddress"] | static_cast<long>(current.rigAddress);
-  const long controllerAddress = body["civ"]["controllerAddress"] | static_cast<long>(current.controllerAddress);
-  const long baud = body["civ"]["baud"] | static_cast<long>(current.baud);
-  const long pollMs = body["civ"]["pollMs"] | static_cast<long>(current.pollMs);
-  if (!validateCiv(rigAddress, controllerAddress, baud, pollMs, error)) {
-    request.sendError(error.c_str());
-    return;
-  }
-
-  deps_.settings.flex.host = host;
-  deps_.settings.flex.port = static_cast<uint16_t>(port);
-  deps_.settings.civ.rigAddress = static_cast<uint8_t>(rigAddress);
-  deps_.settings.civ.controllerAddress = static_cast<uint8_t>(controllerAddress);
-  deps_.settings.civ.baud = static_cast<uint32_t>(baud);
-  deps_.settings.civ.pollMs = static_cast<uint16_t>(pollMs);
-  deps_.radioEndpoint.setEndpoint(host.c_str(), static_cast<uint16_t>(port));
-
-  if (source == deps_.radios.activeId()) {
-    deps_.saver.requestSettingsSave();
-    request.sendOk();
-    return;
-  }
-  // Rules address the channels of one source: a new source starts without rules.
-  BB_LOG("Source changed to %s: rules cleared, rebooting", sourceKey(source));
-  deps_.settings.source = source;
-  deps_.ruleEngine.setRules(RuleList(), millis());
-  deps_.saver.requestSettingsSave();
-  deps_.saver.requestRulesSave();
-  request.sendOk(true);
-  deps_.system.scheduleReboot(1500);
-}
-
-void RestApi::getBridge(HttpRequest& request) {
-  const BridgeSettings& settings = deps_.settings.bridge;
-  const CivBridge& bridge = deps_.bridge;
-  JsonDocument doc;
-  doc["enabled"] = settings.enabled;
-  doc["address"] = settings.address;
-  doc["baud"] = settings.baud;
-  doc["intervalS"] = settings.intervalS;
-  doc["running"] = bridge.running();
-  doc["reason"] = bridge.blockedReason();
-  doc["interface"] = bridge.portDescription();
-  doc["hasFrequency"] = bridge.rig().hasFrequency();
-  doc["frequencyHz"] = bridge.rig().frequencyHz();
-  const char* mode = bridge.rig().modeKnown() ? civ::modeName(bridge.rig().mode()) : nullptr;
-  doc["mode"] = mode != nullptr ? mode : "";
-  doc["framesSent"] = bridge.framesSent();
-  doc["pollsAnswered"] = bridge.pollsAnswered();
-  request.sendJson(doc);
-}
-
-void RestApi::postBridge(HttpRequest& request, JsonVariantConst body) {
-  if (!body["enabled"].is<bool>()) {
-    request.sendError("Expected \"enabled\": true or false");
-    return;
-  }
-  const long address = body["address"] | -1L;
-  const long baud = body["baud"] | -1L;
-  const long intervalS = body["intervalS"] | -1L;
-  String error;
-  if (!validateBridge(address, baud, intervalS, error)) {
-    request.sendError(error.c_str());
-    return;
-  }
-  BridgeSettings& settings = deps_.settings.bridge;
-  settings.enabled = body["enabled"].as<bool>();
-  settings.address = static_cast<uint8_t>(address);
-  settings.baud = static_cast<uint32_t>(baud);
-  settings.intervalS = static_cast<uint16_t>(intervalS);
-  deps_.saver.requestSettingsSave();
-  request.sendOk();
 }
 
 void RestApi::getSettings(HttpRequest& request) {

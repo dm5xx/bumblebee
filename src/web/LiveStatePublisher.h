@@ -10,12 +10,15 @@
 namespace bumblebxx {
 
 // Pushes the live state to WebSocket clients on /ws whenever it changes.
-// Skips a client whose send buffer is still full from the previous message.
+// Skips a client whose send buffer is still full from the previous message. While the heap is low
+// (IHealthStatus::shedding) it pushes at most once a second and accepts no new clients; the page then polls.
 class LiveStatePublisher {
  public:
   static constexpr size_t kMaxClients = 3;
 
-  LiveStatePublisher(mg_mgr& manager, const StateJsonBuilder& state, uint32_t intervalMs);
+  static constexpr uint32_t kSheddingIntervalMs = 1000;
+
+  LiveStatePublisher(mg_mgr& manager, const StateJsonBuilder& state, const IHealthStatus& health, uint32_t intervalMs);
 
   void begin(HttpServer& server);
   void loop();
@@ -27,6 +30,7 @@ class LiveStatePublisher {
 
   mg_mgr& manager_;
   const StateJsonBuilder& state_;
+  const IHealthStatus& health_;
   const uint32_t intervalMs_;
   std::string message_;
   std::string lastMessage_;

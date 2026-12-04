@@ -2,6 +2,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <string_view>
 
 namespace bumblebxx {
 
@@ -16,5 +17,7 @@ size_t bandCount();
 const Band& bandAt(size_t index);
 // Returns nullptr when hz is outside all bands.
 const Band* findBand(uint32_t hz);
+// Band by name ("20m", case-insensitive); nullptr when unknown.
+const Band* findBandByName(std::string_view name);
 
 }  // namespace bumblebxx
