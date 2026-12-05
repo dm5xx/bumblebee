@@ -31,10 +31,9 @@ void BridgeApi::getBridge(HttpRequest& request) {
   doc["running"] = bridge.running();
   doc["reason"] = bridge.blockedReason();
   doc["interface"] = bridge.portDescription();
-  doc["hasFrequency"] = bridge.rig().hasFrequency();
-  doc["frequencyHz"] = bridge.rig().frequencyHz();
-  const char* mode = bridge.rig().modeKnown() ? civ::modeName(bridge.rig().mode()) : nullptr;
-  doc["mode"] = mode != nullptr ? mode : "";
+  doc["hasFrequency"] = bridge.hasFrequency();
+  doc["frequencyHz"] = bridge.frequencyHz();
+  doc["mode"] = bridge.modeName();
   doc["framesSent"] = bridge.framesSent();
   doc["pollsAnswered"] = bridge.pollsAnswered();
   doc["urlCommand"] = bridge.commandActive();
@@ -85,10 +84,9 @@ void BridgeApi::getSerialBridge(HttpRequest& request) {
   doc["running"] = bridge.running();
   doc["reason"] = bridge.blockedReason();
   doc["interface"] = bridge.portDescription();
-  doc["hasFrequency"] = bridge.rig().hasFrequency();
-  doc["frequencyHz"] = bridge.rig().frequencyHz();
-  const char* mode = bridge.rig().modeKnown() ? cat::modeName(bridge.rig().model().modes, bridge.rig().modeCode()) : nullptr;
-  doc["mode"] = mode != nullptr ? mode : "";
+  doc["hasFrequency"] = bridge.hasFrequency();
+  doc["frequencyHz"] = bridge.frequencyHz();
+  doc["mode"] = bridge.modeName();
   doc["messagesSent"] = bridge.messagesSent();
   doc["pollsAnswered"] = bridge.pollsAnswered();
   doc["urlCommand"] = bridge.commandActive();
@@ -114,13 +112,14 @@ void BridgeApi::postSerialBridge(HttpRequest& request, JsonVariantConst body) {
     request.sendError(error.c_str());
     return;
   }
-  settings.enabled = body["enabled"].as<bool>();
+  const bool enabled = body["enabled"].as<bool>();
+  const bool enabledChanged = enabled != settings.enabled;
+  settings.enabled = enabled;
   settings.model = model->id;
   settings.baud = static_cast<uint32_t>(baud);
   settings.stopBits = static_cast<uint8_t>(stopBits);
   settings.intervalS = static_cast<uint16_t>(intervalS);
-  deps_.saver.requestSettingsSave();
-  request.sendOk();
+  saveAndAnswer(request, enabledChanged);
 }
 
 void BridgeApi::postBridge(HttpRequest& request, JsonVariantConst body) {
@@ -142,13 +141,23 @@ void BridgeApi::postBridge(HttpRequest& request, JsonVariantConst body) {
     return;
   }
   BridgeSettings& settings = deps_.settings.bridge;
-  settings.enabled = body["enabled"].as<bool>();
+  const bool enabled = body["enabled"].as<bool>();
+  const bool enabledChanged = enabled != settings.enabled;
+  settings.enabled = enabled;
   settings.model = model->id;
   settings.address = static_cast<uint8_t>(address);
   settings.baud = static_cast<uint32_t>(baud);
   settings.intervalS = static_cast<uint16_t>(intervalS);
+  saveAndAnswer(request, enabledChanged);
+}
+
+void BridgeApi::saveAndAnswer(HttpRequest& request, bool enabledChanged) {
   deps_.saver.requestSettingsSave();
-  request.sendOk();
+  request.sendOk(enabledChanged);
+  if (enabledChanged) {
+    BB_LOG("Bridge switched on/off: rebooting");
+    deps_.system.scheduleReboot(1500);
+  }
 }
 
 }  // namespace bumblebxx

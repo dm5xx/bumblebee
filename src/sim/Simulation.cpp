@@ -48,9 +48,9 @@ void Simulation::setEnabled(bool enabled) {
   catRig_.reset();
   catPa_.reset();
   mirrorToCat();
-  civ_.source.setPort(enabled ? static_cast<ICivPort*>(&rig_) : civ_.hardware);
+  if (civ_.source != nullptr) civ_.source->setPort(enabled ? static_cast<ICivPort*>(&rig_) : civ_.hardware);
   civ_.bridge.setPort(enabled ? static_cast<ICivPort*>(&pa_) : civ_.hardware);
-  cat_.source.setPort(enabled ? static_cast<ICatPort*>(&catRig_) : cat_.hardware);
+  if (cat_.source != nullptr) cat_.source->setPort(enabled ? static_cast<ICatPort*>(&catRig_) : cat_.hardware);
   cat_.bridge.setPort(enabled ? static_cast<ICatPort*>(&catPa_) : cat_.hardware);
   BB_LOG("Simulation %s", enabled ? "on" : "off");
 }

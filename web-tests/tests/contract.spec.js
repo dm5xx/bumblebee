@@ -161,6 +161,15 @@ test.describe('responses: mock vs firmware JSON', () => {
     expect(dev.respond('/api/rules', 'POST', { rules: [] }).json.reboot).toBe(false);
   });
 
+  test('bridges reboot when switched on or off, not on other changes', () => {
+    expect(fw.bridgeRebootsOnToggle).toBe(true);
+    const dev = fullDevice();
+    const civ = enabled => dev.respond('/api/bridge', 'POST', { enabled, model: 'generic', address: 0x94, baud: 19200, intervalS: 1 }).json.reboot;
+    const cat = enabled => dev.respond('/api/serial-bridge', 'POST', { enabled, model: 'ftdx10', baud: 9600, stopBits: 2, intervalS: 1 }).json.reboot;
+    expect([civ(false), civ(true), civ(true), civ(false)]).toEqual([false, true, false, true]);
+    expect([cat(false), cat(true), cat(true), cat(false)]).toEqual([false, true, false, true]);
+  });
+
   test('field types of the live state match what the page reads', () => {
     const s = get(fullDevice(), '/api/state');
     expect(typeof s.uptimeS).toBe('number');

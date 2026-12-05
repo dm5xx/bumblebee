@@ -42,6 +42,7 @@ void writeSystemInfo(JsonObject out, const HealthMonitor& health) {
   out["freeHeap"] = freeHeap;
   out["minFreeHeap"] = health.minFreeHeap();
   out["maxFreeBlock"] = largestBlock;
+  out["loopStackFree"] = health.loopStackFree();
   out["heapFragmentation"] = freeHeap == 0 ? 0 : 100 - largestBlock * 100 / freeHeap;
   JsonObject cpu = out["cpu"].to<JsonObject>();
   cpu["core0"] = health.cpu().loadPercent(0);

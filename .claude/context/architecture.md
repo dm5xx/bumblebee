@@ -36,6 +36,12 @@ CatBridge (app/, thin) -> core/CatBridgeEngine: same TX slice value -> CatRigEmu
 - `core/Channels.h`: `SourceId {Flex, Civ, Cat}` + `kChannelBlocks`: Flex = channels 0-3 (slices A-D), CI-V = 4-5
   ("Main", "Sub"), Serial CAT = 6-7 ("A", "B"; key "serial"). `RestartMemo::kMagic` changes with the channel count. `Rule::channelMask` (JSON key still `"sliceMask"`) addresses channels; `validateRules` allows only
   `RadioHub::ruleChannels()` (the active source's block). Blocks are persisted bit positions: append new sources.
+- Memory (user decision 2026-12-05): only the configured source exists. `app/ActiveSource` creates it once in
+  setup() on the heap (Flex ~1.5 KB line buffer, CI-V/CAT less) and is the Flex `INetworkEndpoint` (a new Flex address
+  only reaches a Flex source that exists). RadioHub gets just that one source. CivBridge/CatBridge are thin shells;
+  their engine is created in `begin()` only when enabled at boot and the port is not the source's, so switching a
+  bridge on or off (POST /api/bridge, /api/serial-bridge) saves and reboots (`reboot: true`; status "restart
+  pending" until then). Other bridge settings apply live. Static RAM 51432 -> 46464 bytes (2026-12-05).
 - One rule set. Switching the source (POST /api/connection with another `source`) clears the rules, saves and reboots.
   Backups carry `source`; restoring a backup of another source is refused (no `source` = flex).
 - UI wording per source comes from `writeSourceView()`: `channelWord` ("Slice"/"VFO"), `antennaMode` ("rxtx"/"single").
@@ -50,7 +56,13 @@ CatBridge (app/, thin) -> core/CatBridgeEngine: same TX slice value -> CatRigEmu
   It rebuilds its `RadioState` only after a frame, timeout or reset (`dirty_`), so idle `loop()` passes stay cheap.
   TX is always Main (split on Main/Sub rigs not handled; 1C 03 unused). Model facts: ~/knowledge/proto/civ.md.
 - CI-V hardware: none yet (`civHardware = nullptr` in main.cpp, link stays disconnected). Planned UART with
-  opto-coupler/level shifter on free WT32-ETH01 pins (UART0 = USB setup port); pins to be chosen from the datasheet.
+  opto-coupler/level shifter on free WT32-ETH01 pins (UART0 = USB setup port); pins to be chosen from the datasheet
+  (avoid IO12 = MTDI strapping, care with IO2/5/15; IO35/36/39 input only, external pull-up; pass RX/TX pins
+  explicitly: ~/knowledge/hw/esp32-soc.md, hw/wt32-eth01.md).
+- UART constraint for the CI-V/CAT ports: the core's UART ISR is not in IRAM (`CONFIG_UART_ISR_IN_IRAM` unset in
+  core 2.0.17), so during every flash write/erase (settings/rules save, OTA chunks) only the 128-byte hardware FIFO
+  buffers (~67 ms at 19200 baud, ~11 ms at 115200). Frames can be lost during an OTA update; size RX buffers
+  (`setRxBufferSize` before `begin`) for the longest loop pass (~200 ms while LittleFS writes).
 - Serial CAT (step 3, roadmap.md; phases 1-2 done = core + source "serial"): `core/CatModels` (16 Kenwood/Elecraft/Yaesu
   profiles: dialect KenwoodIf | Ts990 | Yaesu, mode table, antenna query, serial defaults), `core/CatProtocol` (';'
   message parser, mode tables, frequency format), `core/CatRigClient` (round-robin polling + optional auto information,
@@ -95,6 +107,10 @@ USB side: `SerialConfigService` (line-based JSON at 115200 baud) for `tools/seri
 
 ## Runtime model
 
+- Loop watchdog: `enableLoopWDT()` at the end of setup(); the task WDT (5 s, panic -> reset) would otherwise only
+  watch CPU0's idle task, while loop() runs on CPU1. A reset by it before FirmwareValidation confirms a new image
+  rolls the update back. The lowest free loop-task stack (`HealthMonitor::loopStackFree`, of 8192 B) is in the
+  60 s status log and in GET /api/settings (`loopStackFree`, Settings > Device "Loop stack").
 - Single-threaded: everything runs from `loop()` in main.cpp (order matters little, each part is non-blocking).
   No own RTOS tasks. One shared Mongoose manager (`NetworkServices::manager()`) serves HTTP server, WebSocket,
   Flex TCP connection and URL calls. Never block in a handler.

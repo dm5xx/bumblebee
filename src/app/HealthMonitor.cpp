@@ -28,6 +28,7 @@ const char* resetReasonText(esp_reset_reason_t reason) {
 
 void HealthMonitor::begin(bool lowMemoryRestart) {
   lowMemoryRestart_ = lowMemoryRestart;
+  loopTask_ = xTaskGetCurrentTaskHandle();
   resetReason_ = lowMemoryRestart ? "low memory (planned restart)" : resetReasonText(esp_reset_reason());
   BB_LOG("Reset reason: %s, free heap %u", resetReason_.c_str(), ESP.getFreeHeap());
   cpu_.begin();

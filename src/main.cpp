@@ -1,6 +1,7 @@
 #include <Arduino.h>
 #include <LittleFS.h>
 
+#include "app/ActiveSource.h"
 #include "app/CatBridge.h"
 #include "app/CivBridge.h"
 #include "app/HealthMonitor.h"
@@ -17,9 +18,6 @@
 #include "net/EthernetManager.h"
 #include "net/HttpUrlTrigger.h"
 #include "net/NetworkServices.h"
-#include "radio/CatRadioSource.h"
-#include "radio/CivRadioSource.h"
-#include "radio/FlexRadioSource.h"
 #include "serial/SerialConfigService.h"
 #if BUMBLEBXX_SIMULATION
 #include "sim/Simulation.h"
@@ -55,9 +53,8 @@ HttpUrlTrigger urlTrigger(ethernet, networkServices.manager(), kHttpTimeoutMs);
 RuleEngine ruleEngine(urlTrigger, kRuleDebounceMs);
 PersistenceService persistence(settings, settingsRepository, ruleEngine, ruleRepository, systemControl);
 
-FlexRadioSource flexRadio(ethernet, networkServices.manager());
-CivRadioSource civRadio(settings.civ);
-CatRadioSource catRadio(settings.cat);
+// Only the source the settings select is created (in setup()); the bridges create their engines only when enabled.
+ActiveSource activeSource(settings, ethernet, networkServices.manager());
 RadioHub radios(ruleEngine);
 CivBridge civBridge(radios, settings.bridge);
 CatBridge catBridge(radios, settings.serialBridge);
@@ -77,20 +74,20 @@ ICivPort* const civHardware = nullptr;
 // The serial CAT UART (RS-232 via TTL converter, TX/RX only): none until its pins are chosen.
 ICatPort* const catHardware = nullptr;
 
-SerialConfigService serialConfig(Serial, settings, persistence, ethernet, flexRadio, systemControl);
+SerialConfigService serialConfig(Serial, settings, persistence, ethernet, activeSource, systemControl);
 
 HttpServer httpServer(settings, networkServices.manager(), health);
 StateJsonBuilder stateJson(radios, ruleEngine, urlTrigger, ethernet, health);
-RestApi restApi(httpServer, RestApiDependencies{settings, persistence, ruleEngine, radios, flexRadio, urlTrigger,
+RestApi restApi(httpServer, RestApiDependencies{settings, persistence, ruleEngine, radios, activeSource, urlTrigger,
                                                 urlTrigger, ethernet, stateJson, health, systemControl});
-ConnectionApi connectionApi(httpServer, ConnectionApiDependencies{settings, persistence, ruleEngine, radios, flexRadio,
+ConnectionApi connectionApi(httpServer, ConnectionApiDependencies{settings, persistence, ruleEngine, radios, activeSource,
                                                                   systemControl});
-BridgeApi bridgeApi(httpServer, BridgeApiDependencies{settings, persistence, civBridge, catBridge});
+BridgeApi bridgeApi(httpServer, BridgeApiDependencies{settings, persistence, civBridge, catBridge, systemControl});
 FirmwareUpdateApi firmwareUpdateApi(httpServer, firmwareUpload, firmwareValidation, systemControl);
 LiveStatePublisher livePublisher(networkServices.manager(), stateJson, health, kLiveUpdateIntervalMs);
 
 #if BUMBLEBXX_SIMULATION
-Simulation simulation(settings, {civRadio, civBridge, civHardware}, {catRadio, catBridge, catHardware});
+Simulation simulation(settings, {nullptr, civBridge, civHardware}, {nullptr, catBridge, catHardware});
 SimulationApi simulationApi(httpServer, simulation, health);
 #endif
 
@@ -100,18 +97,23 @@ void logDiagnostics() {
   if (now - lastMs < kDiagnosticsIntervalMs) return;
   lastMs = now;
 
+  // Byte/line counters exist only for the Flex source.
+  const FlexRadioSource* flex = activeSource.flex();
   static uint32_t lastRadioBytes = 0, lastRadioLines = 0;
-  const uint32_t radioBytes = flexRadio.receivedBytes() - lastRadioBytes;
-  const uint32_t radioLines = flexRadio.receivedLines() - lastRadioLines;
-  lastRadioBytes = flexRadio.receivedBytes();
-  lastRadioLines = flexRadio.receivedLines();
+  const uint32_t totalBytes = flex != nullptr ? flex->receivedBytes() : 0;
+  const uint32_t totalLines = flex != nullptr ? flex->receivedLines() : 0;
+  const uint32_t radioBytes = totalBytes - lastRadioBytes;
+  const uint32_t radioLines = totalLines - lastRadioLines;
+  lastRadioBytes = totalBytes;
+  lastRadioLines = totalLines;
 
   const CpuMonitor::Report cpu = health.cpu().takeReport();
-  BB_LOG("Status: network %s %s | heap free %u, largest block %u, min %u | http %d, ws %u | radio %s, rx %lu B / %lu lines"
+  BB_LOG("Status: network %s %s | heap free %u, largest block %u, min %u, loop stack free %u | http %d, ws %u"
+         " | radio %s, rx %lu B / %lu lines"
          " | cpu core0 %u%% (peak %u%%), core1 %u%% (peak %u%%), loop max %lu ms, %lu loops/s",
          networkStateName(ethernet.state()), ethernet.ipAddress().c_str(), ESP.getFreeHeap(), ESP.getMaxAllocHeap(),
-         health.minFreeHeap(), httpServer.openConnections(), static_cast<unsigned>(livePublisher.clientCount()),
-         radioLinkName(flexRadio.state().link), static_cast<unsigned long>(radioBytes),
+         health.minFreeHeap(), static_cast<unsigned>(health.loopStackFree()), httpServer.openConnections(),
+         static_cast<unsigned>(livePublisher.clientCount()), radioLinkName(radios.active().state().link), static_cast<unsigned long>(radioBytes),
          static_cast<unsigned long>(radioLines), cpu.averagePercent[0], cpu.peakPercent[0], cpu.averagePercent[1],
          cpu.peakPercent[1], static_cast<unsigned long>(cpu.maxPassUs / 1000), static_cast<unsigned long>(cpu.passesPerS));
 }
@@ -142,18 +144,20 @@ void setup() {
   networkServices.begin();
   ethernet.begin();
 
-  flexRadio.setEndpoint(settings.flex.host.c_str(), settings.flex.port);
-  civRadio.setPort(civHardware);
-  civBridge.setPort(civHardware);
-  catRadio.setPort(catHardware);
-  // Same serial port: the bridge stays blocked while serial CAT is the source.
-  catBridge.setPort(catHardware);
-  radios.add(SourceId::Flex, flexRadio);
-  radios.add(SourceId::Civ, civRadio);
-  radios.add(SourceId::Cat, catRadio);
+  // Only the selected source exists; switching it reboots (ConnectionApi).
+  radios.add(settings.source, activeSource.create(settings.source, civHardware, catHardware));
   radios.setActive(settings.source);
   BB_LOG("Source: %s", radios.active().name());
   radios.begin();
+  civBridge.setPort(civHardware);
+  // Same serial port: the bridge stays blocked while serial CAT is the source.
+  catBridge.setPort(catHardware);
+  // After setActive(): a bridge creates its engine only when enabled and its port is not the source's.
+  civBridge.begin();
+  catBridge.begin();
+#if BUMBLEBXX_SIMULATION
+  simulation.setSources(activeSource.civ(), activeSource.cat());
+#endif
 
   restApi.begin();
   connectionApi.begin();
@@ -165,6 +169,9 @@ void setup() {
 #endif
   livePublisher.begin(httpServer);
   httpServer.begin();
+  // The task watchdog (5 s, panic = restart) checks only CPU0's idle task by default; loop() runs on CPU1, so a hung
+  // loop would go unnoticed. The core feeds it after every loop() pass (longest measured pass ~200 ms, flash writes).
+  enableLoopWDT();
 }
 
 void loop() {

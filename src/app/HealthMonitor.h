@@ -15,7 +15,8 @@ class HealthMonitor : public IHealthStatus {
   HealthMonitor(ISystemControl& system, const IQuietCheck& quiet, IRestartHook& restartHook)
       : system_(system), quiet_(quiet), restartHook_(restartHook) {}
 
-  // lowMemoryRestart: this boot follows the planned low-memory restart (app/LowMemoryRestart).
+  // In setup() (it runs in the Arduino loop task, whose stack it then watches). lowMemoryRestart: this boot follows
+  // the planned low-memory restart (app/LowMemoryRestart).
   void begin(bool lowMemoryRestart);
   void loop();
 
@@ -26,6 +27,8 @@ class HealthMonitor : public IHealthStatus {
   bool lowMemoryRestart() const override { return lowMemoryRestart_; }
 
   uint32_t minFreeHeap() const { return ESP.getMinFreeHeap(); }
+  // Lowest free stack of the loop task since boot, in bytes (8192 in total; everything runs there).
+  uint32_t loopStackFree() const { return loopTask_ != nullptr ? uxTaskGetStackHighWaterMark(loopTask_) : 0; }
   const String& resetReason() const { return resetReason_; }
   CpuMonitor& cpu() { return cpu_; }
   const CpuMonitor& cpu() const { return cpu_; }
@@ -39,6 +42,7 @@ class HealthMonitor : public IHealthStatus {
   uint32_t lastCheckMs_ = 0;
   bool lowMemoryRestart_ = false;
   String resetReason_;
+  TaskHandle_t loopTask_ = nullptr;
 };
 
 }  // namespace bumblebxx

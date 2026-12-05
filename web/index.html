@@ -954,6 +954,8 @@ action('saveConn', async () => {
 setInterval(() => { if (tab === 'connect' && !document.hidden) loadConn(false); }, 5000);
 
 /* bridge mode */
+// Switching a bridge on or off reboots: the firmware creates a bridge only at boot, when it is on (memory).
+const REBOOT_BRIDGE = 'Saved. Bumblebxx reboots to switch the bridge on or off.';
 async function loadBridge(form) {
   showBridgeUrl();
   try {
@@ -982,9 +984,9 @@ async function loadSerialBridge(form) {
 }
 action('saveSb', async () => {
   try {
-    await api('/api/serial-bridge', {enabled: $('sbEn').checked, model: $('sbModel').value, baud: Number($('sbBaud').value), stopBits: Number($('sbStop').value), intervalS: Number($('sbInt').value)});
-    msg('sbMsg', 'Saved', 'ok');
-    loadSerialBridge(false);
+    const r = await api('/api/serial-bridge', {enabled: $('sbEn').checked, model: $('sbModel').value, baud: Number($('sbBaud').value), stopBits: Number($('sbStop').value), intervalS: Number($('sbInt').value)});
+    msg('sbMsg', r.reboot ? REBOOT_BRIDGE : 'Saved', 'ok');
+    if (!r.reboot) loadSerialBridge(false);
   } catch (e) { msg('sbMsg', e.message, 'err'); }
 });
 // URL command: GET /api/bridge/set (no login), see the firmware's RestApi::getBridgeSet.
@@ -1014,9 +1016,9 @@ action('saveBridge', async () => {
   const address = civAddress('brAddr');
   if (address === null) return msg('bridgeMsg', 'CI-V address must be 01-EF (hex)', 'err');
   try {
-    await api('/api/bridge', {enabled: $('brEn').checked, model: $('brModel').value, address, baud: Number($('brBaud').value), intervalS: Number($('brInt').value)});
-    msg('bridgeMsg', 'Saved', 'ok');
-    loadBridge(false);
+    const r = await api('/api/bridge', {enabled: $('brEn').checked, model: $('brModel').value, address, baud: Number($('brBaud').value), intervalS: Number($('brInt').value)});
+    msg('bridgeMsg', r.reboot ? REBOOT_BRIDGE : 'Saved', 'ok');
+    if (!r.reboot) loadBridge(false);
   } catch (e) { msg('bridgeMsg', e.message, 'err'); }
 });
 //sim:begin
@@ -1101,6 +1103,7 @@ async function loadSettings() {
       ['Address mode', c.dhcp ? 'DHCP' : 'static'], ['IP address', d.ip || '-'], ['DNS server', d.dnsServer || '-'], ['MAC address', d.mac || '-'],
       ['Uptime', Math.floor(s.uptimeS / 3600) + ' h ' + Math.floor(s.uptimeS % 3600 / 60) + ' min'],
       ['Free heap', s.freeHeap + ' bytes (min ' + s.minFreeHeap + ', largest block ' + s.maxFreeBlock + ', fragmentation ' + s.heapFragmentation + ' %)'],
+      ['Loop stack', s.loopStackFree + ' of 8192 bytes free at the lowest'],
       ...s.cpu ? [['CPU load', 'core 0: ' + s.cpu.core0 + ' %, core 1: ' + s.cpu.core1 + ' % (last second); longest loop pass ' + s.cpu.maxLoopMs + ' ms (last 1-2 min)']] : [],
       ['Last reset', s.resetReason]]);
     $('dhcp').checked = c.dhcp;

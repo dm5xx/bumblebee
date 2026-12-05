@@ -275,8 +275,25 @@ test.describe('bridge mode card', () => {
     await page.locator('#brBaud').selectOption('9600');
     await page.locator('#brInt').fill('5');
     await page.locator('#saveBridge').click();
-    await expect(page.locator('#bridgeMsg')).toHaveText('Saved');
+    // Switching the bridge on reboots: the firmware creates the bridge only at boot.
+    await expect(page.locator('#bridgeMsg')).toHaveText('Saved. Bumblebxx reboots to switch the bridge on or off.');
     expect(dev.lastBody('/api/bridge')).toEqual({ enabled: true, model: 'generic', address: 0x98, baud: 9600, intervalS: 5 });
+    expect(dev.callsTo('/api/bridge', 'GET')).toHaveLength(1);
+  });
+
+  test('saves without reboot while on/off stays the same, reboots when switched off', async ({ app, dev }) => {
+    const { page } = app;
+    dev.bridge.enabled = true;
+    await openTab(page, 'connect');
+    await expect(page.locator('#brEn')).toBeChecked();
+    await page.locator('#brInt').fill('7');
+    await page.locator('#saveBridge').click();
+    await expect(page.locator('#bridgeMsg')).toHaveText('Saved');
+    expect(dev.lastBody('/api/bridge').intervalS).toBe(7);
+    await page.locator('#brEn').uncheck();
+    await page.locator('#saveBridge').click();
+    await expect(page.locator('#bridgeMsg')).toHaveText('Saved. Bumblebxx reboots to switch the bridge on or off.');
+    expect(dev.bridge.enabled).toBe(false);
   });
 
   test('shows what the bridge sends while it runs', async ({ app, dev }) => {

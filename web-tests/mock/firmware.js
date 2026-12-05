@@ -262,6 +262,9 @@ module.exports = {
 
   serialCommands: [...serialSvc.matchAll(/strcmp\(command, "(\w+)"\)/g)].map(m => m[1]).sort(),
   // sendOk("setNetwork", true) -> {setNetwork: true}
+  // POST /api/bridge and /api/serial-bridge reboot exactly when "enabled" changes (web/BridgeApi.cpp saveAndAnswer).
+  bridgeRebootsOnToggle: /const bool enabledChanged = enabled != settings\.enabled;[\s\S]*const bool enabledChanged = enabled != settings\.enabled;/.test(restApi)
+    && /request\.sendOk\(enabledChanged\)/.test(restApi),
   serialReboots: Object.fromEntries([...serialSvc.matchAll(/sendOk\("(\w+)",\s*(true|false)\)/g)].map(m => [m[1], m[2] === 'true'])),
   // What the backup endpoint insists on when restoring.
   backup: {

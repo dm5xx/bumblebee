@@ -5,18 +5,22 @@ Types and public methods per header, line counts, constants and UI functions. Op
 
 ### src/
 
-- main.cpp (189)
+- main.cpp (196)
 
 ### src/app/
 
-- CatBridge.cpp (28)
-- **CatBridge.h (44)**
+- ActiveSource.cpp (31)
+- **ActiveSource.h (47)**
+  - **ActiveSource** - Owns the one radio source the settings select. Only that source is created (once, in setup()); the others never take RAM. Switching the source goes through a reboot (ConnectionApi), so it is never ...  
+    `settings_, create, setEndpoint, flex, civ, cat`
+- CatBridge.cpp (48)
+- **CatBridge.h (54)**
   - **CatBridge** - Serial bridge: sends the frequency and mode of the active source's TX slice over serial CAT as a Kenwood, Elecraft or Yaesu rig (settings.model) would (core/CatBridgeEngine: FA + mode on every chan...  
-    `CatBridge, setPort, loop, blockedReason, running, rig, portDescription, messagesSent, pollsAnswered, command, commandActive`
-- CivBridge.cpp (28)
-- **CivBridge.h (45)**
+    `CatBridge, begin, setPort, loop, blockedReason, running, portDescription, hasFrequency, frequencyHz, modeName, messagesSent, pollsAnswered, command, commandActive`
+- CivBridge.cpp (48)
+- **CivBridge.h (55)**
   - **CivBridge** - Bridge mode: sends the frequency and mode of the active source's TX slice over CI-V as an Icom rig would (core/CivBridgeEngine: transceive messages on change and every intervalS, answers frequency/...  
-    `CivBridge, setPort, loop, blockedReason, running, rig, portDescription, framesSent, pollsAnswered, command, commandActive`
+    `CivBridge, begin, setPort, loop, blockedReason, running, portDescription, hasFrequency, frequencyHz, modeName, framesSent, pollsAnswered, command, commandActive`
 - CpuMonitor.cpp (91)
 - **CpuMonitor.h (50)**
   - **CpuMonitor** - Estimates the load of both cores from the time their FreeRTOS idle tasks get to run (the framework is built without run-time stats), and the longest pass through loop().  
@@ -28,10 +32,10 @@ Types and public methods per header, line counts, constants and UI functions. Op
 - **FirmwareValidation.h (36)**
   - **FirmwareValidation** - Rollback after a web update (user decision 2026-12-04): a new firmware starts as "pending verify" and counts as good once it has run kValidAfterMs with Ethernet connected and the web server listeni...  
     `FirmwareValidation, begin, loop, pendingVerify, rolledBack, partition`
-- HealthMonitor.cpp (64)
-- **HealthMonitor.h (44)**
+- HealthMonitor.cpp (65)
+- **HealthMonitor.h (48)**
   - **HealthMonitor** - Watches the heap (core/HeapGuard): sheds web load when it runs low and restarts at a quiet moment when it stays critical. Also measures the CPU load and knows why the chip last reset.  
-    `system_, begin, loop, simulateCriticalHeap, shedding, lowMemoryRestart, minFreeHeap, resetReason, cpu`
+    `system_, begin, loop, simulateCriticalHeap, shedding, lowMemoryRestart, minFreeHeap, loopStackFree, resetReason, cpu`
 - LowMemoryRestart.cpp (69)
 - **LowMemoryRestart.h (32)**
   - **LowMemoryRestart** - Hands the active rules across the planned low-memory restart in RTC memory (kept over a software reset, ESP-IDF RTC_NOINIT_ATTR), so the user notices as little as possible: after the restart the sa...  
@@ -308,7 +312,7 @@ Types and public methods per header, line counts, constants and UI functions. Op
   - **CivByteQueue** - Fixed-size byte FIFO for the simulated CI-V bus; drops bytes when full, like an overrun UART.  
     `clear`
 - Simulation.cpp (173)
-- **Simulation.h (77)**
+- **Simulation.h (84)**
   - **ScenarioInfo**
   - **SimPorts**
   - **Simulation** - Switches both ports (CI-V: source + bridge, serial CAT: source + bridge) between their hardware and the simulated rigs/PAs, and runs a scenario that changes the rig. The scenario drives the Icom ri...  
@@ -340,8 +344,8 @@ Types and public methods per header, line counts, constants and UI functions. Op
 
 ### src/web/
 
-- BridgeApi.cpp (154)
-- **BridgeApi.h (39)**
+- BridgeApi.cpp (163)
+- **BridgeApi.h (44)**
   - **BridgeApiDependencies**
   - **BridgeApi** - Bridge settings and status: GET/POST /api/bridge (CI-V), GET/POST /api/serial-bridge, and the URL command GET /api/bridge/set (no login) for every running bridge.  
     `BridgeApi, begin`
@@ -373,7 +377,7 @@ Types and public methods per header, line counts, constants and UI functions. Op
   - **RestApiDependencies**
   - **RestApi** - JSON endpoints under /api used by the web UI: state, rules, fires, backup, device settings. The connection (web/ConnectionApi) and the bridges (web/BridgeApi) have their own classes.  
     `RestApi, begin`
-- StateJson.cpp (149)
+- StateJson.cpp (150)
 - **StateJson.h (53)**
   - **StateJsonBuilder** - Live state shown in the web UI: radio (the active source), band, active rule, last fired URL. fireSeq changes with every rule call; the UI then fetches /api/fires.  
     `radios_, write`
@@ -399,7 +403,7 @@ Types and public methods per header, line counts, constants and UI functions. Op
 
 ### web/
 
-- **index.html (1258)**
+- **index.html (1261)**
   JS: `el, wordLow, firstMask, fmt, fmtShort, parse, bandFor, msg, setLink, api, fill, action, sliceCard, applySlices, ruleText, bootStart, showMemRestart, applyState, loadFires, ago, fireResult, showFires, showInfo, startPoll, socket, bandSelect, antennaSelect, chNames, urlOk, phFind, expand, expanded, phUses, checkPlaceholders, renamePlaceholder, renderPlaceholders, showPlaceholderChecks, checkRules, showChecks, render, markDirty, loadRules, rulesOut, placeholdersOut, saveRules, fire, freeBand, bandRule, setRules, stamp, rulesetError, hex, civAddress, civModelOf, civCaps, fillCivModels, catModelOf, catCaps, catHint, fillCatBauds, fillCatModels, showCatModel, sbHint, syncSource, loadConn, loadBridge, loadSerialBridge, bridgeQuery, showBridgeUrl, loadSim, simPost, simPlaceholder, prefillSimBase, loadSettings, syncDhcp, post, pause, fwSplit, fwText, fwSync, fwInfoOf, loadUpdate, fwUpload, fwWait`
 
 ### Constants

@@ -131,7 +131,7 @@ function makeDevice(options = {}) {
       netConfig: { dhcp: true, ip: '', subnet: '', gateway: '', dns: '' },
       hotSwitchProtect: true, authUser: 'admin',
       system: {
-        uptimeS: 3700, freeHeap: 150000, minFreeHeap: 120000, maxFreeBlock: 90000, heapFragmentation: 40,
+        uptimeS: 3700, freeHeap: 150000, minFreeHeap: 120000, maxFreeBlock: 90000, loopStackFree: 5200, heapFragmentation: 40,
         cpu: { core0: 12, core1: 3, maxLoopMs: 7 }, resetReason: 'power on',
       },
     },
@@ -230,9 +230,11 @@ function makeDevice(options = {}) {
       if (!(body.intervalS >= 1 && body.intervalS <= 60)) return fail('Repeat interval must be 1-60 s');
       const model = body.model === undefined ? dev.bridge.model : body.model;
       if (!fw.civModels.some(m => m.key === model)) return fail('Unknown rig model');
+      // Firmware (web/BridgeApi.cpp): switching the bridge on or off saves and reboots (engine created at boot only).
+      const reboot = body.enabled !== dev.bridge.enabled;
       Object.assign(dev.bridge, { enabled: body.enabled, model, address: body.address, baud: body.baud, intervalS: body.intervalS });
       dev.bridge.reason = !body.enabled ? 'off' : dev.source === 'civ' ? 'not available while CI-V is the source' : dev.bridge.reason;
-      return ok();
+      return ok(reboot);
     },
     'GET /api/serial-bridge': () => ({ ...dev.serialBridge }),
     'POST /api/serial-bridge': body => {
@@ -243,9 +245,10 @@ function makeDevice(options = {}) {
       if (body.baud > model.maxBaud) return fail(model.name + ' supports up to ' + model.maxBaud + ' baud');
       if (body.stopBits !== 1 && body.stopBits !== 2) return fail('Stop bits must be 1 or 2');
       if (!(body.intervalS >= 1 && body.intervalS <= 60)) return fail('Repeat interval must be 1-60 s');
+      const reboot = body.enabled !== dev.serialBridge.enabled;
       Object.assign(dev.serialBridge, { enabled: body.enabled, model: model.key, baud: body.baud, stopBits: body.stopBits, intervalS: body.intervalS });
       dev.serialBridge.reason = !body.enabled ? 'off' : dev.source === 'serial' ? 'not available while serial CAT is the source' : dev.serialBridge.reason;
-      return ok();
+      return ok(reboot);
     },
     // URL command for both bridges, as core/BridgeCommand.cpp parses it (no login on the device).
     'GET /api/bridge/set': q => {
