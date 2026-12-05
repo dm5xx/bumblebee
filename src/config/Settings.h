@@ -72,6 +72,21 @@ struct SerialBridgeSettings {
   uint16_t intervalS = 1;
 };
 
+// UDP status beacon (net/UdpBeacon): JSON with frequency, mode and source tag of every open slice, sent to
+// address:port when the status changed and stayed unchanged for cooldownS, else every heartbeatS. Off by default.
+struct BeaconSettings {
+  bool enabled = false;
+  String address = "255.255.255.255";
+  uint16_t port = 14555;
+  uint16_t cooldownS = 2;
+  uint16_t heartbeatS = 60;
+  // Optional fields (core/BeaconFields).
+  bool band = false;
+  bool antennas = false;
+  bool tx = false;
+  bool pttIsChange = false;
+};
+
 struct Settings {
   String hostname = "bumblebxx";
   NetworkSettings network;
@@ -83,6 +98,7 @@ struct Settings {
   CatSettings cat;
   BridgeSettings bridge;
   SerialBridgeSettings serialBridge;
+  BeaconSettings beacon;
   // Shows the PTT state and holds back rules while transmitting.
   bool hotSwitchProtect = true;
 };

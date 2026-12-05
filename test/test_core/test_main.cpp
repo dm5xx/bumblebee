@@ -28,6 +28,7 @@
 #include "core/FixedString.h"
 #include "core/FrequencyFormat.h"
 #include "core/HttpUrl.h"
+#include "core/UdpBeacon.h"
 #include "core/RuleEngine.h"
 #include "core/RuleValidator.h"
 #include "core/SwitchSequencer.h"
@@ -1739,6 +1740,113 @@ void test_cat_bridge_engine() {
   TEST_ASSERT_FALSE(engine.rig().hasFrequency());
 }
 
+// ---- UDP beacon (core/UdpBeacon) ----
+static RadioState beaconState() {
+  RadioState state;
+  state.link = RadioLink::Connected;
+  state.slices[0].open = true;
+  state.slices[0].letter = 'A';
+  state.slices[0].hasFrequency = true;
+  state.slices[0].frequencyHz = 14074000;
+  state.slices[0].mode = "USB";
+  state.slices[0].rxAntenna = "ANT1";
+  state.slices[0].txAntenna = "ANT1";
+  return state;
+}
+
+void test_beacon_fingerprint() {
+  BeaconFields base;
+  const RadioState state = beaconState();
+  const uint32_t fp = beaconFingerprint(state, 4, base, "flex118");
+  RadioState other = state;
+  other.slices[0].frequencyHz = 14075000;
+  TEST_ASSERT_NOT_EQUAL(fp, beaconFingerprint(other, 4, base, "flex118"));
+  other = state;
+  other.slices[0].mode = "CW";
+  TEST_ASSERT_NOT_EQUAL(fp, beaconFingerprint(other, 4, base, "flex118"));
+  TEST_ASSERT_NOT_EQUAL(fp, beaconFingerprint(state, 4, base, "flex119"));
+  // Fields that are not selected do not count.
+  other = state;
+  other.slices[0].rxAntenna = "ANT2";
+  other.slices[0].tx = true;
+  other.transmitting = true;
+  TEST_ASSERT_EQUAL_UINT32(fp, beaconFingerprint(other, 4, base, "flex118"));
+  BeaconFields antennas;
+  antennas.antennas = true;
+  TEST_ASSERT_NOT_EQUAL(beaconFingerprint(state, 4, antennas, "flex118"), beaconFingerprint(other, 4, antennas, "flex118"));
+  // tx counts with fields.tx, PTT only with pttIsChange.
+  BeaconFields tx;
+  tx.tx = true;
+  RadioState ptt = state;
+  ptt.transmitting = true;
+  TEST_ASSERT_EQUAL_UINT32(beaconFingerprint(state, 4, tx, "flex118"), beaconFingerprint(ptt, 4, tx, "flex118"));
+  BeaconFields pttChange;
+  pttChange.pttIsChange = true;
+  TEST_ASSERT_NOT_EQUAL(beaconFingerprint(state, 4, pttChange, "flex118"), beaconFingerprint(ptt, 4, pttChange, "flex118"));
+  // Slices beyond the source's block and slices of a disconnected radio do not count.
+  other = state;
+  other.slices[1] = state.slices[0];
+  TEST_ASSERT_EQUAL_UINT32(beaconFingerprint(state, 1, base, "x"), beaconFingerprint(other, 1, base, "x"));
+  other = state;
+  other.link = RadioLink::Disconnected;
+  TEST_ASSERT_EQUAL_UINT32(beaconFingerprint(RadioState(), 4, base, "x"), beaconFingerprint(other, 4, base, "x"));
+}
+
+void test_beacon_source_tag() {
+  TEST_ASSERT_EQUAL_STRING("flex118", beaconSourceTag(SourceId::Flex, 118).c_str());
+  TEST_ASSERT_EQUAL_STRING("civ159", beaconSourceTag(SourceId::Civ, 159).c_str());
+  TEST_ASSERT_EQUAL_STRING("ser159", beaconSourceTag(SourceId::Cat, 159).c_str());
+  TEST_ASSERT_EQUAL_STRING("flex", beaconSourceTag(SourceId::Flex, 0).c_str());
+  TEST_ASSERT_EQUAL_UINT8(118, lastIpv4Octet("192.168.0.118"));
+  TEST_ASSERT_EQUAL_UINT8(0, lastIpv4Octet(""));
+  TEST_ASSERT_EQUAL_UINT8(0, lastIpv4Octet("radio.local"));
+  TEST_ASSERT_EQUAL_UINT8(0, lastIpv4Octet("192.168.0.300"));
+  TEST_ASSERT_EQUAL_UINT8(0, lastIpv4Octet("192.168.0.1x"));
+  TEST_ASSERT_EQUAL_UINT8(0, lastIpv4Octet(nullptr));
+  TEST_ASSERT_EQUAL_UINT8(1, lastIpv4Octet("10.0.0.1"));
+  TEST_ASSERT_EQUAL_UINT8(255, lastIpv4Octet("255.255.255.255"));
+  TEST_ASSERT_EQUAL_UINT8(0, lastIpv4Octet("1.2.3"));
+  TEST_ASSERT_EQUAL_UINT8(0, lastIpv4Octet("1.2.3.4.5"));
+  TEST_ASSERT_EQUAL_UINT8(0, lastIpv4Octet("1..3.4"));
+  TEST_ASSERT_EQUAL_UINT8(0, lastIpv4Octet("1.2.3.0004"));
+}
+
+void test_beacon_scheduler() {
+  BeaconScheduler s;
+  const uint32_t cool = 2000, beat = 60000;
+  TEST_ASSERT_FALSE(s.due(false, 1, 0, cool, beat));
+  // Switching on counts as a change: sent after the cool-down.
+  TEST_ASSERT_FALSE(s.due(true, 1, 1000, cool, beat));
+  TEST_ASSERT_FALSE(s.due(true, 1, 2999, cool, beat));
+  TEST_ASSERT_TRUE(s.due(true, 1, 3000, cool, beat));
+  s.sent(1, 3000);
+  TEST_ASSERT_FALSE(s.due(true, 1, 3001, cool, beat));
+  // Every change restarts the wait (turning the VFO).
+  TEST_ASSERT_FALSE(s.due(true, 2, 10000, cool, beat));
+  TEST_ASSERT_FALSE(s.due(true, 3, 11500, cool, beat));
+  TEST_ASSERT_FALSE(s.due(true, 3, 13499, cool, beat));
+  TEST_ASSERT_TRUE(s.due(true, 3, 13500, cool, beat));
+  // Not marked as sent (send failed): still due.
+  TEST_ASSERT_TRUE(s.due(true, 3, 13600, cool, beat));
+  s.sent(3, 13600);
+  // Back to the sent value within the cool-down: nothing to send.
+  TEST_ASSERT_FALSE(s.due(true, 4, 20000, cool, beat));
+  TEST_ASSERT_FALSE(s.due(true, 3, 21000, cool, beat));
+  TEST_ASSERT_FALSE(s.due(true, 3, 30000, cool, beat));
+  // Heartbeat: heartbeatMs after the last packet without a change.
+  TEST_ASSERT_FALSE(s.due(true, 3, 73599, cool, beat));
+  TEST_ASSERT_TRUE(s.due(true, 3, 73600, cool, beat));
+  s.sent(3, 73600);
+  TEST_ASSERT_FALSE(s.due(true, 3, 80000, cool, beat));
+  // Off and on again: a change, sent after the cool-down.
+  TEST_ASSERT_FALSE(s.due(false, 3, 81000, cool, beat));
+  TEST_ASSERT_FALSE(s.due(true, 3, 82000, cool, beat));
+  TEST_ASSERT_TRUE(s.due(true, 3, 84000, cool, beat));
+  // Cool-down 0: due on the next call.
+  BeaconScheduler zero;
+  TEST_ASSERT_TRUE(zero.due(true, 5, 100, 0, beat));
+}
+
 int main(int, char**) {
   UNITY_BEGIN();
   RUN_TEST(test_band_plan);
@@ -1813,5 +1921,8 @@ int main(int, char**) {
   RUN_TEST(test_cat_info_transmit);
   RUN_TEST(test_virtual_cat_rig_all_models);
   RUN_TEST(test_virtual_cat_rig_auto_info);
+  RUN_TEST(test_beacon_fingerprint);
+  RUN_TEST(test_beacon_source_tag);
+  RUN_TEST(test_beacon_scheduler);
   return UNITY_END();
 }

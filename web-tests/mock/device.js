@@ -109,6 +109,13 @@ function makeDevice(options = {}) {
       hasFrequency: false, frequencyHz: 0, mode: '', messagesSent: 0, pollsAnswered: 0, urlCommand: false,
     },
 
+    // /api/beacon (defaults: config/Settings.h BeaconSettings); beaconSent = packets sent (live state "beacon.sent").
+    beacon: {
+      enabled: false, address: '255.255.255.255', port: 14555, cooldownS: 2, heartbeatS: 60,
+      band: false, antennas: false, tx: false, pttIsChange: false,
+    },
+    beaconSent: 0,
+
     // /api/sim (simulation firmware only)
     sim: { enabled: false, scenario: '', scenarios: SCENARIOS },
 
@@ -157,6 +164,7 @@ function makeDevice(options = {}) {
 
   dev.state = () => ({
     uptimeS: dev.uptimeS, lowMemoryRestart: dev.lowMemoryRestart, network: dev.network, radio: dev.radio, hotSwitch: dev.hotSwitch,
+    beacon: { enabled: dev.beacon.enabled, sent: dev.beaconSent },
     lastFire: { ...dev.makeFire(), busy: false }, fireSeq: dev.fireSeq,
   });
   dev.push = () => dev.sockets.forEach(ws => ws.send(JSON.stringify(dev.state())));
@@ -304,6 +312,27 @@ function makeDevice(options = {}) {
     'POST /api/options': body => {
       if (typeof body.hotSwitchProtect !== 'boolean') return fail('Expected "hotSwitchProtect": true or false');
       dev.settings.hotSwitchProtect = body.hotSwitchProtect; dev.hotSwitch.enabled = body.hotSwitchProtect;
+      return ok();
+    },
+    'GET /api/beacon': () => ({ ...dev.beacon }),
+    // As web/BeaconApi.cpp + config/SettingsValidator.cpp validateBeacon.
+    'POST /api/beacon': body => {
+      for (const key of ['enabled', 'band', 'antennas', 'tx', 'pttIsChange']) {
+        if (typeof body[key] !== 'boolean') return fail('Expected "' + key + '": true or false');
+      }
+      const address = typeof body.address === 'string' ? body.address.trim() : '';
+      const octets = address.split('.');
+      if (octets.length !== 4 || octets.some(o => !/^\d{1,3}$/.test(o) || Number(o) > 255) || address === '0.0.0.0') {
+        return fail('Beacon address must look like 255.255.255.255 or 192.168.1.255');
+      }
+      const int = v => (Number.isInteger(v) ? v : -1);
+      if (!(int(body.port) >= 1 && body.port <= 65535)) return fail('Port must be 1-65535');
+      if (!(int(body.cooldownS) >= 0 && body.cooldownS <= 60)) return fail('Cool-down must be 0-60 s');
+      if (!(int(body.heartbeatS) >= 5 && body.heartbeatS <= 3600)) return fail('Heartbeat must be 5-3600 s');
+      Object.assign(dev.beacon, {
+        enabled: body.enabled, address, port: body.port, cooldownS: body.cooldownS, heartbeatS: body.heartbeatS,
+        band: body.band, antennas: body.antennas, tx: body.tx, pttIsChange: body.pttIsChange,
+      });
       return ok();
     },
     'POST /api/auth': body => { dev.settings.authUser = body.user; return ok(); },

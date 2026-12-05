@@ -8,6 +8,7 @@
 #include "core/FireHistory.h"
 #include "core/IRadioSource.h"
 #include "core/ISystem.h"
+#include "core/UdpBeacon.h"
 #include "core/IUrlTrigger.h"
 #include "core/RuleEngine.h"
 
@@ -37,8 +38,8 @@ void writeSourceView(JsonObject out, SourceId source);
 class StateJsonBuilder {
  public:
   StateJsonBuilder(const RadioHub& radios, const RuleEngine& rules, const IFireLog& fireLog,
-                   const INetworkStatus& network, const IHealthStatus& health)
-      : radios_(radios), rules_(rules), fireLog_(fireLog), network_(network), health_(health) {}
+                   const INetworkStatus& network, const IHealthStatus& health, const IBeaconStatus& beacon)
+      : radios_(radios), rules_(rules), fireLog_(fireLog), network_(network), health_(health), beacon_(beacon) {}
 
   void write(JsonObject out) const;
 
@@ -48,6 +49,7 @@ class StateJsonBuilder {
   const IFireLog& fireLog_;
   const INetworkStatus& network_;
   const IHealthStatus& health_;
+  const IBeaconStatus& beacon_;
 };
 
 }  // namespace bumblebxx

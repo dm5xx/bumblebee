@@ -44,6 +44,15 @@ void visitSettings(Io& io, S& s, const Settings& d) {
   io.value("serialBridge", "baud", s.serialBridge.baud, d.serialBridge.baud);
   io.value("serialBridge", "stopBits", s.serialBridge.stopBits, d.serialBridge.stopBits);
   io.value("serialBridge", "intervalS", s.serialBridge.intervalS, d.serialBridge.intervalS);
+  io.value("beacon", "enabled", s.beacon.enabled, d.beacon.enabled);
+  io.value("beacon", "address", s.beacon.address, d.beacon.address);
+  io.value("beacon", "port", s.beacon.port, d.beacon.port);
+  io.value("beacon", "cooldownS", s.beacon.cooldownS, d.beacon.cooldownS);
+  io.value("beacon", "heartbeatS", s.beacon.heartbeatS, d.beacon.heartbeatS);
+  io.value("beacon", "band", s.beacon.band, d.beacon.band);
+  io.value("beacon", "antennas", s.beacon.antennas, d.beacon.antennas);
+  io.value("beacon", "tx", s.beacon.tx, d.beacon.tx);
+  io.value("beacon", "pttIsChange", s.beacon.pttIsChange, d.beacon.pttIsChange);
 }
 
 // Missing or invalid entries take the default.

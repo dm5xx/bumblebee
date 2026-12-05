@@ -16,5 +16,8 @@ bool validateCat(const CatModel& model, long baud, long stopBits, long pollMs, S
 bool validateBridge(long address, long baud, long intervalS, String& error);
 // Serial bridge: baud and stop bits as for the serial source, repeat interval 1-60 s.
 bool validateSerialBridge(const CatModel& model, long baud, long stopBits, long intervalS, String& error);
+// UDP beacon: IPv4 address (broadcast, subnet broadcast or a host), port 1-65535, cool-down 0-60 s, heartbeat
+// 5-3600 s.
+bool validateBeacon(const String& address, long port, long cooldownS, long heartbeatS, String& error);
 
 }  // namespace bumblebxx

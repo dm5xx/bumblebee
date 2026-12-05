@@ -153,4 +153,25 @@ bool validateBridge(long address, long baud, long intervalS, String& error) {
   return true;
 }
 
+bool validateBeacon(const String& address, long port, long cooldownS, long heartbeatS, String& error) {
+  IPAddress ip;
+  if (!parseAddress(address, F("Beacon address"), ip, error)) {
+    error = F("Beacon address must look like 255.255.255.255 or 192.168.1.255");
+    return false;
+  }
+  if (port < 1 || port > 65535) {
+    error = F("Port must be 1-65535");
+    return false;
+  }
+  if (cooldownS < 0 || cooldownS > 60) {
+    error = F("Cool-down must be 0-60 s");
+    return false;
+  }
+  if (heartbeatS < 5 || heartbeatS > 3600) {
+    error = F("Heartbeat must be 5-3600 s");
+    return false;
+  }
+  return true;
+}
+
 }  // namespace bumblebxx

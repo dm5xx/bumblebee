@@ -18,6 +18,7 @@
 #include "net/EthernetManager.h"
 #include "net/HttpUrlTrigger.h"
 #include "net/NetworkServices.h"
+#include "net/UdpBeacon.h"
 #include "serial/SerialConfigService.h"
 #if BUMBLEBXX_SIMULATION
 #include "sim/Simulation.h"
@@ -27,6 +28,7 @@
 #include "web/FirmwareUpdateApi.h"
 #include "web/HttpServer.h"
 #include "web/LiveStatePublisher.h"
+#include "web/BeaconApi.h"
 #include "web/BridgeApi.h"
 #include "web/ConnectionApi.h"
 #include "web/RestApi.h"
@@ -77,12 +79,14 @@ ICatPort* const catHardware = nullptr;
 SerialConfigService serialConfig(Serial, settings, persistence, ethernet, activeSource, systemControl);
 
 HttpServer httpServer(settings, networkServices.manager(), health);
-StateJsonBuilder stateJson(radios, ruleEngine, urlTrigger, ethernet, health);
+UdpBeacon beacon(settings, radios, activeSource, ethernet, networkServices.manager());
+StateJsonBuilder stateJson(radios, ruleEngine, urlTrigger, ethernet, health, beacon);
 RestApi restApi(httpServer, RestApiDependencies{settings, persistence, ruleEngine, radios, activeSource, urlTrigger,
                                                 urlTrigger, ethernet, stateJson, health, systemControl});
 ConnectionApi connectionApi(httpServer, ConnectionApiDependencies{settings, persistence, ruleEngine, radios, activeSource,
                                                                   systemControl});
 BridgeApi bridgeApi(httpServer, BridgeApiDependencies{settings, persistence, civBridge, catBridge, systemControl});
+BeaconApi beaconApi(httpServer, settings, persistence);
 FirmwareUpdateApi firmwareUpdateApi(httpServer, firmwareUpload, firmwareValidation, systemControl);
 LiveStatePublisher livePublisher(networkServices.manager(), stateJson, health, kLiveUpdateIntervalMs);
 
@@ -162,6 +166,7 @@ void setup() {
   restApi.begin();
   connectionApi.begin();
   bridgeApi.begin();
+  beaconApi.begin();
   firmwareUpdateApi.begin();
 #if BUMBLEBXX_SIMULATION
   simulationApi.begin();
@@ -186,6 +191,7 @@ void loop() {
   catBridge.loop();
   ruleEngine.tick(millis());
   urlTrigger.loop();
+  beacon.loop();
   firmwareUpdateApi.loop();
   firmwareValidation.loop(httpServer.listening());
   livePublisher.loop();

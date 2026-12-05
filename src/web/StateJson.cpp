@@ -92,6 +92,10 @@ void StateJsonBuilder::write(JsonObject out) const {
   JsonObject hotSwitch = out["hotSwitch"].to<JsonObject>();
   hotSwitch["enabled"] = rules_.hotSwitchProtect();
   hotSwitch["holding"] = rules_.holding();
+  // UDP beacon: the header indicator flashes when "sent" grows.
+  JsonObject beacon = out["beacon"].to<JsonObject>();
+  beacon["enabled"] = beacon_.beaconEnabled();
+  beacon["sent"] = beacon_.beaconSent();
   JsonArray slices = radio["slices"].to<JsonArray>();
   const ChannelBlock& channels = channelsOf(radios_.activeId());
   for (size_t i = 0; i < channels.count && i < kSliceCount; ++i) {
@@ -100,8 +104,7 @@ void StateJsonBuilder::write(JsonObject out) const {
     JsonObject item = slices.add<JsonObject>();
     item["index"] = i;
     // Flex reports its own slice letter; other sources use the channel name.
-    item["name"] = slice.letter != 0 && channels.channelNames == nullptr ? std::string(1, slice.letter)
-                                                                         : channelName(channels.first + i);
+    item["name"] = sliceName(channels, i, slice.letter);
     item["tx"] = slice.tx;
     item["hasFrequency"] = slice.hasFrequency;
     item["frequencyHz"] = slice.frequencyHz;

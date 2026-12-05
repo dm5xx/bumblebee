@@ -39,8 +39,8 @@ function keys(...texts) {
 }
 
 const stateJson = read('src/web/StateJson.cpp');
-// The REST API is split by topic (RestApi, ConnectionApi, BridgeApi; JsonRoutes parses POST bodies).
-const restApi = ['RestApi', 'ConnectionApi', 'BridgeApi', 'JsonRoutes'].map(name => read('src/web/' + name + '.cpp')).join('\n');
+// The REST API is split by topic (RestApi, ConnectionApi, BridgeApi, BeaconApi; JsonRoutes parses POST bodies).
+const restApi = ['RestApi', 'ConnectionApi', 'BridgeApi', 'BeaconApi', 'JsonRoutes'].map(name => read('src/web/' + name + '.cpp')).join('\n');
 const ruleJson = read('src/config/RuleJson.cpp');
 const httpServer = read('src/web/HttpServer.cpp');
 const serialSvc = read('src/serial/SerialConfigService.cpp');
@@ -55,6 +55,7 @@ const fn = {
   stateWrite: body(stateJson, /void StateJsonBuilder::write\(/),
   sourceView: body(stateJson, /void writeSourceView\(/),
   getBridge: body(restApi, /void \w+Api::getBridge\(/),
+  getBeacon: body(restApi, /void \w+Api::getBeacon\(/),
   getSerialBridge: body(restApi, /void \w+Api::getSerialBridge\(/),
   getSim: body(simApi, /void SimulationApi::getSim\(/),
   fireResult: body(stateJson, /void writeFireResult\(/),
@@ -227,6 +228,7 @@ module.exports = {
     fires: keys(fn.fireHistory, fn.fireResult),
     connection: keys(fn.getConnection, fn.catModels),
     bridge: keys(fn.getBridge),
+    beacon: keys(fn.getBeacon),
     serialBridge: keys(fn.getSerialBridge),
     bridgeSet: keys(fn.getBridgeSet),
     sim: keys(fn.getSim),
@@ -245,6 +247,7 @@ module.exports = {
     network: post('postNetwork'),
     connection: post('postConnection'),
     bridge: post('postBridge'),
+    beacon: post('postBeacon'),
     serialBridge: post('postSerialBridge'),
     // Query parameters of GET /api/bridge/set.
     bridgeSet: [...fn.getBridgeSet.matchAll(/param\("(\w+)"/g)].map(m => m[1]).sort(),

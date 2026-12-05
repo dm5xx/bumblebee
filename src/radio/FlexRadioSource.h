@@ -33,6 +33,12 @@ class FlexRadioSource : public IRadioSource, public INetworkEndpoint {
   // Received bytes and lines since the radio was created (diagnostics).
   uint32_t receivedBytes() const { return receivedBytes_; }
   uint32_t receivedLines() const { return receivedLines_; }
+  // Last octet of the radio's IPv4 address while connected (the TCP peer), else 0 (UDP beacon source tag).
+  uint8_t remoteLastOctet() const {
+    return phase_ == Phase::Connected && connection_ != nullptr && !connection_->rem.is_ip6
+               ? connection_->rem.addr.ip[3]
+               : 0;
+  }
 
  private:
   enum class Phase : uint8_t { Idle, Waiting, Connecting, Handshake, Connected };

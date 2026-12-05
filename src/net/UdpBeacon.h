@@ -1,0 +1,58 @@
+#pragma once
+
+#include <string>
+
+#include "app/ActiveSource.h"
+#include "app/RadioHub.h"
+#include "config/Settings.h"
+#include "core/ISystem.h"
+#include "core/UdpBeacon.h"
+#include "mongoose.h"
+
+namespace bumblebxx {
+
+// UDP status beacon: sends the status of the open slices as JSON to settings.address:port (default the limited
+// broadcast 255.255.255.255:14555) when it changed and then stayed unchanged for cooldownS, otherwise every
+// heartbeatS (core/BeaconScheduler). Packet:
+//   {"src":"flex118","ptt":false,"slices":[{"name":"A","frequencyHz":14074000,"mode":"USB",
+//     "band":"20m","rxAnt":"ANT1","txAnt":"ANT1","tx":true}]}
+// src, name, frequencyHz and mode always; band, rxAnt/txAnt, tx + ptt only when selected. "slices" is empty while
+// the radio is not connected. Settings apply live; the UDP socket exists only while the beacon is on.
+class UdpBeacon : public IBeaconStatus {
+ public:
+  UdpBeacon(const Settings& settings, const RadioHub& radios, const ActiveSource& source,
+            const INetworkStatus& network, mg_mgr& manager)
+      : settings_(settings), radios_(radios), source_(source), network_(network), manager_(manager) {}
+
+  void loop();
+
+  bool beaconEnabled() const override { return settings_.beacon.enabled; }
+  uint32_t beaconSent() const override { return sent_; }
+
+ private:
+  static constexpr uint32_t kRetryMs = 5000;
+  static constexpr uint32_t kSendRetryMs = 1000;
+  static constexpr size_t kMaxPacket = 768;
+
+  BeaconFields fields() const;
+  std::string sourceTag() const;
+  // Opens the UDP socket for the configured target; reopens it when the target changed.
+  bool ensureConnection(uint32_t nowMs);
+  void closeConnection();
+  bool send(const std::string& tag);
+  static void onEvent(mg_connection* connection, int event, void* eventData);
+
+  const Settings& settings_;
+  const RadioHub& radios_;
+  const ActiveSource& source_;
+  const INetworkStatus& network_;
+  mg_mgr& manager_;
+  BeaconScheduler scheduler_;
+  mg_connection* connection_ = nullptr;
+  std::string target_;
+  uint32_t nextOpenMs_ = 0;
+  uint32_t nextSendMs_ = 0;  // after a failed send
+  uint32_t sent_ = 0;
+};
+
+}  // namespace bumblebxx

@@ -68,6 +68,12 @@ inline std::string channelName(size_t channel) {
   return std::string(1, sliceLetter(channel - block.first));
 }
 
+// Name of channel i of a source's block as the UI shows it: Flex reports its own slice letter, other sources use
+// the channel name.
+inline std::string sliceName(const ChannelBlock& block, size_t i, char letter) {
+  return letter != 0 && block.channelNames == nullptr ? std::string(1, letter) : channelName(block.first + i);
+}
+
 // "flex" / "civ": the source as stored in settings.json and used by the REST API.
 inline const char* sourceKey(SourceId source) {
   return source == SourceId::Civ ? "civ" : source == SourceId::Cat ? "serial" : "flex";

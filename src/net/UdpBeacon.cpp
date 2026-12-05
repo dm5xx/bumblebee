@@ -1,0 +1,125 @@
+#include "net/UdpBeacon.h"
+
+#include <Arduino.h>
+#include <ArduinoJson.h>
+
+#include "core/BandPlan.h"
+#include "util/Log.h"
+
+namespace bumblebxx {
+
+BeaconFields UdpBeacon::fields() const {
+  BeaconFields f;
+  f.band = settings_.beacon.band;
+  f.antennas = settings_.beacon.antennas;
+  f.tx = settings_.beacon.tx;
+  f.pttIsChange = settings_.beacon.pttIsChange;
+  return f;
+}
+
+std::string UdpBeacon::sourceTag() const {
+  const SourceId id = radios_.activeId();
+  uint8_t octet = 0;
+  if (id == SourceId::Flex) {
+    // The connected radio; before that the address from the settings.
+    const FlexRadioSource* flex = source_.flex();
+    octet = flex != nullptr ? flex->remoteLastOctet() : 0;
+    if (octet == 0) octet = lastIpv4Octet(settings_.flex.host.c_str());
+  } else {
+    octet = lastIpv4Octet(network_.ipAddress().c_str());
+  }
+  return beaconSourceTag(id, octet);
+}
+
+void UdpBeacon::loop() {
+  const BeaconSettings& config = settings_.beacon;
+  if (!config.enabled) {
+    scheduler_.due(false, 0, 0, 0, 0);
+    closeConnection();
+    return;
+  }
+  const uint32_t now = millis();
+  const std::string tag = sourceTag();
+  const RadioState& state = radios_.active().state();
+  const uint32_t fingerprint = beaconFingerprint(state, channelsOf(radios_.activeId()).count, fields(), tag);
+  if (!scheduler_.due(true, fingerprint, now, config.cooldownS * 1000UL, config.heartbeatS * 1000UL)) return;
+  if (static_cast<int32_t>(now - nextSendMs_) < 0) return;
+  if (!network_.isConnected() || !ensureConnection(now)) return;  // retried on the next pass
+  if (send(tag)) {
+    scheduler_.sent(fingerprint, now);
+  } else {
+    nextSendMs_ = now + kSendRetryMs;
+  }
+}
+
+bool UdpBeacon::ensureConnection(uint32_t nowMs) {
+  const std::string target =
+      std::string("udp://") + settings_.beacon.address.c_str() + ":" + std::to_string(settings_.beacon.port);
+  if (connection_ != nullptr && target == target_) return true;
+  closeConnection();
+  if (static_cast<int32_t>(nowMs - nextOpenMs_) < 0) return false;
+  connection_ = mg_connect(&manager_, target.c_str(), &UdpBeacon::onEvent, this);
+  if (connection_ == nullptr) {
+    nextOpenMs_ = nowMs + kRetryMs;
+    BB_LOG("Beacon: cannot open %s", target.c_str());
+    return false;
+  }
+  target_ = target;
+  return true;
+}
+
+void UdpBeacon::closeConnection() {
+  if (connection_ == nullptr) return;
+  connection_->fn_data = nullptr;  // no more events to this object
+  connection_->is_closing = 1;     // Mongoose closes it on the next poll
+  connection_ = nullptr;
+  target_.clear();
+}
+
+void UdpBeacon::onEvent(mg_connection* connection, int event, void*) {
+  UdpBeacon* self = static_cast<UdpBeacon*>(connection->fn_data);
+  if (self == nullptr || connection != self->connection_) return;
+  if (event == MG_EV_ERROR || event == MG_EV_CLOSE) {
+    self->connection_ = nullptr;
+    self->target_.clear();
+    self->nextOpenMs_ = millis() + kRetryMs;
+  }
+}
+
+bool UdpBeacon::send(const std::string& tag) {
+  const BeaconSettings& config = settings_.beacon;
+  const RadioState& state = radios_.active().state();
+  const ChannelBlock& channels = channelsOf(radios_.activeId());
+  JsonDocument doc;
+  doc["src"] = tag;
+  if (config.tx) doc["ptt"] = state.transmitting;
+  JsonArray slices = doc["slices"].to<JsonArray>();
+  for (size_t i = 0; state.connected() && i < channels.count && i < kSliceCount; ++i) {
+    const SliceState& slice = state.slices[i];
+    if (!slice.open) continue;
+    JsonObject item = slices.add<JsonObject>();
+    item["name"] = sliceName(channels, i, slice.letter);
+    item["frequencyHz"] = slice.frequencyHz;
+    item["mode"] = slice.mode;
+    if (config.band) {
+      const Band* band = slice.hasFrequency ? findBand(slice.frequencyHz) : nullptr;
+      item["band"] = band != nullptr ? band->name : "";
+    }
+    if (config.antennas) {
+      item["rxAnt"] = slice.rxAntenna;
+      item["txAnt"] = slice.txAntenna;
+    }
+    if (config.tx) item["tx"] = slice.tx;
+  }
+  char packet[kMaxPacket];
+  const size_t length = serializeJson(doc, packet, sizeof(packet));
+  if (length == 0 || length >= sizeof(packet)) {
+    BB_LOG("Beacon: packet too large (%u bytes)", static_cast<unsigned>(measureJson(doc)));
+    return false;
+  }
+  if (!mg_send(connection_, packet, length)) return false;
+  ++sent_;
+  return true;
+}
+
+}  // namespace bumblebxx

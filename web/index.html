@@ -6,7 +6,7 @@
 <meta name="color-scheme" content="dark">
 <title>Bumblebxx</title>
 <style>
-:root{--bg:#0f1012;--panel:#1a1c20;--field:#24272d;--line:#33373f;--text:#fff;--lime:#32cd32;--orange:#ffb347;--gray:#808080;--bad:#ff6b6b;--blue:#4da6ff;--red:#ff3b3b}
+:root{--bg:#0f1012;--panel:#1a1c20;--field:#24272d;--line:#33373f;--text:#fff;--lime:#32cd32;--orange:#ffb347;--gray:#808080;--bad:#ff6b6b;--blue:#4da6ff;--red:#ff3b3b;--neon:#1f51ff}
 *{box-sizing:border-box}
 [hidden]{display:none!important}
 body{margin:0;font-family:system-ui,Segoe UI,Roboto,sans-serif;background:var(--bg);color:var(--text)}
@@ -34,6 +34,9 @@ h2{margin:0 0 12px;font-size:15px;display:flex;gap:10px;align-items:center;flex-
 .sl.tx{border-color:var(--red);box-shadow:0 0 0 1px var(--red)}
 .ptt{width:12px;height:12px;border-radius:50%;background:var(--gray);flex:none}
 .ptt.on{background:var(--red);box-shadow:0 0 6px var(--red)}
+/* UDP beacon indicator in the header: like the PTT dot, neon blue while a packet goes out */
+.bcn{width:12px;height:12px;border-radius:50%;background:var(--gray);flex:none}
+.bcn.on{background:var(--neon);box-shadow:0 0 6px var(--neon)}
 .hs{border-color:var(--red);color:var(--red);font-weight:600}
 .sls{display:flex;gap:8px}
 .sls label{display:flex;gap:3px;align-items:center;font-size:13px}
@@ -124,6 +127,7 @@ input:disabled{opacity:.4}
   </nav>
   <span id="hdrLink" class="b disconnected">disconnected</span>
   <span id="live" class="b disconnected">offline</span>
+  <span id="bcn" class="bcn" title="UDP beacon" hidden></span>
 </header>
 <main>
   <div class="card hs" id="memRestart" hidden><h2>Bumblebxx restarted</h2>Its memory ran low, so it restarted by itself at a quiet moment. Rules and switched devices were kept as they were. <button class="x" id="memRestartOk">OK</button></div>
@@ -271,6 +275,21 @@ input:disabled{opacity:.4}
       <p class="l">A rule that settles while PTT is pressed is dropped; it does not fire after release either.</p>
       <div class="msg" id="hspMsg"></div>
     </div>
+    <div class="card">
+      <h2>UDP beacon</h2>
+      <p class="l">Sends the status of the open slices as JSON over UDP: frequency, mode and the source (e.g. flex118, civ159, ser159) always, the rest when ticked. A packet goes out when the status changed and then stayed unchanged for the cool-down, otherwise every heartbeat. The dot right of "live" flashes for each packet.</p>
+      <div class="form">
+        <label for="bcEn">Beacon</label><label class="chk"><input id="bcEn" type="checkbox"> send</label>
+        <label for="bcAddr">Address</label><input id="bcAddr" placeholder="255.255.255.255">
+        <label for="bcPort">Port</label><input id="bcPort" type="number" min="1" max="65535">
+        <label for="bcCool">Cool-down (s)</label><input id="bcCool" type="number" min="0" max="60">
+        <label for="bcBeat">Heartbeat (s)</label><input id="bcBeat" type="number" min="5" max="3600">
+        <label>Also send</label><span><label class="chk"><input id="bcBand" type="checkbox"> band</label> <label class="chk"><input id="bcAnt" type="checkbox"> RX/TX antenna</label> <label class="chk"><input id="bcTx" type="checkbox"> TX slice and PTT</label></span>
+        <label for="bcPtt">PTT</label><label class="chk"><input id="bcPtt" type="checkbox"> a PTT change counts as a status change</label>
+      </div>
+      <div class="row"><button class="x p" id="saveBc">Save</button></div>
+      <div class="msg" id="bcMsg"></div>
+    </div>
     <!--sim-->
     <div class="card" id="simCard">
       <h2>Simulation <span id="simState" class="b disconnected">off</span></h2>
@@ -375,6 +394,18 @@ document.querySelectorAll('nav button').forEach(btn => btn.addEventListener('cli
 }));
 
 /* live state */
+// UDP beacon dot: hidden while off, neon blue for 1 s whenever the sent counter grows.
+let beaconSent = null, beaconTimer = null;
+function applyBeacon(b) {
+  $('bcn').hidden = !(b && b.enabled);
+  if (!b) return;
+  if (beaconSent !== null && b.sent !== beaconSent) {
+    $('bcn').classList.add('on');
+    clearTimeout(beaconTimer);
+    beaconTimer = setTimeout(() => $('bcn').classList.remove('on'), 1000);
+  }
+  beaconSent = b.sent;
+}
 const sliceCards = new Map();
 function sliceCard(index) {
   let c = sliceCards.get(index);
@@ -438,6 +469,7 @@ function applyState(s) {
   setLink($('hdrLink'), r.link, r.source + ' ' + r.link);
   setLink($('connLink'), r.link);
   applySlices(r, s.hotSwitch);
+  applyBeacon(s.beacon);
   $('hotSwitch').hidden = !(s.hotSwitch.enabled && s.hotSwitch.holding);
   if (r.rxAntennas || r.txAntennas) {
     const key = r.rxAntennas + '|' + r.txAntennas;
@@ -1112,6 +1144,7 @@ async function loadSettings() {
     $('hsp').checked = d.hotSwitchProtect;
     $('user').value = d.authUser;
   } catch (e) { msg('netMsg', 'Loading settings failed: ' + e.message, 'err'); }
+  loadBeacon();
   loadUpdate();
   //sim:begin
   loadSim();
@@ -1124,6 +1157,19 @@ action('saveNet', () => post('netMsg', '/api/network', {dhcp: $('dhcp').checked,
   'Saved. Bumblebxx reboots; with a new address, open it under that address.'));
 $('hsp').addEventListener('change', () => post('hspMsg', '/api/options', {hotSwitchProtect: $('hsp').checked},
   $('hsp').checked ? 'Hotswitch protect is on' : 'Hotswitch protect is off: rules also fire while transmitting'));
+// Number of a field; null when empty, so the device answers with the range instead of taking 0.
+const num = id => $(id).value.trim() === '' ? null : Number($(id).value);
+async function loadBeacon() {
+  try {
+    const b = await api('/api/beacon');
+    $('bcEn').checked = b.enabled; $('bcAddr').value = b.address; $('bcPort').value = b.port;
+    $('bcCool').value = b.cooldownS; $('bcBeat').value = b.heartbeatS;
+    $('bcBand').checked = b.band; $('bcAnt').checked = b.antennas; $('bcTx').checked = b.tx; $('bcPtt').checked = b.pttIsChange;
+  } catch (e) { msg('bcMsg', 'Loading beacon failed: ' + e.message, 'err'); }
+}
+action('saveBc', () => post('bcMsg', '/api/beacon', {enabled: $('bcEn').checked, address: $('bcAddr').value.trim(), port: num('bcPort'),
+  cooldownS: num('bcCool'), heartbeatS: num('bcBeat'), band: $('bcBand').checked, antennas: $('bcAnt').checked,
+  tx: $('bcTx').checked, pttIsChange: $('bcPtt').checked}, 'Saved'));
 action('saveAuth', () => post('authMsg', '/api/auth', {user: $('user').value, password: $('apass').value}, 'Saved. Your browser will ask for the new login.'));
 action('reboot', () => confirm('Reboot Bumblebxx?') && post('sysMsg', '/api/reboot', {}, 'Rebooting...'));
 action('reset', () => {

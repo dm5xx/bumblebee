@@ -52,6 +52,29 @@ test.describe('responses: mock vs firmware JSON', () => {
   test('GET /api/settings', () => sameFields(fields(get(fullDevice(), '/api/settings')), fw.response.settings, 'settings'));
   test('GET /api/backup', () => sameFields(fields(get(fullDevice(), '/api/backup')), fw.response.backup, 'backup'));
   test('GET /api/bridge', () => sameFields(fields(get(fullDevice(), '/api/bridge')), fw.response.bridge, 'bridge'));
+  test('GET /api/beacon', () => sameFields(fields(get(fullDevice(), '/api/beacon')), fw.response.beacon, 'beacon'));
+  test('POST /api/beacon checks like SettingsValidator validateBeacon', () => {
+    const dev = makeDevice();
+    const valid = { enabled: true, address: '255.255.255.255', port: 14555, cooldownS: 2, heartbeatS: 60, band: false, antennas: false, tx: false, pttIsChange: false };
+    const post = body => dev.respond('/api/beacon', 'POST', { ...valid, ...body });
+    for (const key of ['enabled', 'band', 'antennas', 'tx', 'pttIsChange']) {
+      expect(post({ [key]: 'yes' }).json.error).toBe('Expected "' + key + '": true or false');
+    }
+    expect(post({ address: 'radio.local' }).json.error).toBe('Beacon address must look like 255.255.255.255 or 192.168.1.255');
+    expect(post({ address: '0.0.0.0' }).json.error).toBe('Beacon address must look like 255.255.255.255 or 192.168.1.255');
+    expect(post({ port: 0 }).json.error).toBe('Port must be 1-65535');
+    expect(post({ cooldownS: 61 }).json.error).toBe('Cool-down must be 0-60 s');
+    expect(post({ cooldownS: null }).json.error).toBe('Cool-down must be 0-60 s');
+    expect(post({ heartbeatS: 4 }).json.error).toBe('Heartbeat must be 5-3600 s');
+    expect(post({ heartbeatS: 3601 }).json.error).toBe('Heartbeat must be 5-3600 s');
+    expect(post({ address: '192.168.97.255', port: 9000, cooldownS: 0, heartbeatS: 5, band: true, tx: true }).status).toBe(200);
+    expect(get(dev, '/api/beacon')).toMatchObject({ enabled: true, address: '192.168.97.255', port: 9000, cooldownS: 0, heartbeatS: 5, band: true, tx: true });
+    // The firmware error texts are the ones the mock gives.
+    const validator = require('fs').readFileSync(require('path').join(__dirname, '../../src/config/SettingsValidator.cpp'), 'utf8');
+    for (const text of ['Beacon address must look like 255.255.255.255 or 192.168.1.255', 'Cool-down must be 0-60 s', 'Heartbeat must be 5-3600 s']) {
+      expect(validator).toContain(text);
+    }
+  });
   test('GET /api/serial-bridge', () => sameFields(fields(get(fullDevice(), '/api/serial-bridge')), fw.response.serialBridge, 'serial bridge'));
   test('POST /api/serial-bridge checks like SettingsValidator validateSerialBridge', () => {
     const dev = makeDevice();
@@ -342,6 +365,17 @@ test.describe('requests: what the UI sends vs what the firmware reads', () => {
     expect(keysOf(body)).toEqual(fw.request.bridge);
     expect(typeof body.enabled).toBe('boolean');
     expect(body.model).toBe('generic');
+  });
+
+  test('POST /api/beacon', async ({ app }) => {
+    const { page, dev } = app;
+    await openTab(page, 'settings');
+    await expect(page.locator('#bcPort')).toHaveValue('14555');
+    await page.locator('#saveBc').click();
+    await expect(page.locator('#bcMsg')).toHaveText('Saved');
+    const body = dev.lastBody('/api/beacon');
+    expect(keysOf(body)).toEqual(fw.request.beacon);
+    expect(body).toEqual({ enabled: false, address: '255.255.255.255', port: 14555, cooldownS: 2, heartbeatS: 60, band: false, antennas: false, tx: false, pttIsChange: false });
   });
 
   test('POST /api/serial-bridge', async ({ app }) => {
