@@ -263,7 +263,7 @@ Types and public methods per header, line counts, constants and UI functions. Op
 - **SwitchSequencer.h (53)**
   - **SwitchSequencer** - Runs one SwitchJob at a time as up to two URL calls: the OFF URL of the rule that is on for the job's source, then the ON URL of the new rule. The OFF step is chosen when the job starts, so queued ...  
     `begin, finished, onRule, assumeOn, onSkipped, job, offRule`
-- UdpBeacon.cpp (107)
+- UdpBeacon.cpp (109)
 - **UdpBeacon.h (62)**
   - **BeaconFields** - UDP status beacon (net/UdpBeacon sends it): which optional fields go into the packet and whether a PTT change counts as a status change. Frequency, mode and the source tag are always in it.
   - **IBeaconStatus** - What the live state reports about the beacon (header indicator in the UI).  
@@ -402,7 +402,7 @@ Types and public methods per header, line counts, constants and UI functions. Op
 
 ### test/test_core/
 
-- test_main.cpp (1928)
+- test_main.cpp (1937)
 
 ### tools/
 

@@ -88,13 +88,15 @@ bool BeaconScheduler::due(bool enabled, uint32_t fingerprint, uint32_t nowMs, ui
     hasSent_ = false;
     seen_ = fingerprint;
     changedAtMs_ = nowMs;
+    sentAtMs_ = nowMs;
   } else if (fingerprint != seen_) {
     seen_ = fingerprint;
     changedAtMs_ = nowMs;
     pending_ = !hasSent_ || fingerprint != sentFingerprint_;
   }
-  if (pending_) return nowMs - changedAtMs_ >= cooldownMs;
-  return hasSent_ && nowMs - sentAtMs_ >= heartbeatMs;
+  if (pending_ && nowMs - changedAtMs_ >= cooldownMs) return true;
+  // The heartbeat also fires while the status keeps changing faster than the cool-down (continuous tuning).
+  return nowMs - sentAtMs_ >= heartbeatMs;
 }
 
 void BeaconScheduler::sent(uint32_t fingerprint, uint32_t nowMs) {

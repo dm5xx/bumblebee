@@ -1845,6 +1845,15 @@ void test_beacon_scheduler() {
   // Cool-down 0: due on the next call.
   BeaconScheduler zero;
   TEST_ASSERT_TRUE(zero.due(true, 5, 100, 0, beat));
+  // Status changes faster than the cool-down: the heartbeat still sends.
+  BeaconScheduler busy;
+  uint32_t t = 0, fp = 10;
+  for (; t < beat; t += 500) TEST_ASSERT_FALSE(busy.due(true, fp++, t, cool, beat));
+  TEST_ASSERT_TRUE(busy.due(true, fp, beat, cool, beat));
+  busy.sent(fp, beat);
+  TEST_ASSERT_FALSE(busy.due(true, ++fp, beat + 500, cool, beat));
+  TEST_ASSERT_FALSE(busy.due(true, ++fp, 2 * beat - 1, cool, beat));
+  TEST_ASSERT_TRUE(busy.due(true, ++fp, 2 * beat, cool, beat));
 }
 
 int main(int, char**) {

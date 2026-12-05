@@ -56,7 +56,7 @@ class BeaconScheduler {
   uint32_t seen_ = 0;
   uint32_t changedAtMs_ = 0;
   uint32_t sentFingerprint_ = 0;
-  uint32_t sentAtMs_ = 0;
+  uint32_t sentAtMs_ = 0;  // heartbeat reference: last packet, or the moment the beacon was switched on
 };
 
 }  // namespace bumblebxx

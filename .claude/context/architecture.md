@@ -35,7 +35,8 @@ UDP status beacon (user decisions 2026-12-05): `net/UdpBeacon` (loop) -> core/Ud
 `BeaconScheduler`, `beaconSourceTag`; native tests) -> one Mongoose UDP socket to settings.beacon address:port
 (default 255.255.255.255:14555), open only while the beacon is on. Off by default; off = nothing is sent. On: a packet
 when the fingerprint changed and then stayed unchanged for cooldownS (default 2 s, every change restarts the wait,
-switching on counts as a change), otherwise heartbeatS (default 60 s) after the last packet. JSON with the /api/state
+switching on counts as a change), otherwise heartbeatS (default 60 s) after the last packet (or after switching on); the heartbeat
+also fires while the status keeps changing faster than the cool-down (user decision 2026-12-05). JSON with the /api/state
 field names: `{"src":"flex118","ptt":false,"slices":[{"name":"A","frequencyHz":..,"mode":"USB","band":"20m",
 "rxAnt":"ANT1","txAnt":"ANT1","tx":true}]}`; src/name/frequencyHz/mode always, band / rxAnt+txAnt / tx+ptt by
 checkbox (default off); slices only while the radio is connected. src = flex<last octet of the connected radio's IP,

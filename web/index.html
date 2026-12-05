@@ -277,7 +277,7 @@ input:disabled{opacity:.4}
     </div>
     <div class="card">
       <h2>UDP beacon</h2>
-      <p class="l">Sends the status of the open slices as JSON over UDP: frequency, mode and the source (e.g. flex118, civ159, ser159) always, the rest when ticked. A packet goes out when the status changed and then stayed unchanged for the cool-down, otherwise every heartbeat. The dot right of "live" flashes for each packet.</p>
+      <p class="l">Sends the status of the open slices as JSON over UDP: frequency, mode and the source (e.g. flex118, civ159, ser159) always, the rest when ticked. A packet goes out when the status changed and then stayed unchanged for the cool-down, and in any case every heartbeat, also while the status keeps changing. The dot right of "live" flashes for each packet.</p>
       <div class="form">
         <label for="bcEn">Beacon</label><label class="chk"><input id="bcEn" type="checkbox"> send</label>
         <label for="bcAddr">Address</label><input id="bcAddr" placeholder="255.255.255.255">
