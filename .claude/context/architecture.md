@@ -42,8 +42,9 @@ CatBridge (app/, thin) -> core/CatBridgeEngine: same TX slice value -> CatRigEmu
   their engine is created in `begin()` only when enabled at boot and the port is not the source's, so switching a
   bridge on or off (POST /api/bridge, /api/serial-bridge) saves and reboots (`reboot: true`; status "restart
   pending" until then). Other bridge settings apply live. Static RAM 51432 -> 46464 bytes (2026-12-05).
-  On hardware (sim firmware, Flex source, bridges off, idle, 2026-12-05): free heap 263940, largest block 110580,
-  loop stack free at the lowest 5216 of 8192 bytes.
+  A/B on hardware (sim firmware, Flex source, bridges off, idle, uptime 124-136 s, 2026-12-05): dc68f78 free heap
+  ~259660 / min 257560 -> 641356e ~263950 / min 262024 (+~4.3 KB free, +4.5 KB min); largest block 110580 in both;
+  loop stack free at the lowest ~5050 of 8192 bytes.
 - One rule set. Switching the source (POST /api/connection with another `source`) clears the rules, saves and reboots.
   Backups carry `source`; restoring a backup of another source is refused (no `source` = flex).
 - UI wording per source comes from `writeSourceView()`: `channelWord` ("Slice"/"VFO"), `antennaMode` ("rxtx"/"single").
