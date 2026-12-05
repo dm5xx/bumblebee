@@ -60,6 +60,7 @@ input:disabled{opacity:.4}
   <div class="card">
     <h2>Network (Ethernet)</h2>
     <div class="form">
+      <label for="hostname">Hostname</label><input id="hostname" maxlength="63" placeholder="e.g. bbxx (opens as bbxx.local)">
       <label for="dhcp">DHCP</label><label class="check"><input id="dhcp" type="checkbox" checked> get the address automatically</label>
       <label for="ip">IP address</label><input id="ip" class="static" placeholder="e.g. 192.168.97.158">
       <label for="subnet">Subnet mask</label><input id="subnet" class="static" placeholder="e.g. 255.255.255.0">
@@ -140,6 +141,7 @@ function showInfo(d) {
   // Fill the forms once per connection so the periodic info does not overwrite what is being typed.
   if (!formFilled) {
     formFilled = true;
+    $('hostname').value = d.hostname;
     $('dhcp').checked = c.dhcp;
     $('ip').value = c.ip; $('subnet').value = c.subnet; $('gateway').value = c.gateway; $('dns').value = c.dns;
     $('flexHost').value = d.flex.host; $('flexPort').value = d.flex.port;
@@ -250,7 +252,7 @@ $('connect').addEventListener('click', async () => {
 
 $('saveNet').addEventListener('click', async () => {
   try {
-    await command({cmd: 'setNetwork', dhcp: $('dhcp').checked, ip: $('ip').value, subnet: $('subnet').value,
+    await command({cmd: 'setNetwork', hostname: $('hostname').value.trim(), dhcp: $('dhcp').checked, ip: $('ip').value, subnet: $('subnet').value,
       gateway: $('gateway').value, dns: $('dns').value});
     showMsg('netMsg', 'Saved. Bumblebxx reboots, the link to the web UI appears above.', true);
     setBadge('rebooting...');

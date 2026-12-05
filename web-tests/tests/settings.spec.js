@@ -11,7 +11,7 @@ test.describe('device info', () => {
   test('lists firmware, network and system details', async ({ app }) => {
     const { page } = app;
     await expect(devRow(page, 'Firmware')).toContainText('1.4.2');
-    await expect(devRow(page, 'Hostname')).toContainText('bumblebxx.local');
+    await expect(devRow(page, 'Hostname')).toContainText('bbxx.local');
     await expect(devRow(page, 'Network')).toContainText('connected, 100 Mbps full duplex');
     await expect(devRow(page, 'Address mode')).toContainText('DHCP');
     await expect(devRow(page, 'IP address')).toContainText('192.168.1.50');
@@ -70,10 +70,37 @@ test.describe('network', () => {
     await page.locator('#ngw').fill('192.168.97.40');
     await page.locator('#ndns').fill('8.8.8.8');
     await page.locator('#saveNet').click();
-    await expect(page.locator('#netMsg')).toHaveText('Saved. Bumblebxx reboots; with a new address, open it under that address.');
+    await expect(page.locator('#netMsg')).toHaveText('Saved. Bumblebxx reboots; with a new address or hostname, open it under that one.');
     await expect(page.locator('#netMsg')).toHaveClass(/ok/);
-    expect(dev.lastBody('/api/network')).toEqual({ dhcp: false, ip: '192.168.97.158', subnet: '255.255.255.0', gateway: '192.168.97.40', dns: '8.8.8.8' });
+    expect(dev.lastBody('/api/network')).toEqual({ hostname: 'bbxx', dhcp: false, ip: '192.168.97.158', subnet: '255.255.255.0', gateway: '192.168.97.40', dns: '8.8.8.8' });
   });
+
+  test('shows the hostname from the device and saves a new one', async ({ app, dev }) => {
+    const { page } = app;
+    await expect(page.locator('#nhost')).toHaveValue('bbxx');
+    await page.locator('#nhost').fill('  shack-1 ');
+    await page.locator('#saveNet').click();
+    await expect(page.locator('#netMsg')).toHaveClass(/ok/);
+    expect(dev.lastBody('/api/network').hostname).toBe('shack-1');
+    expect(dev.settings.hostname).toBe('shack-1');
+  });
+
+  test('the hostname field stops at 63 characters; the device rejects 64', async ({ app, dev }) => {
+    await expect(app.page.locator('#nhost')).toHaveAttribute('maxlength', '63');
+    expect(dev.respond('/api/network', 'POST', { hostname: 'a'.repeat(63), dhcp: true }).json.ok).toBe(true);
+    expect(dev.respond('/api/network', 'POST', { hostname: 'a'.repeat(64), dhcp: true }).json.error).toMatch(/^Hostname must be 1-63/);
+  });
+
+  for (const bad of ['', '-bbxx', 'bbxx-', 'bb.xx', 'bb xx']) {
+    test(`hostname ${JSON.stringify(bad)} is rejected with the firmware text`, async ({ app, dev }) => {
+      const { page } = app;
+      await page.locator('#nhost').fill(bad);
+      await page.locator('#saveNet').click();
+      await expect(page.locator('#netMsg')).toHaveText("Hostname must be 1-63 letters, digits or '-', not starting or ending with '-'");
+      await expect(page.locator('#netMsg')).toHaveClass(/err/);
+      expect(dev.settings.hostname).toBe('bbxx');
+    });
+  }
 
   test('a rejected configuration shows the error', async ({ app, dev }) => {
     const { page } = app;

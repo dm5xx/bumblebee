@@ -59,7 +59,7 @@ test.describe('connecting', () => {
     await open(page);
     await connect(page);
     await expect(cells(page, 'Firmware')).toContainText('1.4.2');
-    await expect(cells(page, 'Hostname')).toContainText('bumblebxx.local');
+    await expect(cells(page, 'Hostname')).toContainText('bbxx.local');
     await expect(cells(page, 'Network')).toContainText('connected, 100 Mbps');
     await expect(cells(page, 'Address mode')).toContainText('DHCP');
     await expect(cells(page, 'MAC address')).toContainText('AA:BB:CC:DD:EE:FF');
@@ -86,7 +86,7 @@ test.describe('connecting', () => {
     await open(page);
     await connect(page);
     const links = page.locator('#openRow a');
-    await expect(links).toHaveText(['Open http://192.168.1.50/', 'Open http://bumblebxx.local/']);
+    await expect(links).toHaveText(['Open http://192.168.1.50/', 'Open http://bbxx.local/']);
     await expect(links.nth(0)).toHaveAttribute('href', 'http://192.168.1.50/');
     await expect(links.nth(0)).toHaveAttribute('target', '_blank');
   });
@@ -162,6 +162,8 @@ test.describe('commands', () => {
   test('Save & reboot sends the network settings', async ({ page }) => {
     await open(page);
     await connect(page);
+    await expect(page.locator('#hostname')).toHaveValue('bbxx');
+    await page.locator('#hostname').fill(' shack-1 ');
     await page.locator('#dhcp').uncheck();
     await page.locator('#ip').fill('192.168.97.158');
     await page.locator('#subnet').fill('255.255.255.0');
@@ -172,7 +174,7 @@ test.describe('commands', () => {
     await expect(page.locator('#netMsg')).toHaveClass(/ok/);
     await expect(page.locator('#portBadge')).toHaveText('rebooting...');
     expect((await sent(page)).find(c => c.cmd === 'setNetwork')).toEqual({
-      cmd: 'setNetwork', dhcp: false, ip: '192.168.97.158', subnet: '255.255.255.0', gateway: '192.168.97.40', dns: '8.8.8.8',
+      cmd: 'setNetwork', hostname: 'shack-1', dhcp: false, ip: '192.168.97.158', subnet: '255.255.255.0', gateway: '192.168.97.40', dns: '8.8.8.8',
     });
   });
 

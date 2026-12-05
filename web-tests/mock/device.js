@@ -8,6 +8,7 @@ const BANDS = fw.bands;
 const bandName = hz => (BANDS.find(b => hz >= b.minHz && hz <= b.maxHz) || { name: '' }).name;
 
 const RELAY = 'http://192.168.0.104:59';
+const HOSTNAME_ERROR = "Hostname must be 1-63 letters, digits or '-', not starting or ending with '-'";
 
 // Live radio state per source, as the firmware reports it.
 const flexRadio = () => ({
@@ -133,7 +134,7 @@ function makeDevice(options = {}) {
 
     // /api/settings
     settings: {
-      version: '1.4.2', hostname: 'bumblebxx', network: 'connected', link: '100 Mbps full duplex', ip: '192.168.1.50',
+      version: '1.4.2', hostname: 'bbxx', network: 'connected', link: '100 Mbps full duplex', ip: '192.168.1.50',
       dnsServer: '192.168.1.1', mac: 'AA:BB:CC:DD:EE:FF',
       netConfig: { dhcp: true, ip: '', subnet: '', gateway: '', dns: '' },
       hotSwitchProtect: true, authUser: 'admin',
@@ -305,7 +306,13 @@ function makeDevice(options = {}) {
       return { ok: true, frequencyHz: hz, mode, band, bridges };
     },
     'GET /api/settings': () => ({ ...dev.settings }),
+    // Hostname as config/SettingsValidator.cpp validateHostname (optional: missing keeps the current name).
     'POST /api/network': body => {
+      if (body.hostname !== undefined) {
+        const name = String(body.hostname).trim();
+        if (!/^[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?$/.test(name)) return fail(HOSTNAME_ERROR);
+        dev.settings.hostname = name;
+      }
       dev.settings.netConfig = { dhcp: body.dhcp, ip: body.ip, subnet: body.subnet, gateway: body.gateway, dns: body.dns };
       return ok(true);
     },
@@ -498,4 +505,4 @@ function fakeFirmware(info = '1.5.0:normal', size = 20000) {
   return image;
 }
 
-module.exports = { makeDevice, firmwareInfoOf, fakeFirmware, BANDS, RELAY, fw };
+module.exports = { makeDevice, firmwareInfoOf, fakeFirmware, BANDS, RELAY, HOSTNAME_ERROR, fw };

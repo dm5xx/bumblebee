@@ -37,8 +37,8 @@ UDP status beacon (user decisions 2026-12-05): `net/UdpBeacon` (loop) -> core/Ud
 when the fingerprint changed and then stayed unchanged for cooldownS (default 2 s, every change restarts the wait,
 switching on counts as a change), otherwise heartbeatS (default 60 s) after the last packet (or after switching on); the heartbeat
 also fires while the status keeps changing faster than the cool-down (user decision 2026-12-05). JSON with the /api/state
-field names: `{"src":"flex118","ptt":false,"slices":[{"name":"A","frequencyHz":..,"mode":"USB","band":"20m",
-"rxAnt":"ANT1","txAnt":"ANT1","tx":true}]}`; src/name/frequencyHz/mode always, band / rxAnt+txAnt / tx+ptt by
+field names: `{"src":"flex118","hostname":"bbxx","ptt":false,"slices":[{"name":"A","frequencyHz":..,"mode":"USB","band":"20m",
+"rxAnt":"ANT1","txAnt":"ANT1","tx":true}]}`; src/hostname/name/frequencyHz/mode always, band / rxAnt+txAnt / tx+ptt by
 checkbox (default off); slices only while the radio is connected. src = flex<last octet of the connected radio's IP,
 before that of settings.flex.host> | civ<own IP octet> | ser<own IP octet>. PTT counts as a change only with
 `pttIsChange` (default off). GET/POST /api/beacon (web/BeaconApi, live, no reboot); live state `beacon {enabled,
@@ -165,7 +165,8 @@ USB side: `SerialConfigService` (line-based JSON at 115200 baud) for `tools/seri
 
 ## Persistence
 
-LittleFS: `/settings.json` (`Settings`: hostname, network, auth user/password, source, flex host/port, civ
+LittleFS: `/settings.json` (`Settings`: hostname (default `BUMBLEBXX_HOSTNAME` from platformio.ini, "bbxx";
+set with the network settings in the web UI / USB page, saved value wins, reboot applies it), network, auth user/password, source, flex host/port, civ
 {model, rigAddress, controllerAddress, baud, pollMs}, bridge {enabled, model, address, baud, intervalS}, serial {model, baud, stopBits,
 pollMs, autoInfo}, serialBridge {enabled, model, baud, stopBits, intervalS}, hotSwitchProtect; one field list
 `visitSettings()` in LittleFsSettingsRepository drives load and save: a new field = one line, keys never renamed) and

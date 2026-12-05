@@ -87,13 +87,17 @@ void SerialConfigService::setNetwork(const JsonDocument& request) {
   network.subnet.trim();
   network.gateway.trim();
   network.dns.trim();
+  // Optional for older clients: missing = keep the current name.
+  String hostname = request["hostname"] | settings_.hostname.c_str();
+  hostname.trim();
   String error;
-  if (!validateNetwork(network, error)) {
+  if (!validateNetwork(network, error) || !validateHostname(hostname, error)) {
     sendError(error.c_str());
     return;
   }
 
   settings_.network = network;
+  settings_.hostname = hostname;
   saver_.requestSettingsSave();
   sendOk("setNetwork", true);
   system_.scheduleReboot(1000);

@@ -71,7 +71,7 @@ test.describe('responses: mock vs firmware JSON', () => {
     expect(get(dev, '/api/beacon')).toMatchObject({ enabled: true, address: '192.168.97.255', port: 9000, cooldownS: 0, heartbeatS: 5, band: true, tx: true });
     // The firmware error texts are the ones the mock gives.
     const validator = require('fs').readFileSync(require('path').join(__dirname, '../../src/config/SettingsValidator.cpp'), 'utf8');
-    for (const text of ['Beacon address must look like 255.255.255.255 or 192.168.1.255', 'Cool-down must be 0-60 s', 'Heartbeat must be 5-3600 s']) {
+    for (const text of [require('../mock/device').HOSTNAME_ERROR, 'Beacon address must look like 255.255.255.255 or 192.168.1.255', 'Cool-down must be 0-60 s', 'Heartbeat must be 5-3600 s']) {
       expect(validator).toContain(text);
     }
   });

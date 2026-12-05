@@ -87,8 +87,13 @@ struct BeaconSettings {
   bool pttIsChange = false;
 };
 
+// Hostname at first start (platformio.ini); the one saved from the web UI / USB setup page wins afterwards.
+#ifndef BUMBLEBXX_HOSTNAME
+#define BUMBLEBXX_HOSTNAME "bbxx"
+#endif
+
 struct Settings {
-  String hostname = "bumblebxx";
+  String hostname = BUMBLEBXX_HOSTNAME;
   NetworkSettings network;
   AuthSettings auth;
   // The one source that drives the rules; changing it clears the rules and reboots.

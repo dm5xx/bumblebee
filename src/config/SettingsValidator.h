@@ -7,6 +7,8 @@
 namespace bumblebxx {
 
 bool validateNetwork(const NetworkSettings& network, String& error);
+// DNS label: 1-63 letters, digits or '-', not starting or ending with '-'.
+bool validateHostname(const String& hostname, String& error);
 bool validateAuth(const String& user, const String& password, String& error);
 bool validateFlexEndpoint(const String& host, long port, String& error);
 // Raw values from a request; ranges checked before they are narrowed into CivSettings/BridgeSettings.

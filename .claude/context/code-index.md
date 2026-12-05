@@ -80,7 +80,7 @@ Types and public methods per header, line counts, constants and UI functions. Op
     `~IRuleRepository, load, save`
   - **LittleFsRuleRepository**  
     `LittleFsRuleRepository, load, save`
-- **Settings.h (113)**
+- **Settings.h (118)**
   - **NetworkSettings**
   - **AuthSettings**
   - **FlexSettings**
@@ -92,9 +92,9 @@ Types and public methods per header, line counts, constants and UI functions. Op
   - **Settings**
   - **ISettingsRepository**  
     `~ISettingsRepository, load, save`
-- SettingsValidator.cpp (177)
-- **SettingsValidator.h (23)**
-  functions: `validateNetwork, validateAuth, validateFlexEndpoint, validateCiv, validateCat, validateBridge, validateSerialBridge, validateBeacon`
+- SettingsValidator.cpp (188)
+- **SettingsValidator.h (25)**
+  functions: `validateNetwork, validateHostname, validateAuth, validateFlexEndpoint, validateCiv, validateCat, validateBridge, validateSerialBridge, validateBeacon`
 
 ### src/core/
 
@@ -287,7 +287,7 @@ Types and public methods per header, line counts, constants and UI functions. Op
 - **NetworkServices.h (38)**
   - **NetworkServices** - Owns the Mongoose event manager that runs every connection (web server, Flex, URL calls) in loop(), plus the mDNS responder for <hostname>.local.  
     `NetworkServices, begin, loop, manager`
-- UdpBeacon.cpp (125)
+- UdpBeacon.cpp (126)
 - **UdpBeacon.h (58)**
   - **UdpBeacon** - UDP status beacon: sends the status of the open slices as JSON to settings.address:port (default the limited broadcast 255.255.255.255:14555) when it changed and then stayed unchanged for cooldownS...  
     `settings_, loop, beaconEnabled, beaconSent`
@@ -314,7 +314,7 @@ Types and public methods per header, line counts, constants and UI functions. Op
 
 ### src/serial/
 
-- SerialConfigService.cpp (154)
+- SerialConfigService.cpp (158)
 - **SerialConfigService.h (52)**
   - **SerialConfigService** - Line based JSON protocol on the USB serial port, used by tools/serial-config.html. {"cmd":"get"} {"cmd":"setNetwork","dhcp":false,"ip":"...","subnet":"...","gateway":"...","dns":"..."}   saves and ...  
     `loop`
@@ -389,7 +389,7 @@ Types and public methods per header, line counts, constants and UI functions. Op
 - **LiveStatePublisher.h (41)**
   - **LiveStatePublisher** - Pushes the live state to WebSocket clients on /ws whenever it changes. Skips a client whose send buffer is still full from the previous message. While the heap is low (IHealthStatus::shedding) it p...  
     `LiveStatePublisher, begin, loop, clientCount`
-- RestApi.cpp (267)
+- RestApi.cpp (271)
 - **RestApi.h (69)**
   - **RestApiDependencies**
   - **RestApi** - JSON endpoints under /api used by the web UI: state, rules, fires, backup, device settings. The connection (web/ConnectionApi) and the bridges (web/BridgeApi) have their own classes.  
@@ -409,7 +409,7 @@ Types and public methods per header, line counts, constants and UI functions. Op
 - build_web.py (96)
 - gen_context.py (151)
 - make_dist.py (147)
-- **serial-config.html (291)**
+- **serial-config.html (293)**
   JS: `log, showMsg, setControls, syncDhcp, setBadge, send, command, showInfo, handleLine, readLoop, disconnect`
 - web_variant.py (43)
 
@@ -420,7 +420,7 @@ Types and public methods per header, line counts, constants and UI functions. Op
 
 ### web/
 
-- **index.html (1307)**
+- **index.html (1309)**
   JS: `el, wordLow, firstMask, fmt, fmtShort, parse, bandFor, msg, setLink, api, fill, action, applyBeacon, sliceCard, applySlices, ruleText, bootStart, showMemRestart, applyState, loadFires, ago, fireResult, showFires, showInfo, startPoll, socket, bandSelect, antennaSelect, chNames, urlOk, phFind, expand, expanded, phUses, checkPlaceholders, renamePlaceholder, renderPlaceholders, showPlaceholderChecks, checkRules, showChecks, render, markDirty, loadRules, rulesOut, placeholdersOut, saveRules, fire, freeBand, bandRule, setRules, stamp, rulesetError, hex, civAddress, civModelOf, civCaps, fillCivModels, catModelOf, catCaps, catHint, fillCatBauds, fillCatModels, showCatModel, sbHint, syncSource, loadConn, loadBridge, loadSerialBridge, bridgeQuery, showBridgeUrl, loadSim, simPost, simPlaceholder, prefillSimBase, loadSettings, syncDhcp, post, num, loadBeacon, pause, fwSplit, fwText, fwSync, fwInfoOf, loadUpdate, fwUpload, fwWait`
 
 ### Constants

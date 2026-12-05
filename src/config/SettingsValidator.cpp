@@ -37,6 +37,17 @@ bool validateNetwork(const NetworkSettings& network, String& error) {
   return true;
 }
 
+bool validateHostname(const String& hostname, String& error) {
+  const size_t length = hostname.length();
+  bool valid = length >= 1 && length <= 63 && hostname[0] != '-' && hostname[length - 1] != '-';
+  for (size_t i = 0; valid && i < length; ++i) {
+    const char c = hostname[i];
+    valid = (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '-';
+  }
+  if (!valid) error = F("Hostname must be 1-63 letters, digits or '-', not starting or ending with '-'");
+  return valid;
+}
+
 bool validateAuth(const String& user, const String& password, String& error) {
   if (user.isEmpty() || user.length() > 32) {
     error = F("User must be 1-32 characters");

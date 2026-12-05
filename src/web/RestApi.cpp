@@ -215,13 +215,17 @@ void RestApi::postNetwork(HttpRequest& request, JsonVariantConst body) {
   network.subnet.trim();
   network.gateway.trim();
   network.dns.trim();
+  // Optional for older clients: missing = keep the current name.
+  String hostname = body["hostname"] | deps_.settings.hostname.c_str();
+  hostname.trim();
   String error;
-  if (!validateNetwork(network, error)) {
+  if (!validateNetwork(network, error) || !validateHostname(hostname, error)) {
     request.sendError(error.c_str());
     return;
   }
 
   deps_.settings.network = network;
+  deps_.settings.hostname = hostname;
   deps_.saver.requestSettingsSave();
   request.sendOk(true);
   deps_.system.scheduleReboot(1500);
