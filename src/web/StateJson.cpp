@@ -36,14 +36,16 @@ void writeDeviceInfo(JsonObject out, const Settings& settings, const INetworkSta
 }
 
 void writeSystemInfo(JsonObject out, const HealthMonitor& health) {
-  const uint32_t freeHeap = ESP.getFreeHeap();
-  const uint32_t largestBlock = ESP.getMaxAllocHeap();
+  const uint32_t freeHeap = HealthMonitor::freeHeap();
+  const uint32_t largestBlock = HealthMonitor::largestFreeBlock();
   out["uptimeS"] = millis() / 1000;
   out["freeHeap"] = freeHeap;
   out["minFreeHeap"] = health.minFreeHeap();
   out["maxFreeBlock"] = largestBlock;
   out["loopStackFree"] = health.loopStackFree();
-  out["heapFragmentation"] = freeHeap == 0 ? 0 : 100 - largestBlock * 100 / freeHeap;
+  // Not fragmentation: the heap is several separate RAM regions, so the largest block is at most the largest region
+  // (~113 KB) and this share never reaches 0. Watch it for change over time, not for its absolute value.
+  out["heapOutsideLargestBlock"] = freeHeap == 0 ? 0 : 100 - largestBlock * 100 / freeHeap;
   JsonObject cpu = out["cpu"].to<JsonObject>();
   cpu["core0"] = health.cpu().loadPercent(0);
   cpu["core1"] = health.cpu().loadPercent(1);

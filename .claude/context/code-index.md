@@ -33,9 +33,9 @@ Types and public methods per header, line counts, constants and UI functions. Op
   - **FirmwareValidation** - Rollback after a web update (user decision 2026-12-04): a new firmware starts as "pending verify" and counts as good once it has run kValidAfterMs with Ethernet connected and the web server listeni...  
     `FirmwareValidation, begin, loop, pendingVerify, rolledBack, partition`
 - HealthMonitor.cpp (65)
-- **HealthMonitor.h (48)**
+- **HealthMonitor.h (53)**
   - **HealthMonitor** - Watches the heap (core/HeapGuard): sheds web load when it runs low and restarts at a quiet moment when it stays critical. Also measures the CPU load and knows why the chip last reset.  
-    `system_, begin, loop, simulateCriticalHeap, shedding, lowMemoryRestart, minFreeHeap, loopStackFree, resetReason, cpu`
+    `system_, begin, loop, simulateCriticalHeap, shedding, lowMemoryRestart, freeHeap, largestFreeBlock, minFreeHeap, loopStackFree, resetReason, cpu`
 - LowMemoryRestart.cpp (69)
 - **LowMemoryRestart.h (32)**
   - **LowMemoryRestart** - Hands the active rules across the planned low-memory restart in RTC memory (kept over a software reset, ESP-IDF RTC_NOINIT_ATTR), so the user notices as little as possible: after the restart the sa...  
@@ -377,7 +377,7 @@ Types and public methods per header, line counts, constants and UI functions. Op
   - **RestApiDependencies**
   - **RestApi** - JSON endpoints under /api used by the web UI: state, rules, fires, backup, device settings. The connection (web/ConnectionApi) and the bridges (web/BridgeApi) have their own classes.  
     `RestApi, begin`
-- StateJson.cpp (150)
+- StateJson.cpp (152)
 - **StateJson.h (53)**
   - **StateJsonBuilder** - Live state shown in the web UI: radio (the active source), band, active rule, last fired URL. fireSeq changes with every rule call; the UI then fetches /api/fires.  
     `radios_, write`

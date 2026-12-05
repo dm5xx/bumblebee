@@ -131,7 +131,7 @@ function makeDevice(options = {}) {
       netConfig: { dhcp: true, ip: '', subnet: '', gateway: '', dns: '' },
       hotSwitchProtect: true, authUser: 'admin',
       system: {
-        uptimeS: 3700, freeHeap: 150000, minFreeHeap: 120000, maxFreeBlock: 90000, loopStackFree: 5200, heapFragmentation: 40,
+        uptimeS: 3700, freeHeap: 150000, minFreeHeap: 120000, maxFreeBlock: 90000, loopStackFree: 5200, heapOutsideLargestBlock: 40,
         cpu: { core0: 12, core1: 3, maxLoopMs: 7 }, resetReason: 'power on',
       },
     },

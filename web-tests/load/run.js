@@ -162,7 +162,7 @@ async function main() {
         lastUptime = sys.uptimeS;
         Object.assign(sample, {
           ok: true, uptimeS: sys.uptimeS, freeHeap: sys.freeHeap, minFreeHeap: sys.minFreeHeap,
-          maxFreeBlock: sys.maxFreeBlock, heapFragmentation: sys.heapFragmentation,
+          maxFreeBlock: sys.maxFreeBlock, heapOutsideLargestBlock: sys.heapOutsideLargestBlock,
           core0: sys.cpu.core0, core1: sys.cpu.core1, maxLoopMs: sys.cpu.maxLoopMs,
           link: state.radio.link, fireSeq: state.fireSeq,
         });

@@ -30,7 +30,7 @@ void HealthMonitor::begin(bool lowMemoryRestart) {
   lowMemoryRestart_ = lowMemoryRestart;
   loopTask_ = xTaskGetCurrentTaskHandle();
   resetReason_ = lowMemoryRestart ? "low memory (planned restart)" : resetReasonText(esp_reset_reason());
-  BB_LOG("Reset reason: %s, free heap %u", resetReason_.c_str(), ESP.getFreeHeap());
+  BB_LOG("Reset reason: %s, free heap %u", resetReason_.c_str(), freeHeap());
   cpu_.begin();
 }
 
@@ -40,8 +40,8 @@ void HealthMonitor::loop() {
   if (now - lastCheckMs_ < 1000) return;
   lastCheckMs_ = now;
 
-  const uint32_t freeHeap = ESP.getFreeHeap();
-  const uint32_t largestBlock = ESP.getMaxAllocHeap();
+  const uint32_t freeHeap = HealthMonitor::freeHeap();
+  const uint32_t largestBlock = largestFreeBlock();
   switch (guard_.update(freeHeap, largestBlock, quiet_.quiet(), now)) {
     case HeapGuard::Action::StartShedding:
       BB_LOG("Heap low (free %u, largest block %u): shedding web load", freeHeap, largestBlock);

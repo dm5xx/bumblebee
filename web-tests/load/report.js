@@ -3,7 +3,7 @@
 const fs = require('fs');
 const path = require('path');
 
-const COLUMNS = ['t', 'ok', 'uptimeS', 'freeHeap', 'minFreeHeap', 'maxFreeBlock', 'heapFragmentation', 'core0', 'core1',
+const COLUMNS = ['t', 'ok', 'uptimeS', 'freeHeap', 'minFreeHeap', 'maxFreeBlock', 'heapOutsideLargestBlock', 'core0', 'core1',
   'maxLoopMs', 'link', 'fireSeq', 'sinkTotal', 'wsMessages', 'restOk', 'restErr', 'sourceEvents'];
 
 function toCsv(samples) {

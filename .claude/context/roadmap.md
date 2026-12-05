@@ -48,7 +48,7 @@ Serial CAT (Yaesu), BCD (older Yaesu). Every source sits behind `IRadioSource` (
   CI-V scenario on the device.
 - URL targets mixed: black hole (RFC 5737 192.0.2.x, timeouts) + local sink server on the PC (200, delay, error,
   connection drop; counts arrivals). Extra load: parallel WebSocket clients and REST requests.
-- Observation: poll `GET /api/settings` (`system`: heap, min, largest block, fragmentation, cpu, maxLoopMs) every 1 s
+- Observation: poll `GET /api/settings` (`system`: heap, min, largest block, heapOutsideLargestBlock, cpu, maxLoopMs) every 1 s
   -> CSV + HTML report; pass/fail (no reboot, no heap decline over time).
 - Device data: automatic backup before, restore after; CI-V and bridge settings saved separately (not in the backup).
 - Duration: short run (~5 min) + soak run with selectable length.

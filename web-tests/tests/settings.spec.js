@@ -18,7 +18,7 @@ test.describe('device info', () => {
     await expect(devRow(page, 'DNS server')).toContainText('192.168.1.1');
     await expect(devRow(page, 'MAC address')).toContainText('AA:BB:CC:DD:EE:FF');
     await expect(devRow(page, 'Uptime')).toContainText('1 h 1 min');
-    await expect(devRow(page, 'Free heap')).toContainText('150000 bytes (min 120000, largest block 90000, fragmentation 40 %)');
+    await expect(devRow(page, 'Free heap')).toContainText('150000 bytes (min 120000, largest block 90000, outside the largest block 40 %; the heap consists of separate RAM regions, so this is never 0)');
     await expect(devRow(page, 'Loop stack')).toHaveText(/5200 of 8192 bytes free at the lowest/);
     await expect(devRow(page, 'CPU load')).toContainText('core 0: 12 %, core 1: 3 %');
     await expect(devRow(page, 'CPU load')).toContainText('longest loop pass 7 ms');

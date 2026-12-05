@@ -1102,7 +1102,7 @@ async function loadSettings() {
     fill($('dev'), [['Firmware', d.version], ['Hostname', d.hostname + '.local'], ['Network', d.network + (d.link ? ', ' + d.link : '')],
       ['Address mode', c.dhcp ? 'DHCP' : 'static'], ['IP address', d.ip || '-'], ['DNS server', d.dnsServer || '-'], ['MAC address', d.mac || '-'],
       ['Uptime', Math.floor(s.uptimeS / 3600) + ' h ' + Math.floor(s.uptimeS % 3600 / 60) + ' min'],
-      ['Free heap', s.freeHeap + ' bytes (min ' + s.minFreeHeap + ', largest block ' + s.maxFreeBlock + ', fragmentation ' + s.heapFragmentation + ' %)'],
+      ['Free heap', s.freeHeap + ' bytes (min ' + s.minFreeHeap + ', largest block ' + s.maxFreeBlock + ', outside the largest block ' + s.heapOutsideLargestBlock + ' %; the heap consists of separate RAM regions, so this is never 0)'],
       ['Loop stack', s.loopStackFree + ' of 8192 bytes free at the lowest'],
       ...s.cpu ? [['CPU load', 'core 0: ' + s.cpu.core0 + ' %, core 1: ' + s.cpu.core1 + ' % (last second); longest loop pass ' + s.cpu.maxLoopMs + ' ms (last 1-2 min)']] : [],
       ['Last reset', s.resetReason]]);

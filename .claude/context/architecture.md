@@ -44,7 +44,13 @@ CatBridge (app/, thin) -> core/CatBridgeEngine: same TX slice value -> CatRigEmu
   pending" until then). Other bridge settings apply live. Static RAM 51432 -> 46464 bytes (2026-12-05).
   A/B on hardware (sim firmware, Flex source, bridges off, idle, uptime 124-136 s, 2026-12-05): dc68f78 free heap
   ~259660 / min 257560 -> 641356e ~263950 / min 262024 (+~4.3 KB free, +4.5 KB min); largest block 110580 in both;
-  loop stack free at the lowest ~5050 of 8192 bytes.
+  loop stack free at the lowest ~5050 of 8192 bytes. (Those heap figures are still ESP.getFreeHeap(), see below.)
+- Heap figures (since 2026-12-05) count only what malloc/new can use: `HealthMonitor::freeHeap/largestFreeBlock/
+  minFreeHeap` = heap_caps_*(MALLOC_CAP_8BIT). ESP.getFreeHeap() (MALLOC_CAP_INTERNAL) also counts ~52 KB of
+  32-bit-only IRAM (measured idle: 266492 vs 213980), so HeapGuard thresholds would have fired too late. Regions
+  measured with heap_caps_print_heap_info: 0x3FFE4350 113840 B (largest block 110580 lives here), 0x3FFC9AE0
+  91424 B, 0x3FFE0440 15072 B, six small regions full. `heapOutsideLargestBlock` (was heapFragmentation) is
+  structural (separate regions), never 0: watch its trend only.
 - One rule set. Switching the source (POST /api/connection with another `source`) clears the rules, saves and reboots.
   Backups carry `source`; restoring a backup of another source is refused (no `source` = flex).
 - UI wording per source comes from `writeSourceView()`: `channelWord` ("Slice"/"VFO"), `antennaMode` ("rxtx"/"single").

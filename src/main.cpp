@@ -111,7 +111,7 @@ void logDiagnostics() {
   BB_LOG("Status: network %s %s | heap free %u, largest block %u, min %u, loop stack free %u | http %d, ws %u"
          " | radio %s, rx %lu B / %lu lines"
          " | cpu core0 %u%% (peak %u%%), core1 %u%% (peak %u%%), loop max %lu ms, %lu loops/s",
-         networkStateName(ethernet.state()), ethernet.ipAddress().c_str(), ESP.getFreeHeap(), ESP.getMaxAllocHeap(),
+         networkStateName(ethernet.state()), ethernet.ipAddress().c_str(), HealthMonitor::freeHeap(), HealthMonitor::largestFreeBlock(),
          health.minFreeHeap(), static_cast<unsigned>(health.loopStackFree()), httpServer.openConnections(),
          static_cast<unsigned>(livePublisher.clientCount()), radioLinkName(radios.active().state().link), static_cast<unsigned long>(radioBytes),
          static_cast<unsigned long>(radioLines), cpu.averagePercent[0], cpu.peakPercent[0], cpu.averagePercent[1],
