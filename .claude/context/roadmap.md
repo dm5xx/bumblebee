@@ -1,6 +1,6 @@
 # Roadmap and decisions (user, 2026-12-03)
 
-Protocol facts: `knowledge/civ.md`. This file is intent; architecture.md describes what the code does today.
+Protocol facts: `~/knowledge/proto/civ.md`, `cat.md`. This file is intent; architecture.md describes what the code does today.
 
 ## Step 1 (done): FlexRadio source
 Rules for 4 slices, UI is functionally fine as built. Future sources: CI-V (Icom, CIVmasterLib as reference),

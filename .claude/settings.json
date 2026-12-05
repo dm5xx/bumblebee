@@ -7,5 +7,18 @@
       "Read(./web-tests/test-results/**)",
       "Read(./compile_commands.json)"
     ]
+  },
+  "hooks": {
+    "SessionStart": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "bash .claude/hooks/kb.sh",
+            "timeout": 30
+          }
+        ]
+      }
+    ]
   }
 }

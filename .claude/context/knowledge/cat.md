@@ -1,3 +1,5 @@
+> superseded by ~/knowledge/proto/cat.md (2026-12-05); kept for history, do not extend.
+
 # Serial CAT: Kenwood, Elecraft, Yaesu (ASCII), OM4000A RS232 input
 
 source: vendor command references in `docs/cat/` (PDF + markitdown `.md`, grep these):

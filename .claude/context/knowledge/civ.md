@@ -1,3 +1,5 @@
+> superseded by ~/knowledge/proto/civ.md (2026-12-05); kept for history, do not extend.
+
 # Icom CI-V protocol, CIVmasterLib, OM Power OM4000A (CI-V input)
 
 source: Icom IC-9700 CI-V Reference Guide (https://www.rigpix.com/icom/ic9700_civ_v2.pdf, local `docs/icom-ic9700-civ-reference.md`,

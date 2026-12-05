@@ -3,7 +3,7 @@
 Frequency watcher on a WT32-ETH01. It follows one radio source (FlexRadio slices over the SmartSDR TCP API, or an
 Icom rig over CI-V), and when a slice/VFO settles in a configured frequency range it calls HTTP URLs (relay boards
 etc.). Bridge mode re-sends the source's TX frequency over CI-V as an Icom rig (e.g. for an OM Power PA).
-Web UI + USB setup page. Roadmap and user decisions: roadmap.md; CI-V protocol facts: knowledge/civ.md.
+Web UI + USB setup page. Roadmap and user decisions: roadmap.md; protocol facts: ~/knowledge/proto/{civ,cat,flexradio-smartsdr-api}.md.
 
 ## Data flow
 
@@ -48,7 +48,7 @@ CatBridge (app/, thin) -> core/CatBridgeEngine: same TX slice value -> CatRigEmu
 - CI-V: `CivRigClient` polls 03, 04, [07 D2, 25 01, 26 01 if mainSub], [12 if antennas], 1C 00 round robin (pollMs) and takes transceive frames; a
   query answered NG or missed 3x while the rig answers others is dropped until the link is lost (3 s silence).
   It rebuilds its `RadioState` only after a frame, timeout or reset (`dirty_`), so idle `loop()` passes stay cheap.
-  TX is always Main (split on Main/Sub rigs not handled; 1C 03 unused). Model facts: knowledge/civ.md.
+  TX is always Main (split on Main/Sub rigs not handled; 1C 03 unused). Model facts: ~/knowledge/proto/civ.md.
 - CI-V hardware: none yet (`civHardware = nullptr` in main.cpp, link stays disconnected). Planned UART with
   opto-coupler/level shifter on free WT32-ETH01 pins (UART0 = USB setup port); pins to be chosen from the datasheet.
 - Serial CAT (step 3, roadmap.md; phases 1-2 done = core + source "serial"): `core/CatModels` (16 Kenwood/Elecraft/Yaesu
