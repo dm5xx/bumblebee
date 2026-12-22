@@ -59,6 +59,7 @@ const fn = {
   getSerialBridge: body(restApi, /void \w+Api::getSerialBridge\(/),
   getSim: body(simApi, /void SimulationApi::getSim\(/),
   fireResult: body(stateJson, /void writeFireResult\(/),
+  loggerStations: body(stateJson, /void writeLoggerStations\(/),
   fireHistory: body(stateJson, /void writeFireHistory\(/),
   deviceInfo: body(stateJson, /void writeDeviceInfo\(/),
   systemInfo: body(stateJson, /void writeSystemInfo\(/),
@@ -91,7 +92,7 @@ const serial = name => keys(body(serialSvc, new RegExp('void SerialConfigService
 
 // constexpr size_t kName = 123;
 const constants = {};
-for (const file of ['src/core/Rule.h', 'src/core/Placeholder.h', 'src/core/Slices.h']) {
+for (const file of ['src/core/Rule.h', 'src/core/Placeholder.h', 'src/core/Slices.h', 'src/core/Channels.h']) {
   for (const m of read(file).matchAll(/constexpr\s+\w+\s+(k\w+)\s*=\s*(\d+)\s*;/g)) constants[m[1]] = Number(m[2]);
 }
 const need = name => {
@@ -103,30 +104,34 @@ const bands = [...read('src/core/BandPlan.cpp').matchAll(/\{"(\w+)",\s*(\d+),\s*
   .map(m => ({ name: m[1], minHz: Number(m[2]), maxHz: Number(m[3]) }));
 if (!bands.length) throw new Error('firmware band plan not found');
 
-// Rule channels per source, as core/Channels.h defines them: Flex slices A.. from bit 0, then the CI-V channels.
-const civNames = [...((channelsH.match(/kCivChannelNames\[\]\s*=\s*\{([^}]*)\}/) || [])[1] || '').matchAll(/"(\w+)"/g)].map(m => m[1]);
+// Rule channels per source, as core/Channels.h defines them: Flex slices A.. from bit 0, then CI-V, CAT and logger.
+const names = key => [...((channelsH.match(new RegExp(key + '\\[\\]\\s*=\\s*\\{([^}]*)\\}')) || [])[1] || '').matchAll(/"([\w-]+)"/g)].map(m => m[1]);
+const civNames = names('kCivChannelNames');
 if (!civNames.length) throw new Error('firmware CI-V channel names not found');
-const catNames = [...((channelsH.match(/kCatChannelNames\[\]\s*=\s*\{([^}]*)\}/) || [])[1] || '').matchAll(/"(\w+)"/g)].map(m => m[1]);
+const catNames = names('kCatChannelNames');
 if (!catNames.length) throw new Error('firmware serial CAT channel names not found');
+const loggerNames = names('kLoggerChannelNames');
+if (!loggerNames.length) throw new Error('firmware logger channel names not found');
 const sliceCount = need('kSliceCount');
+const loggerStations = need('kLoggerStations');
 const channels = {
   flex: Array.from({ length: sliceCount }, (_, i) => ({ bit: i, name: String.fromCharCode(65 + i) })),
   civ: civNames.map((name, i) => ({ bit: sliceCount + i, name })),
   serial: catNames.map((name, i) => ({ bit: sliceCount + civNames.length + i, name })),
+  logger: loggerNames.map((name, i) => ({ bit: sliceCount + civNames.length + catNames.length + i, name })),
 };
 // writeSourceView(): how the UI names channels and antennas per source ("rig" = CI-V and serial CAT).
 const rigLine = fn.sourceView.match(/const bool rig = ([^;]+);/);
 if (!rigLine || !/SourceId::Civ/.test(rigLine[1]) || !/SourceId::Cat/.test(rigLine[1])) throw new Error('firmware writeSourceView: rig sources not found');
-const viewField = name => {
-  const m = fn.sourceView.match(new RegExp('"' + name + '"\\] = rig \\? "(\\w+)" : "(\\w+)"'));
-  if (!m) throw new Error('firmware writeSourceView: ' + name + ' not found');
-  return { rig: m[1], flex: m[2] };
-};
-const word = viewField('channelWord'), antenna = viewField('antennaMode');
+if (!/const bool logger = source == SourceId::Logger;/.test(fn.sourceView)) throw new Error('firmware writeSourceView: logger source not found');
+const wordLine = fn.sourceView.match(/"channelWord"\] = logger \? "(\w+)" : rig \? "(\w+)" : "(\w+)"/);
+const antLine = fn.sourceView.match(/"antennaMode"\] = rig \|\| logger \? "(\w+)" : "(\w+)"/);
+if (!wordLine || !antLine || !/"tagConditions"\] = logger;/.test(fn.sourceView)) throw new Error('firmware writeSourceView: fields not found');
 const view = {
-  flex: { channelWord: word.flex, antennaMode: antenna.flex },
-  civ: { channelWord: word.rig, antennaMode: antenna.rig },
-  serial: { channelWord: word.rig, antennaMode: antenna.rig },
+  flex: { channelWord: wordLine[3], antennaMode: antLine[2], tagConditions: false },
+  civ: { channelWord: wordLine[2], antennaMode: antLine[1], tagConditions: false },
+  serial: { channelWord: wordLine[2], antennaMode: antLine[1], tagConditions: false },
+  logger: { channelWord: wordLine[1], antennaMode: antLine[1], tagConditions: true },
 };
 
 // Icom rig models (core/CivModels.cpp): key, name, default address, Main/Sub, antennas.
@@ -207,6 +212,7 @@ module.exports = {
   },
   bands,
   channels,
+  loggerStations,
   view,
 
   // 'GET /api/state', 'POST /api/rules', ...
@@ -223,7 +229,9 @@ module.exports = {
 
   // Field names of every response (flat: nesting is ignored).
   response: {
-    state: keys(fn.stateWrite, fn.sourceView, fn.fireResult),
+    // radio.stations (writeLoggerStations) is written only while the logger is the source: see stateLogger.
+    state: keys(fn.stateWrite, fn.sourceView, fn.fireResult).filter(k => k !== 'stations'),
+    stateLogger: keys(fn.stateWrite, fn.sourceView, fn.fireResult, fn.loggerStations),
     rules: keys(fn.getRules, fn.sourceView, fn.bandPlan, fn.writePlaceholders, fn.writeRules),
     fires: keys(fn.fireHistory, fn.fireResult),
     connection: keys(fn.getConnection, fn.catModels),

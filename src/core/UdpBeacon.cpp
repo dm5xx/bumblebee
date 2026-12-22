@@ -31,7 +31,7 @@ uint32_t beaconFingerprint(const RadioState& state, size_t channelCount, const B
                            const std::string& sourceTag) {
   Fnv fnv;
   fnv.add(sourceTag);
-  for (size_t i = 0; i < channelCount && i < kSliceCount; ++i) {
+  for (size_t i = 0; i < channelCount && i < kStateChannels; ++i) {
     const SliceState& slice = state.slices[i];
     if (!slice.open || !state.connected()) continue;
     fnv.add(static_cast<uint8_t>(i));
@@ -50,7 +50,10 @@ uint32_t beaconFingerprint(const RadioState& state, size_t channelCount, const B
 }
 
 std::string beaconSourceTag(SourceId source, uint8_t lastOctet) {
-  std::string tag = source == SourceId::Civ ? "civ" : source == SourceId::Cat ? "ser" : "flex";
+  std::string tag = source == SourceId::Civ      ? "civ"
+                    : source == SourceId::Cat    ? "ser"
+                    : source == SourceId::Logger ? "log"
+                                                 : "flex";
   if (lastOctet != 0) tag += std::to_string(lastOctet);
   return tag;
 }

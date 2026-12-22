@@ -55,6 +55,8 @@ uint32_t rulesFingerprint(const RuleList& rules) {
     mixText(hash, rule.offUrl);
     mixText(hash, rule.rxAntenna);
     mixText(hash, rule.txAntenna);
+    mixNumber(hash, static_cast<uint32_t>(rule.run));
+    mixText(hash, rule.role);
   }
   return hash;
 }

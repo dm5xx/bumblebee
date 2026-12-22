@@ -22,13 +22,13 @@ class RadioRuleBridge : public IRadioListener {
     engine_.setTransmitting(source_, state.transmitting);
     const ChannelBlock& block = channelsOf(source_);
     const uint32_t now = millis();
-    for (size_t i = 0; i < block.count && i < kSliceCount; ++i) {
+    for (size_t i = 0; i < block.count && i < kStateChannels; ++i) {
       const SliceState& slice = state.slices[i];
       const size_t channel = block.first + i;
       if (!slice.open) {
         engine_.onChannelLost(channel);
       } else if (slice.hasFrequency) {
-        engine_.onFrequency(channel, slice.frequencyHz, now, slice.rxAntenna, slice.txAntenna);
+        engine_.onFrequency(channel, slice.frequencyHz, now, slice.rxAntenna, slice.txAntenna, slice.tags);
       }
     }
   }

@@ -10,6 +10,7 @@
 #include "core/ISystem.h"
 #include "core/UdpBeacon.h"
 #include "core/IUrlTrigger.h"
+#include "core/LoggerStations.h"
 #include "core/RuleEngine.h"
 
 namespace bumblebxx {
@@ -30,7 +31,8 @@ void writeFireResult(JsonObject out, const FireResult& fire);
 void writeFireHistory(JsonObject out, const FireHistory& history, const RuleEngine& engine);
 
 // How the UI labels the channels and antennas of a source: Flex "Slice A" with RX and TX antenna,
-// CI-V "VFO Main" with one antenna.
+// CI-V "VFO Main" with one antenna, logger "Radio 1-R1" with one antenna number and Run/S&P + role conditions
+// (tagConditions).
 void writeSourceView(JsonObject out, SourceId source);
 
 // Live state shown in the web UI: radio (the active source), band, active rule, last fired URL.
@@ -42,6 +44,8 @@ class StateJsonBuilder {
       : radios_(radios), rules_(rules), fireLog_(fireLog), network_(network), health_(health), beacon_(beacon) {}
 
   void write(JsonObject out) const;
+  // The logger source's stations (radio.stations in the state); nullptr for other sources.
+  void setLoggerStations(const LoggerStations* stations) { loggerStations_ = stations; }
 
  private:
   const RadioHub& radios_;
@@ -50,6 +54,11 @@ class StateJsonBuilder {
   const INetworkStatus& network_;
   const IHealthStatus& health_;
   const IBeaconStatus& beacon_;
+  const LoggerStations* loggerStations_ = nullptr;
 };
+
+// [{"slot":1,"id":"RUN-PC","ip":"192.168.1.5","app":"N1MM","ageS":3,"activeRadio":1,"radios":[ageS or null, ...],
+//   "refused":false}, ...]: the slots first (also empty ones, id ""), then stations heard but not followed.
+void writeLoggerStations(JsonArray out, const LoggerStations& stations, uint32_t nowMs);
 
 }  // namespace bumblebxx

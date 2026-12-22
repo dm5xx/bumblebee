@@ -47,6 +47,30 @@ const catRadio = key => {
     ],
   };
 };
+// Contest logger (radio/LoggerSource, core/LoggerStations): per station slot Radio 1, Radio 2 and the TX radio.
+// Station 1 = an N1MM PC in SO2R (radio 2 transmits, running), station 2 = a DXLog Mult station (radio 1, S&P).
+// Radio 2 of station 2 was never heard: closed, so the firmware leaves it out of the slices.
+const loggerSlice = (index, freq, mode, tx, run, role, ant) => ({
+  index, name: fw.channels.logger[index].name, tx, hasFrequency: freq > 0, frequencyHz: freq, mode, rxAnt: ant, txAnt: ant,
+  band: bandName(freq), activeRule: -1, run, role,
+});
+const loggerRadio = () => ({
+  source: 'Contest logger', tag: 'LOG', ...fw.view.logger, link: 'connected', rxAntennas: '', txAntennas: '', ptt: false,
+  slices: [
+    loggerSlice(0, 14025000, 'CW', false, 'run', '', '1'),
+    loggerSlice(1, 21025000, 'CW', true, 'run', '', '2'),
+    loggerSlice(2, 21025000, 'CW', true, 'run', '', '2'),
+    loggerSlice(3, 7010000, 'CW', true, 'sp', 'M', '0'),
+    loggerSlice(5, 7010000, 'CW', true, 'sp', 'M', '0'),
+  ],
+  // writeLoggerStations: the two slots first, then stations heard but not followed (slot 0, refused).
+  stations: [
+    { slot: 1, id: 'CONTEST-PC1', ip: '192.168.1.21', app: 'N1MM', ageS: 2, activeRadio: 2, radios: [3, 2], refused: false },
+    { slot: 2, id: 'STN2', ip: '192.168.1.22', app: 'DXLog', ageS: 5, activeRadio: 1, radios: [5, null], refused: false },
+    { slot: 0, id: 'STN3', ip: '192.168.1.23', app: 'DXLog', ageS: 9, activeRadio: 0, radios: [], refused: true },
+  ],
+});
+const RUNS = ['', 'run', 'sp'], ROLES = ['', 'R', 'M', 'R1', 'R2', 'R+'];
 const BAUDS = [4800, 9600, 19200, 38400, 57600, 115200];
 const SCENARIOS = [{ id: 'bands', name: 'Band change (next band every 3 s)' }, { id: 'tune', name: 'Tuning (5 kHz steps every 0.5 s)' }];
 
@@ -75,8 +99,8 @@ function makeDevice(options = {}) {
     },
     placeholders: [{ name: 'relay', value: RELAY }],
     rules: [
-      { minHz: 14000000, maxHz: 14350000, url: '[relay]/set1/0/1', offUrl: '[relay]/set1/0/0', sliceMask: 1, rxAnt: '', txAnt: '' },
-      { minHz: 7000000, maxHz: 7200000, url: 'http://10.0.0.5/40m', offUrl: '', sliceMask: 3, rxAnt: 'ANT1', txAnt: '' },
+      { minHz: 14000000, maxHz: 14350000, url: '[relay]/set1/0/1', offUrl: '[relay]/set1/0/0', sliceMask: 1, rxAnt: '', txAnt: '', run: '', role: '' },
+      { minHz: 7000000, maxHz: 7200000, url: 'http://10.0.0.5/40m', offUrl: '', sliceMask: 3, rxAnt: 'ANT1', txAnt: '', run: '', role: '' },
     ],
 
     // /api/state
@@ -95,6 +119,8 @@ function makeDevice(options = {}) {
       // Firmware defaults (config/Settings.h CatSettings).
       serial: { model: 'ftdx10', baud: 9600, stopBits: 2, pollMs: 200, autoInfo: false },
       serialModels: fw.catModels,
+      // Firmware defaults (config/Settings.h LoggerSettings): N1MM port, both slots free (learnt from the first packets).
+      logger: { port: 12060, stations: ['', ''] },
       info: [['Radio', 'FLEX-6600'], ['Firmware', 'v3.5.9'], ['Slices', '2']],
     },
 
@@ -154,17 +180,24 @@ function makeDevice(options = {}) {
     dev.source = source;
     if (model && source === 'civ') dev.connection.civ.model = model;
     if (model && source === 'serial') dev.connection.serial.model = model;
-    dev.radio = source === 'civ' ? civRadio(dev.connection.civ.model) : source === 'serial' ? catRadio(dev.connection.serial.model) : flexRadio();
+    dev.radio = source === 'civ' ? civRadio(dev.connection.civ.model) : source === 'serial' ? catRadio(dev.connection.serial.model)
+      : source === 'logger' ? loggerRadio() : flexRadio();
     dev.connection.name = dev.radio.source;
     dev.connection.info = source === 'civ'
       ? [['Interface', dev.sim.enabled ? 'simulated Icom rig' : 'none (CI-V hardware not configured yet)'], ['Rig address', '94']]
       : source === 'serial'
         ? [['Interface', dev.sim.enabled ? 'simulated CAT rig' : 'none (serial hardware not configured yet)'], ['Model', catModel(dev.connection.serial.model).name]]
-        : [['Radio', 'FLEX-6600'], ['Firmware', 'v3.5.9'], ['Slices', '2']];
+        : source === 'logger'
+          ? [['UDP port', dev.connection.logger.port + ' (listening)'], ['Packets received', '42'], ['Other datagrams', '0']]
+          : [['Radio', 'FLEX-6600'], ['Firmware', 'v3.5.9'], ['Slices', '2']];
   };
 
   dev.state = () => ({
-    uptimeS: dev.uptimeS, lowMemoryRestart: dev.lowMemoryRestart, network: dev.network, radio: dev.radio, hotSwitch: dev.hotSwitch,
+    uptimeS: dev.uptimeS, lowMemoryRestart: dev.lowMemoryRestart, network: dev.network, hotSwitch: dev.hotSwitch,
+    // Every slice carries run/role (empty outside the logger source); "stations" only with the logger source.
+    radio: (({ stations, ...radio }) => ({
+      ...radio, slices: radio.slices.map(sl => ({ run: '', role: '', ...sl })), ...dev.source === 'logger' ? { stations: stations || [] } : {},
+    }))(dev.radio),
     beacon: { enabled: dev.beacon.enabled, sent: dev.beaconSent },
     lastFire: { ...dev.makeFire(), busy: false }, fireSeq: dev.fireSeq,
   });
@@ -177,8 +210,19 @@ function makeDevice(options = {}) {
     atUptimeS: 970, ms: 35, ...o,
   });
 
-  const channels = () => (dev.source === 'civ' ? civChannels(dev.connection.civ.model) : dev.source === 'serial' ? fw.channels.serial : fw.channels.flex);
-  const withBand = r => ({ ...r, band: bandName(r.minHz) });
+  const channels = () => (dev.source === 'civ' ? civChannels(dev.connection.civ.model) : dev.source === 'serial' ? fw.channels.serial
+    : dev.source === 'logger' ? fw.channels.logger : fw.channels.flex);
+  const withBand = r => ({ run: '', role: '', ...r, band: bandName(r.minHz) });
+  // RuleValidator: role from the DXLog list, Run/S&P and role only on logger channels.
+  const tagError = rules => {
+    const logger = fw.channels.logger.reduce((m, c) => m | (1 << c.bit), 0);
+    for (const [i, r] of rules.entries()) {
+      if (!RUNS.includes(r.run || '')) return 'Rule ' + (i + 1) + ': invalid entry';
+      if (!ROLES.includes(r.role || '')) return 'Rule ' + (i + 1) + ': invalid role (R, M, R1, R2 or R+)';
+      if ((r.run || r.role) && (r.sliceMask & ~logger)) return 'Rule ' + (i + 1) + ': Run/S&P and role need the logger source';
+    }
+    return '';
+  };
   const ok = (rebooting = false) => ({ ok: true, reboot: rebooting });
   const fail = message => ({ __error: message });
 
@@ -197,13 +241,14 @@ function makeDevice(options = {}) {
       const allowed = channels().reduce((m, c) => m | (1 << c.bit), 0);
       const bad = body.rules.findIndex(r => (r.sliceMask & ~allowed) !== 0);
       if (bad >= 0) return fail('Rule ' + (bad + 1) + ': slice or VFO not available for the active source');
+      if (tagError(body.rules)) return fail(tagError(body.rules));
       dev.rules = body.rules; dev.placeholders = body.placeholders || [];
       return ok();
     },
     'POST /api/fire': body => (/^http:\/\//i.test(body.url || '') ? ok() : fail('URL must start with http://')),
     'GET /api/connection': () => ({ source: dev.source, ...dev.connection }),
     'POST /api/connection': body => {
-      if (body.source !== undefined && !['flex', 'civ', 'serial'].includes(body.source)) return fail('Source must be "flex", "civ" or "serial"');
+      if (body.source !== undefined && !['flex', 'civ', 'serial', 'logger'].includes(body.source)) return fail('Source must be "flex", "civ", "serial" or "logger"');
       const key = (body.civ && body.civ.model) || dev.connection.civ.model;
       const model = fw.civModels.find(m => m.key === key);
       if (!model) return fail('Unknown rig model');
@@ -215,6 +260,18 @@ function makeDevice(options = {}) {
       if (serial.baud > cat.maxBaud) return fail(cat.name + ' supports up to ' + cat.maxBaud + ' baud');
       if (serial.stopBits !== 1 && serial.stopBits !== 2) return fail('Stop bits must be 1 or 2');
       if (!(serial.pollMs >= 50 && serial.pollMs <= 5000)) return fail('Poll interval must be 50-5000 ms');
+      // Logger settings (ConnectionApi + SettingsValidator validateLogger): ids trimmed, applied live.
+      const logIn = body.logger || {}, logPort = logIn.port === undefined ? dev.connection.logger.port : logIn.port;
+      let logStations = dev.connection.logger.stations;
+      if (logIn.stations !== undefined) {
+        if (!Array.isArray(logIn.stations) || logIn.stations.length !== fw.loggerStations || logIn.stations.some(x => typeof x !== 'string')) {
+          return fail('logger.stations must be a list of 2 station ids');
+        }
+        logStations = logIn.stations.map(x => x.trim());
+      }
+      if (!(Number.isInteger(logPort) && logPort >= 1 && logPort <= 65535)) return fail('Logger port must be 1-65535');
+      const badStation = logStations.findIndex(id => id.length > 31 || /[\x00-\x1f\x7f]/.test(id));
+      if (badStation >= 0) return fail('Station ' + (badStation + 1) + ': at most 31 printable characters');
       // A rig without sub receiver: rules on Sub would be left without a channel (RestApi::postConnection).
       if (body.source === 'civ' && dev.source === 'civ' && !model.mainSub) {
         const sub = 1 << fw.channels.civ[1].bit, onSub = dev.rules.filter(r => r.sliceMask & sub).length;
@@ -223,6 +280,7 @@ function makeDevice(options = {}) {
       dev.connection.host = body.host; dev.connection.port = body.port;
       if (body.civ) dev.connection.civ = { ...body.civ, model: key };
       dev.connection.serial = serial;
+      dev.connection.logger = { port: logPort, stations: logStations };
       if (body.source === undefined || body.source === dev.source) {
         if (dev.source === 'civ') dev.radio = civRadio(key);
         if (dev.source === 'serial') dev.radio = catRadio(serial.model);
@@ -391,6 +449,7 @@ function makeDevice(options = {}) {
       if (body.type !== fw.backup.type || body.version !== fw.backup.version) return fail('Not a Bumblebxx backup (version ' + fw.backup.version + ')');
       if ((body.source || 'flex') !== dev.source) return fail('The backup is for source ' + (body.source || 'flex') + ': choose that source on the Connect page first');
       if (!Array.isArray(body.rules)) return fail('Expected "rules":[...]');
+      if (tagError(body.rules)) return fail(tagError(body.rules));
       dev.rules = body.rules; dev.placeholders = body.placeholders || [];
       if (body.flex) { dev.connection.host = body.flex.host; dev.connection.port = body.flex.port; }
       if (body.options && typeof body.options.hotSwitchProtect === 'boolean') dev.settings.hotSwitchProtect = dev.hotSwitch.enabled = body.options.hotSwitchProtect;

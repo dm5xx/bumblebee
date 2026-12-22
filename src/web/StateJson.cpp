@@ -66,8 +66,62 @@ void writeBandPlan(JsonArray out) {
 void writeSourceView(JsonObject out, SourceId source) {
   // CI-V and serial CAT rigs: VFOs with one antenna (stored as rxAnt = txAnt); Flex: slices with RX and TX antenna.
   const bool rig = source == SourceId::Civ || source == SourceId::Cat;
-  out["channelWord"] = rig ? "VFO" : "Slice";
-  out["antennaMode"] = rig ? "single" : "rxtx";
+  const bool logger = source == SourceId::Logger;
+  out["channelWord"] = logger ? "Radio" : rig ? "VFO" : "Slice";
+  out["antennaMode"] = rig || logger ? "single" : "rxtx";
+  out["tagConditions"] = logger;
+}
+
+namespace {
+
+const char* runStateKey(RunState run) {
+  switch (run) {
+    case RunState::Run: return "run";
+    case RunState::SearchPounce: return "sp";
+    case RunState::Unknown:
+    default: return "";
+  }
+}
+
+}  // namespace
+
+void writeLoggerStations(JsonArray out, const LoggerStations& stations, uint32_t nowMs) {
+  for (size_t i = 0; i < kLoggerStations; ++i) {
+    const LoggerStations::Slot& slot = stations.slot(i);
+    JsonObject item = out.add<JsonObject>();
+    item["slot"] = i + 1;
+    item["id"] = slot.id.c_str();
+    item["ip"] = slot.seen ? formatIpv4(slot.ip) : "";
+    item["app"] = slot.app.c_str();
+    if (slot.seen) {
+      item["ageS"] = (nowMs - slot.lastMs) / 1000;
+    } else {
+      item["ageS"] = nullptr;
+    }
+    item["activeRadio"] = slot.activeRadio;
+    JsonArray radios = item["radios"].to<JsonArray>();
+    for (const LoggerStations::Radio& radio : slot.radios) {
+      if (radio.seen) {
+        radios.add((nowMs - radio.lastMs) / 1000);
+      } else {
+        radios.add(nullptr);
+      }
+    }
+    item["refused"] = false;
+  }
+  for (size_t i = 0; i < stations.heardCount(); ++i) {
+    const LoggerStations::Heard& heard = stations.heard(i);
+    if (heard.slot >= 0) continue;
+    JsonObject item = out.add<JsonObject>();
+    item["slot"] = 0;
+    item["id"] = heard.id.c_str();
+    item["ip"] = formatIpv4(heard.ip);
+    item["app"] = heard.app.c_str();
+    item["ageS"] = (nowMs - heard.lastMs) / 1000;
+    item["activeRadio"] = 0;
+    item["radios"].to<JsonArray>();
+    item["refused"] = heard.refused;
+  }
 }
 
 void StateJsonBuilder::write(JsonObject out) const {
@@ -98,7 +152,7 @@ void StateJsonBuilder::write(JsonObject out) const {
   beacon["sent"] = beacon_.beaconSent();
   JsonArray slices = radio["slices"].to<JsonArray>();
   const ChannelBlock& channels = channelsOf(radios_.activeId());
-  for (size_t i = 0; i < channels.count && i < kSliceCount; ++i) {
+  for (size_t i = 0; i < channels.count && i < kStateChannels; ++i) {
     const SliceState& slice = state.slices[i];
     if (!slice.open) continue;
     JsonObject item = slices.add<JsonObject>();
@@ -111,10 +165,14 @@ void StateJsonBuilder::write(JsonObject out) const {
     item["mode"] = slice.mode;
     item["rxAnt"] = slice.rxAntenna;
     item["txAnt"] = slice.txAntenna;
+    item["run"] = runStateKey(slice.tags.run);
+    item["role"] = slice.tags.role.c_str();
     const Band* band = slice.hasFrequency ? findBand(slice.frequencyHz) : nullptr;
     item["band"] = band != nullptr ? band->name : "";
     item["activeRule"] = rules_.activeRule(channels.first + i);
   }
+
+  if (loggerStations_ != nullptr) writeLoggerStations(radio["stations"].to<JsonArray>(), *loggerStations_, millis());
 
   JsonObject last = out["lastFire"].to<JsonObject>();
   writeFireResult(last, fireLog_.lastResult());

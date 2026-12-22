@@ -309,8 +309,8 @@ test.describe('saving', () => {
     expect(dev.lastBody('/api/rules')).toEqual({
       placeholders: [{ name: 'relay', value: RELAY }],
       rules: [
-        { minHz: 14000000, maxHz: 14350000, url: '[relay]/set1/0/1', offUrl: '[relay]/set1/0/0', sliceMask: 1, rxAnt: '', txAnt: '' },
-        { minHz: 7000000, maxHz: 7200000, url: 'http://10.0.0.5/40m', offUrl: '', sliceMask: 7, rxAnt: 'ANT1', txAnt: 'ANT2' },
+        { minHz: 14000000, maxHz: 14350000, url: '[relay]/set1/0/1', offUrl: '[relay]/set1/0/0', sliceMask: 1, rxAnt: '', txAnt: '', run: '', role: '' },
+        { minHz: 7000000, maxHz: 7200000, url: 'http://10.0.0.5/40m', offUrl: '', sliceMask: 7, rxAnt: 'ANT1', txAnt: 'ANT2', run: '', role: '' },
       ],
     });
   });

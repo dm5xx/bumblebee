@@ -56,7 +56,7 @@ RuleEngine ruleEngine(urlTrigger, kRuleDebounceMs);
 PersistenceService persistence(settings, settingsRepository, ruleEngine, ruleRepository, systemControl);
 
 // Only the source the settings select is created (in setup()); the bridges create their engines only when enabled.
-ActiveSource activeSource(settings, ethernet, networkServices.manager());
+ActiveSource activeSource(settings, persistence, ethernet, networkServices.manager());
 RadioHub radios(ruleEngine);
 CivBridge civBridge(radios, settings.bridge);
 CatBridge catBridge(radios, settings.serialBridge);
@@ -162,6 +162,7 @@ void setup() {
 #if BUMBLEBXX_SIMULATION
   simulation.setSources(activeSource.civ(), activeSource.cat());
 #endif
+  if (activeSource.logger() != nullptr) stateJson.setLoggerStations(&activeSource.logger()->stations());
 
   restApi.begin();
   connectionApi.begin();

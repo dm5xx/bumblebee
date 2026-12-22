@@ -39,6 +39,19 @@ Serial CAT (Yaesu), BCD (older Yaesu). Every source sits behind `IRadioSource` (
 - Simulation like CI-V: one switch for both ports, virtual Kenwood/Yaesu/Elecraft rig (per model) behind the same byte
   port, same scenarios, simulated PA on the serial bridge.
 
+## Step 4 (decided and implemented 2026-12-22; open: hardware test, real loggers): Contest logger source
+- Loggers: **N1MM Logger+, DXLog.net, OpsLog** (N1MM-compatible RadioInfo over UDP). Not supported: Win-Test and
+  Logger32 (dropped by the user), HAM OFFICE (sends no UDP). Facts: `~/knowledge/proto/logger-udp-n1mm-dxlog.md`,
+  `logger-udp-wintest-logger32.md`, `opslog-station-control.md`.
+- **Own source** like Flex/CI-V/Serial (one rule set; switching clears the rules).
+- **2 stations** x channels **Radio 1 / Radio 2 / TX**. Station = logger id (StationName / Station), else sender IP.
+  Slots **learn + keep**: a free slot takes the next unknown station and stores it.
+- **Run/S&P and role** (DXLog StationType) are rule conditions. Overlap allowed when the conditions exclude each other
+  (Run vs S&P, or two different non-empty roles); antennas behave as before.
+- **Silence**: switch nothing, only show the age.
+- Open: hardware test (sim firmware, flexsim logger sender, unicast and subnet broadcast), test with a real N1MM /
+  DXLog / OpsLog, DXLog SO2V ("Report SO2V as two radios"), multicast (not in v1).
+
 ## End-to-end load test on the real device (decided 2026-12-03, implemented in web-tests/load/)
 - Run 2026-12-03: short flex + civ runs passed on hardware (sim firmware). Soak run (flex, ~2 h): only once the
   complete firmware is done (user decision); it decides the heap-leak question and whether a preventive restart

@@ -48,7 +48,7 @@ test.describe('simulation firmware', () => {
     const body = dev.lastBody('/api/rules');
     expect(body.placeholders).toEqual([{ name: 'sim', value: SINK }]);
     expect(body.rules).toEqual(fw.bands.map(b => ({
-      minHz: b.minHz, maxHz: b.maxHz, url: `[sim]/${b.name}/on`, offUrl: `[sim]/${b.name}/off`, sliceMask: 0b1111, rxAnt: '', txAnt: '',
+      minHz: b.minHz, maxHz: b.maxHz, url: `[sim]/${b.name}/on`, offUrl: `[sim]/${b.name}/off`, sliceMask: 0b1111, rxAnt: '', txAnt: '', run: '', role: '',
     })));
   });
 

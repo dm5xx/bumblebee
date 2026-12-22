@@ -36,6 +36,7 @@ test.describe('connect tab', () => {
       source: 'flex', host: '192.168.0.200', port: 5000,
       civ: { model: 'generic', rigAddress: 0x94, controllerAddress: 0xE0, baud: 19200, pollMs: 200 },
       serial: { model: 'ftdx10', baud: 9600, stopBits: 2, pollMs: 200, autoInfo: false },
+      logger: { port: 12060, stations: ['', ''] },
     });
   });
 

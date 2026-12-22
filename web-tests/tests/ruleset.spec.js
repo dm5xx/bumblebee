@@ -84,7 +84,7 @@ test.describe('load ruleset', () => {
 
     await page.locator('#save').click();
     await expect(page.locator('#rulesMsg')).toHaveText('Rules saved');
-    expect(dev.lastBody('/api/rules')).toEqual({ placeholders: PLACEHOLDERS, rules: RULES });
+    expect(dev.lastBody('/api/rules')).toEqual({ placeholders: PLACEHOLDERS, rules: RULES.map(r => ({ ...r, run: '', role: '' })) });
   });
 
   test('round trip: a saved ruleset loads back unchanged', async ({ app }) => {

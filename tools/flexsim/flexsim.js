@@ -1,7 +1,8 @@
 #!/usr/bin/env node
 // FlexRadio simulator for Bumblebxx: 1-8 simulated radios on this PC, Flex n on TCP port 14991 + n
 // (Flex 1 = 14992 ... Flex 8 = 14999, outside the ports the tests use: 4173, 4992, 8089), a URL sink on 14990 for
-// the simulation ruleset of the Bumblebxx simulation firmware, and a small GUI in the browser. No dependencies besides Node.
+// the simulation ruleset of the Bumblebxx simulation firmware, two simulated contest loggers (N1MM / DXLog / OpsLog
+// RadioInfo over UDP, for the logger source) and a small GUI in the browser. No dependencies besides Node.
 //
 //   node tools/flexsim/flexsim.js [--gui-port 8099] [--sink-port 14990] [--no-open] [--config <file>]
 //
@@ -18,8 +19,10 @@ const { spawn } = require('child_process');
 const { SimFlexRadio } = require('./flex-radio');
 const { RandomActivity, randomFrequency, pick } = require('./activity');
 const { UrlSink } = require('./url-sink');
+const { SimLogger, sanitizeLogger, APPS, ROLES } = require('./logger-sender');
 
 const RADIO_COUNT = 8;
+const LOGGER_COUNT = 2;  // Bumblebxx follows two logger stations (core/Channels.h kLoggerStations)
 const BASE_PORT = 14992;
 const SINK_PORT = 14990;  // also in web/index.html (simulation ruleset)
 const MAX_SLICES = 4;  // Bumblebxx maps slices A-D (core/Channels.h)
@@ -86,26 +89,35 @@ class Simulator {
       const radio = new SimFlexRadio({ id: i + 1, port: portFor(i), log });
       this.radios.push({ radio, activity: new RandomActivity(radio, bands), config: defaultRadio(i) });
     }
+    this.loggers = Array.from({ length: LOGGER_COUNT }, (_, i) => new SimLogger({ id: i + 1, bands, log }));
   }
 
   load() {
     let saved = [];
-    try { saved = JSON.parse(fs.readFileSync(this.configFile, 'utf8')).radios || []; } catch (_) { /* first start */ }
+    let savedLoggers = [];
+    try {
+      const data = JSON.parse(fs.readFileSync(this.configFile, 'utf8'));
+      saved = data.radios || [];
+      savedLoggers = data.loggers || [];
+    } catch (_) { /* first start */ }
     this.radios.forEach((entry, i) => { entry.config = sanitize(saved[i], entry.config, this.bands); });
+    this.loggers.forEach((logger, i) => { logger.config = sanitizeLogger(savedLoggers[i], logger.config, this.bands); });
   }
 
   save() {
-    const data = { radios: this.radios.map(e => e.config) };
+    const data = { radios: this.radios.map(e => e.config), loggers: this.loggers.map(l => l.config) };
     fs.writeFileSync(this.configFile, JSON.stringify(data, null, 2) + '\n');
   }
 
   async startAll() {
     if (this.sink) await this.sink.start();
     for (let i = 0; i < this.radios.length; ++i) await this.apply(i, this.radios[i].config);
+    for (const logger of this.loggers) await logger.apply(logger.config);
   }
 
   async stopAll() {
     if (this.sink) await this.sink.stop();
+    for (const logger of this.loggers) await logger.stop();
     for (const { radio, activity } of this.radios) {
       activity.stop();
       await radio.stop();
@@ -153,6 +165,9 @@ class Simulator {
       modes: KNOWN_MODES,
       radios: this.radios.map(e => ({ config: e.config, live: e.radio.snapshot() })),
       sink: this.sink ? this.sink.snapshot() : null,
+      loggerApps: APPS,
+      loggerRoles: ROLES,
+      loggers: this.loggers.map(l => ({ config: l.config, live: l.snapshot() })),
     };
   }
 }
@@ -184,6 +199,7 @@ function createGuiServer(sim) {
     try {
       const url = new URL(req.url, 'http://localhost');
       const radioMatch = /^\/api\/radio\/(\d+)(\/ptt)?$/.exec(url.pathname);
+      const loggerMatch = /^\/api\/logger\/(\d+)$/.exec(url.pathname);
       if (req.method === 'GET' && url.pathname === '/') {
         res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store' });
         res.end(fs.readFileSync(page));
@@ -191,6 +207,12 @@ function createGuiServer(sim) {
         json(200, sim.state());
       } else if (req.method === 'POST' && url.pathname === '/api/sink/clear' && sim.sink) {
         sim.sink.clear();
+        json(200, sim.state());
+      } else if (req.method === 'POST' && loggerMatch) {
+        const logger = sim.loggers[Number(loggerMatch[1]) - 1];
+        if (!logger) return json(404, { error: 'no such logger' });
+        await logger.apply(await readBody(req));
+        sim.save();
         json(200, sim.state());
       } else if (req.method === 'POST' && radioMatch) {
         const index = Number(radioMatch[1]) - 1;
@@ -265,4 +287,4 @@ if (require.main === module) {
   main().catch(e => { console.error(e.message); process.exit(1); });
 }
 
-module.exports = { Simulator, createGuiServer, loadBands, sanitize, BASE_PORT, SINK_PORT, RADIO_COUNT, KNOWN_MODES };
+module.exports = { Simulator, createGuiServer, loadBands, sanitize, BASE_PORT, SINK_PORT, RADIO_COUNT, LOGGER_COUNT, KNOWN_MODES };

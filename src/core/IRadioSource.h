@@ -5,6 +5,7 @@
 #include <utility>
 #include <vector>
 
+#include "core/ChannelTags.h"
 #include "core/FixedString.h"
 #include "core/Slices.h"
 
@@ -25,18 +26,20 @@ struct SliceState {
   std::string mode;
   std::string rxAntenna;
   std::string txAntenna;
+  // Run/S&P and station role (contest loggers only).
+  ChannelTags tags;
 
   bool operator==(const SliceState& other) const {
     return open == other.open && tx == other.tx && letter == other.letter && hasFrequency == other.hasFrequency &&
            frequencyHz == other.frequencyHz && mode == other.mode && rxAntenna == other.rxAntenna &&
-           txAntenna == other.txAntenna;
+           txAntenna == other.txAntenna && tags == other.tags;
   }
   bool operator!=(const SliceState& other) const { return !(*this == other); }
 };
 
 struct RadioState {
   RadioLink link = RadioLink::Disconnected;
-  SliceState slices[kSliceCount];
+  SliceState slices[kStateChannels];
   // Valid antennas as reported by the radio, comma separated; empty when unknown.
   AntennaList rxAntennaList;
   AntennaList txAntennaList;
@@ -50,7 +53,7 @@ struct RadioState {
         transmitting != other.transmitting) {
       return false;
     }
-    for (size_t i = 0; i < kSliceCount; ++i) {
+    for (size_t i = 0; i < kStateChannels; ++i) {
       if (slices[i] != other.slices[i]) return false;
     }
     return true;

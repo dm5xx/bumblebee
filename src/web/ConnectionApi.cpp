@@ -73,6 +73,10 @@ void ConnectionApi::getConnection(HttpRequest& request) {
   serial["pollMs"] = deps_.settings.cat.pollMs;
   serial["autoInfo"] = deps_.settings.cat.autoInfo;
   writeCatModels(doc["serialModels"].to<JsonArray>());
+  JsonObject logger = doc["logger"].to<JsonObject>();
+  logger["port"] = deps_.settings.logger.port;
+  JsonArray stations = logger["stations"].to<JsonArray>();
+  for (const String& id : deps_.settings.logger.stations) stations.add(id);
   JsonArray items = doc["info"].to<JsonArray>();
   for (const auto& entry : info) {
     JsonArray pair = items.add<JsonArray>();
@@ -85,7 +89,7 @@ void ConnectionApi::getConnection(HttpRequest& request) {
 void ConnectionApi::postConnection(HttpRequest& request, JsonVariantConst body) {
   SourceId source = deps_.radios.activeId();
   if (!body["source"].isNull() && !parseSourceKey(body["source"].as<const char*>(), source)) {
-    request.sendError("Source must be \"flex\", \"civ\" or \"serial\"");
+    request.sendError("Source must be \"flex\", \"civ\", \"serial\" or \"logger\"");
     return;
   }
   String host = body["host"] | "";
@@ -123,6 +127,26 @@ void ConnectionApi::postConnection(HttpRequest& request, JsonVariantConst body) 
     request.sendError(error.c_str());
     return;
   }
+  const LoggerSettings& currentLogger = deps_.settings.logger;
+  const long loggerPort = body["logger"]["port"] | static_cast<long>(currentLogger.port);
+  String loggerStations[kLoggerStations];
+  JsonVariantConst stationsIn = body["logger"]["stations"];
+  if (!stationsIn.isNull() && (!stationsIn.is<JsonArrayConst>() || stationsIn.size() != kLoggerStations)) {
+    request.sendError("logger.stations must be a list of 2 station ids");
+    return;
+  }
+  for (size_t i = 0; i < kLoggerStations; ++i) {
+    if (!stationsIn.isNull() && !stationsIn[i].is<const char*>()) {
+      request.sendError("logger.stations must be a list of 2 station ids");
+      return;
+    }
+    loggerStations[i] = stationsIn.isNull() ? currentLogger.stations[i] : String(stationsIn[i].as<const char*>());
+    loggerStations[i].trim();
+  }
+  if (!validateLogger(loggerPort, loggerStations, error)) {
+    request.sendError(error.c_str());
+    return;
+  }
   // A rig without sub receiver has only channel Main: rules on Sub would be left without a channel.
   if (source == SourceId::Civ && deps_.radios.activeId() == SourceId::Civ && !model->mainSub) {
     const ChannelMask subBit = channelBit(channelsOf(SourceId::Civ).first + 1);
@@ -150,6 +174,8 @@ void ConnectionApi::postConnection(HttpRequest& request, JsonVariantConst body) 
   deps_.settings.cat.stopBits = static_cast<uint8_t>(catStopBits);
   deps_.settings.cat.pollMs = static_cast<uint16_t>(catPollMs);
   deps_.settings.cat.autoInfo = body["serial"]["autoInfo"] | currentCat.autoInfo;
+  deps_.settings.logger.port = static_cast<uint16_t>(loggerPort);
+  for (size_t i = 0; i < kLoggerStations; ++i) deps_.settings.logger.stations[i] = loggerStations[i];
   deps_.radioEndpoint.setEndpoint(host.c_str(), static_cast<uint16_t>(port));
 
   if (source == deps_.radios.activeId()) {

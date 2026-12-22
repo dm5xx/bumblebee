@@ -41,13 +41,14 @@ bool RuleEngine::settling() const {
 }
 
 void RuleEngine::onFrequency(size_t channel, uint32_t hz, uint32_t nowMs, const std::string& rxAntenna,
-                             const std::string& txAntenna) {
+                             const std::string& txAntenna, const ChannelTags& tags) {
   if (channel >= kChannelCount) return;
   ChannelTracking& state = channels_[channel];
   state.hasFrequency = true;
   state.hz = hz;
   state.rxAntenna = rxAntenna;
   state.txAntenna = txAntenna;
+  state.tags = tags;
   evaluate(channel, nowMs);
 }
 
@@ -111,7 +112,7 @@ bool RuleEngine::holding() const {
 int RuleEngine::findRule(size_t channel) const {
   const ChannelTracking& state = channels_[channel];
   for (size_t i = 0; i < rules_.size(); ++i) {
-    if (rules_[i].appliesTo(channel) && rules_[i].matches(state.hz, state.rxAntenna, state.txAntenna)) {
+    if (rules_[i].appliesTo(channel) && rules_[i].matches(state.hz, state.rxAntenna, state.txAntenna, state.tags)) {
       return static_cast<int>(i);
     }
   }
@@ -147,7 +148,7 @@ bool RuleEngine::otherChannelInRule(size_t channel, int rule) const {
   for (size_t other = 0; other < kChannelCount; ++other) {
     const ChannelTracking& state = channels_[other];
     if (other != channel && state.hasFrequency && state.active == rule &&
-        r.matches(state.hz, state.rxAntenna, state.txAntenna)) {
+        r.matches(state.hz, state.rxAntenna, state.txAntenna, state.tags)) {
       return true;
     }
   }

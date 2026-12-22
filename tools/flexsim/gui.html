@@ -15,7 +15,7 @@ header{display:flex;align-items:center;gap:16px;padding:8px 20px;background:#000
 h1{margin:0;line-height:0}
 h1 svg{height:48px;width:168px}
 main{max-width:1440px;margin:0 auto;padding:20px}
-#radios{display:grid;grid-template-columns:repeat(auto-fill,minmax(520px,1fr));gap:16px}
+#radios,#loggers{display:grid;grid-template-columns:repeat(auto-fill,minmax(520px,1fr));gap:16px}
 .card{background:var(--panel);border:1px solid var(--line);border-radius:8px;padding:16px}
 .card.off{opacity:.55}
 .card.tx{border-color:var(--red);box-shadow:0 0 0 1px var(--red)}
@@ -58,6 +58,8 @@ button.d.on{background:var(--red);border-color:var(--red);color:var(--text)}
 .hits>div{padding:4px 0;border-bottom:1px solid var(--line);font-size:13px;display:flex;gap:12px}
 .hits>div:last-child{border-bottom:0}
 .hits .u{word-break:break-all}
+#loggerHead{margin:24px 0 12px}
+.run{color:var(--blue)}
 </style>
 </head>
 <body>
@@ -80,11 +82,14 @@ button.d.on{background:var(--red);border-color:var(--red);color:var(--text)}
     <div class="hits" data-sink="hits"></div>
   </div>
   <div id="radios"></div>
+  <h2 id="loggerHead">Contest loggers <span class="l">N1MM / DXLog / OpsLog RadioInfo over UDP, for the Bumblebxx source "Contest logger"</span></h2>
+  <div id="loggers"></div>
 </main>
 <script>
 'use strict';
 let state = null;
 const rendered = [];  // config JSON per card, to rebuild only on change
+const renderedLoggers = [];
 const LETTERS = 'ABCD';
 
 const $ = (sel, root = document) => root.querySelector(sel);
@@ -201,6 +206,96 @@ function updateLive(card, { config, live }) {
   ptt.disabled = !live.listening;
 }
 
+// Contest logger cards (logger-sender.js): station, target, radios, TX radio, Run/S&P, role, random activity.
+function loggerCardHtml(i, { config }) {
+  const ops = config.app === 'OpsLog';
+  const rows = config.radios.map((r, k) => `<tr data-radio="${k}"><td>${k + 1}</td>
+      <td><select data-lband="${k}">${options(state.bands.map(b => [b.name, b.name]), r.band)}</select></td>
+      <td class="mono" data-live="hz">-</td><td><span class="tag mode" data-live="mode"></span></td><td data-live="tx"></td></tr>`).join('');
+  const num = (key, label) => `<label class="l">${label}<input type="number" min="0" max="3600" data-key="${key}" value="${config[key]}"></label>`;
+  return `<h2><label class="chk"><input type="checkbox" data-key="enabled"${config.enabled ? ' checked' : ''}>Logger ${i + 1}</label>
+      <span class="b" data-live="status"></span><span class="tag run" data-live="run"></span></h2>
+    <div class="grid">
+      <label class="l">Program<select data-key="app">${options(state.loggerApps.map(a => [a, a]), config.app)}</select></label>
+      <label class="l">Station<input data-key="station" maxlength="31" value="${config.station.replace(/"/g, '&quot;')}"></label>
+      <label class="l">Send to (IP:port)<input data-key="target" value="${config.target}"></label>
+      <label class="l">Radios<select data-key="count"${ops ? ' disabled' : ''}>${options([1, 2].map(c => [c, c === 2 ? '2 (SO2R)' : '1']), config.radios.length)}</select></label>
+    </div>
+    <div class="row">
+      <label class="l">TX radio <select data-key="activeRadio">${options(config.radios.map((_, k) => [k + 1, k + 1]), config.activeRadio)}</select></label>
+      <label class="chk"><input type="checkbox" data-key="running"${config.running ? ' checked' : ''}>Running</label>
+      <label class="l">Role <select data-key="role"${config.app === 'DXLog' ? '' : ' disabled'}>${options(state.loggerRoles.map(r => [r, r || 'none']), config.role)}</select></label>
+    </div>
+    <table><thead><tr><th>Radio</th><th>Band</th><th>Frequency MHz</th><th>Mode</th><th></th></tr></thead><tbody>${rows}</tbody></table>
+    <div class="grid">${num('bandMaxS', 'Band change max s')}${num('swapMaxS', 'TX swap max s')}${num('runMaxS', 'Run/S&amp;P max s')}</div>
+    <div class="hint" style="margin-top:8px">Intervals are random between 1 s and max; 0 = off. ${ops
+      ? 'OpsLog sends only on frequency or mode change, radio 1 only.'
+      : 'Sent every 10 s and on change. Role: DXLog StationType only.'} Subnet broadcast x.x.x.255 or the Bumblebxx IP, port 12060.</div>`;
+}
+
+function readLogger(card, config) {
+  const count = Number($('[data-key=count]', card).value);
+  const radios = [];
+  for (let k = 0; k < count; ++k) {
+    const sel = $(`[data-lband="${k}"]`, card);
+    radios.push({ band: sel ? sel.value : (config.radios[k] || config.radios[config.radios.length - 1]).band });
+  }
+  const value = key => $(`[data-key=${key}]`, card).value;
+  return {
+    enabled: $('[data-key=enabled]', card).checked, app: value('app'), station: value('station'), target: value('target'),
+    radios, activeRadio: Number(value('activeRadio')), running: $('[data-key=running]', card).checked, role: value('role'),
+    bandMaxS: Number(value('bandMaxS')), swapMaxS: Number(value('swapMaxS')), runMaxS: Number(value('runMaxS')),
+  };
+}
+
+async function submitLogger(i, body) {
+  try {
+    state = await api('POST', `/api/logger/${i + 1}`, body);
+    showError('');
+    render(true);
+  } catch (e) {
+    showError(`Logger ${i + 1}: ${e.message}`);
+  }
+}
+
+function buildLoggerCard(i) {
+  const card = document.createElement('section');
+  card.className = 'card';
+  card.dataset.logger = i;
+  card.addEventListener('change', () => submitLogger(i, readLogger(card, state.loggers[i].config)));
+  return card;
+}
+
+function updateLoggerLive(card, { config, live }) {
+  card.classList.toggle('off', !config.enabled);
+  const status = $('[data-live=status]', card);
+  status.className = 'b ' + (live.error ? 'err' : live.sending ? 'connected' : 'disconnected');
+  status.textContent = live.error ? live.error : live.sending ? `${live.sent} sent` : 'off';
+  $('[data-live=run]', card).textContent = live.sending ? (live.running ? 'Run' : 'S&P') : '';
+  card.querySelectorAll('tr[data-radio]').forEach(row => {
+    const k = Number(row.dataset.radio);
+    const r = live.radios[k];
+    $('[data-live=hz]', row).textContent = r ? mhz(r.hz) : '-';
+    $('[data-live=mode]', row).textContent = r ? r.mode : '';
+    $('[data-live=tx]', row).innerHTML = r && k + 1 === live.activeRadio ? '<span class="tag txa">TX</span>' : '';
+  });
+}
+
+function renderLoggers(force) {
+  const root = $('#loggers');
+  (state.loggers || []).forEach((logger, i) => {
+    let card = root.children[i];
+    if (!card) card = root.appendChild(buildLoggerCard(i));
+    const json = JSON.stringify(logger.config);
+    const editing = card.contains(document.activeElement) && document.activeElement.matches('input:not([type=checkbox])');
+    if (renderedLoggers[i] !== json && (force || !editing)) {
+      card.innerHTML = loggerCardHtml(i, logger);
+      renderedLoggers[i] = json;
+    }
+    updateLoggerLive(card, logger);
+  });
+}
+
 function renderSink() {
   const sink = state.sink, card = $('#sink');
   card.hidden = !sink;
@@ -227,6 +322,7 @@ function renderSink() {
 
 function render(force) {
   renderSink();
+  renderLoggers(force);
   const root = $('#radios');
   $('#addresses').textContent = state.addresses.length
     ? `Flex address for Bumblebxx: ${state.addresses.map(a => `${a.address} (${a.name})`).join(', ')}, port per radio`

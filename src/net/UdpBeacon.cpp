@@ -95,7 +95,7 @@ bool UdpBeacon::send(const std::string& tag) {
   doc["hostname"] = settings_.hostname;
   if (config.tx) doc["ptt"] = state.transmitting;
   JsonArray slices = doc["slices"].to<JsonArray>();
-  for (size_t i = 0; state.connected() && i < channels.count && i < kSliceCount; ++i) {
+  for (size_t i = 0; state.connected() && i < channels.count && i < kStateChannels; ++i) {
     const SliceState& slice = state.slices[i];
     if (!slice.open) continue;
     JsonObject item = slices.add<JsonObject>();

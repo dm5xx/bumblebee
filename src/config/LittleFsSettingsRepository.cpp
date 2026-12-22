@@ -34,6 +34,9 @@ void visitSettings(Io& io, S& s, const Settings& d) {
   io.value("serial", "stopBits", s.cat.stopBits, d.cat.stopBits);
   io.value("serial", "pollMs", s.cat.pollMs, d.cat.pollMs);
   io.value("serial", "autoInfo", s.cat.autoInfo, d.cat.autoInfo);
+  io.value("logger", "port", s.logger.port, d.logger.port);
+  io.value("logger", "station1", s.logger.stations[0], d.logger.stations[0]);
+  io.value("logger", "station2", s.logger.stations[1], d.logger.stations[1]);
   io.value("bridge", "enabled", s.bridge.enabled, d.bridge.enabled);
   io.value("bridge", "model", s.bridge.model, d.bridge.model);
   io.value("bridge", "address", s.bridge.address, d.bridge.address);

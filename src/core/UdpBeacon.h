@@ -24,7 +24,7 @@ struct BeaconFields {
 uint32_t beaconFingerprint(const RadioState& state, size_t channelCount, const BeaconFields& fields,
                            const std::string& sourceTag);
 
-// "flex118", "civ159", "ser159": the source plus the last octet of its IP address (Flex: the radio, CI-V/serial:
+// "flex118", "civ159", "ser159", "log159": the source plus the last octet of its IP address (Flex: the radio, others:
 // Bumblebxx itself). Without a known octet just the prefix.
 std::string beaconSourceTag(SourceId source, uint8_t lastOctet);
 

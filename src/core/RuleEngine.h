@@ -28,8 +28,9 @@ class RuleEngine {
   const PlaceholderList& placeholders() const { return placeholders_; }
   // The URL as called: placeholders replaced; empty if it cannot be expanded.
   std::string expandUrl(const std::string& url) const;
+  // tags: Run/S&P and station role (contest logger channels); a change of them alone is evaluated like a new frequency.
   void onFrequency(size_t channel, uint32_t hz, uint32_t nowMs, const std::string& rxAntenna = "",
-                   const std::string& txAntenna = "");
+                   const std::string& txAntenna = "", const ChannelTags& tags = ChannelTags());
   // Channel closed: when it reappears, its next frequency fires again.
   void onChannelLost(size_t channel);
   // Source lost or reconnected: the same for all its channels; ends its transmission.
@@ -62,6 +63,7 @@ class RuleEngine {
     uint32_t hz = 0;
     std::string rxAntenna;
     std::string txAntenna;
+    ChannelTags tags;
   };
   struct Resume {
     int rule = kNoRule;

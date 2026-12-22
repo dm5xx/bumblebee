@@ -23,8 +23,9 @@ struct ConnectionApiDependencies {
   ISystemControl& system;
 };
 
-// GET/POST /api/connection: the active source and its settings (FlexRadio, Icom CI-V, serial CAT) on the Connect
-// page. Another source is saved and the device reboots without rules.
+// GET/POST /api/connection: the active source and its settings (FlexRadio, Icom CI-V, serial CAT, contest logger)
+// on the Connect page. Another source is saved and the device reboots without rules. Logger port and station slots
+// apply live.
 class ConnectionApi {
  public:
   ConnectionApi(HttpServer& server, const ConnectionApiDependencies& deps) : routes_(server), deps_(deps) {}

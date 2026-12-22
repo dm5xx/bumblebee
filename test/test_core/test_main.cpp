@@ -28,6 +28,8 @@
 #include "core/FixedString.h"
 #include "core/FrequencyFormat.h"
 #include "core/HttpUrl.h"
+#include "core/LoggerPacket.h"
+#include "core/LoggerStations.h"
 #include "core/UdpBeacon.h"
 #include "core/RuleEngine.h"
 #include "core/RuleValidator.h"
@@ -225,8 +227,13 @@ void test_channels() {
   TEST_ASSERT_EQUAL_HEX16(0x000F, channelMaskOf(SourceId::Flex));
   TEST_ASSERT_EQUAL_HEX16(0x0030, channelMaskOf(SourceId::Civ));
   TEST_ASSERT_EQUAL_HEX16(0x00C0, channelMaskOf(SourceId::Cat));
-  TEST_ASSERT_EQUAL_HEX16(kAllChannelsMask,
-                          channelMaskOf(SourceId::Flex) | channelMaskOf(SourceId::Civ) | channelMaskOf(SourceId::Cat));
+  TEST_ASSERT_EQUAL_HEX16(0x3F00, channelMaskOf(SourceId::Logger));
+  TEST_ASSERT_EQUAL_HEX16(kAllChannelsMask, channelMaskOf(SourceId::Flex) | channelMaskOf(SourceId::Civ) |
+                                                channelMaskOf(SourceId::Cat) | channelMaskOf(SourceId::Logger));
+  TEST_ASSERT_TRUE(sourceOfChannel(8) == SourceId::Logger);
+  TEST_ASSERT_TRUE(sourceOfChannel(13) == SourceId::Logger);
+  TEST_ASSERT_EQUAL_STRING("1-R1", channelName(8).c_str());
+  TEST_ASSERT_EQUAL_STRING("2-TX", channelName(13).c_str());
   TEST_ASSERT_TRUE(sourceOfChannel(3) == SourceId::Flex);
   TEST_ASSERT_TRUE(sourceOfChannel(4) == SourceId::Civ);
   TEST_ASSERT_TRUE(sourceOfChannel(6) == SourceId::Cat);
@@ -241,6 +248,8 @@ void test_channels() {
   TEST_ASSERT_TRUE(parseSourceKey("civ", source) && source == SourceId::Civ);
   TEST_ASSERT_TRUE(parseSourceKey("serial", source) && source == SourceId::Cat);
   TEST_ASSERT_EQUAL_STRING("serial", sourceKey(SourceId::Cat));
+  TEST_ASSERT_TRUE(parseSourceKey("logger", source) && source == SourceId::Logger);
+  TEST_ASSERT_EQUAL_STRING("logger", sourceKey(SourceId::Logger));
   TEST_ASSERT_FALSE(parseSourceKey("bcd", source));
   TEST_ASSERT_EQUAL_STRING("flex", sourceKey(SourceId::Flex));
 }
@@ -1796,6 +1805,7 @@ void test_beacon_source_tag() {
   TEST_ASSERT_EQUAL_STRING("flex118", beaconSourceTag(SourceId::Flex, 118).c_str());
   TEST_ASSERT_EQUAL_STRING("civ159", beaconSourceTag(SourceId::Civ, 159).c_str());
   TEST_ASSERT_EQUAL_STRING("ser159", beaconSourceTag(SourceId::Cat, 159).c_str());
+  TEST_ASSERT_EQUAL_STRING("log159", beaconSourceTag(SourceId::Logger, 159).c_str());
   TEST_ASSERT_EQUAL_STRING("flex", beaconSourceTag(SourceId::Flex, 0).c_str());
   TEST_ASSERT_EQUAL_UINT8(118, lastIpv4Octet("192.168.0.118"));
   TEST_ASSERT_EQUAL_UINT8(0, lastIpv4Octet(""));
@@ -1854,6 +1864,242 @@ void test_beacon_scheduler() {
   TEST_ASSERT_FALSE(busy.due(true, ++fp, beat + 500, cool, beat));
   TEST_ASSERT_FALSE(busy.due(true, ++fp, 2 * beat - 1, cool, beat));
   TEST_ASSERT_TRUE(busy.due(true, ++fp, 2 * beat, cool, beat));
+}
+
+// --- Logger source (N1MM-format RadioInfo; packets from the N1MM, DXLog and OpsLog docs) ---
+
+static const char* kN1mmRadioInfo =
+    "<?xml version=\"1.0\" encoding=\"utf-8\"?>\r\n<RadioInfo>\r\n\t<app>N1MM</app>\r\n\t<StationName>CW-80m</StationName>"
+    "\r\n\t<RadioNr>1</RadioNr>\r\n\t<Freq>352211</Freq>\r\n\t<TXFreq>352211</TXFreq>\r\n\t<Mode>CW</Mode>\r\n"
+    "\t<mycall>W1ABC</mycall>\r\n\t<OpCall>W1ABC</OpCall>\r\n\t<IsRunning>False</IsRunning>\r\n\t<FocusEntry>204626</FocusEntry>"
+    "\r\n\t<EntryWindowHwnd>275678</EntryWindowHwnd>\r\n\t<Antenna>8</Antenna>\r\n\t<Rotors></Rotors>\r\n"
+    "\t<FocusRadioNr>1</FocusRadioNr>\r\n\t<IsStereo>False</IsStereo>\r\n\t<IsSplit>False</IsSplit>\r\n"
+    "\t<ActiveRadioNr>1</ActiveRadioNr>\r\n\t<IsTransmitting>False</IsTransmitting>\r\n"
+    "\t<FunctionKeyCaption></FunctionKeyCaption>\r\n\t<RadioName></RadioName>\r\n    <AuxAntSelected>-1</AuxAntSelected>\r\n"
+    "    <AuxAntSelectedName></AuxAntSelectedName>\r\n    <IsConnected></IsConnected>\r\n</RadioInfo>";
+
+static const char* kDxlogRadioInfo =
+    "<?xml version = \"1.0\"?>\n<RadioInfo>\n    <app>DXLog</app>\n    <logger>DXLog v2.4.13</logger>\n"
+    "    <Station>STN1</Station>\n    <RadioNr>1</RadioNr>\n    <Freq>704000</Freq>\n    <TXFreq>704000</TXFreq>\n"
+    "    <InactiveFreq>702500</InactiveFreq>\n    <Mode>CW</Mode>\n    <OpCall>K1XM</OpCall>\n    <mycall>HQ9X</mycall>\n"
+    "    <IsRunning>False</IsRunning>\n    <FocusEntry>591124</FocusEntry>\n    <Antenna>1</Antenna>\n    <Rotors>ABC</Rotors>\n"
+    "    <FocusRadioNr>1</FocusRadioNr>\n    <IsStereo>False</IsStereo>\n    <IsSplit>False</IsSplit>\n"
+    "    <ActiveRadioNr>1</ActiveRadioNr>\n    <Technique>SO2R</Technique>\n    <StationType>R1</StationType>\n"
+    "    <IsTransmitting>False</IsTransmitting>\n    <IFFrequency>8215000</IFFrequency>\n</RadioInfo>";
+
+// OpsLog: one line, no <app>.
+static const char* kOpsLogRadioInfo =
+    "<?xml version=\"1.0\" encoding=\"utf-8\"?><RadioInfo><StationName>F4BPO</StationName><RadioNr>1</RadioNr>"
+    "<Freq>1402550</Freq><TXFreq>1402550</TXFreq><Mode>CW</Mode><OpCall>F4BPO</OpCall><IsRunning>True</IsRunning>"
+    "<FocusEntry>0</FocusEntry><Antenna>0</Antenna><Rotors></Rotors><FocusRadioNr>1</FocusRadioNr>"
+    "<IsStereo>False</IsStereo><ActiveRadioNr>1</ActiveRadioNr></RadioInfo>";
+
+static std::string radioInfo(const std::string& station, int radio, int active, uint32_t tens, const char* running,
+                             const char* role = nullptr) {
+  std::string out = "<RadioInfo><app>N1MM</app><StationName>" + station + "</StationName><RadioNr>" +
+                    std::to_string(radio) + "</RadioNr><Freq>" + std::to_string(tens) + "</Freq><TXFreq>" +
+                    std::to_string(tens) + "</TXFreq><Mode>USB</Mode><IsRunning>" + running + "</IsRunning>";
+  if (active > 0) out += "<ActiveRadioNr>" + std::to_string(active) + "</ActiveRadioNr>";
+  if (role != nullptr) out += std::string("<StationType>") + role + "</StationType>";
+  return out + "</RadioInfo>";
+}
+
+void test_logger_packet_parses_n1mm_dxlog_opslog() {
+  LoggerRadioInfo info;
+  TEST_ASSERT_TRUE(parseLoggerRadioInfo(kN1mmRadioInfo, info));
+  TEST_ASSERT_EQUAL_STRING("N1MM", info.app.c_str());
+  TEST_ASSERT_EQUAL_STRING("CW-80m", info.station.c_str());
+  TEST_ASSERT_EQUAL(1, info.radioNr);
+  TEST_ASSERT_EQUAL(1, info.activeRadioNr);
+  TEST_ASSERT_TRUE(info.hasFrequency);
+  TEST_ASSERT_EQUAL_UINT32(3522110, info.frequencyHz);
+  TEST_ASSERT_EQUAL_STRING("CW", info.mode.c_str());
+  TEST_ASSERT_TRUE(info.tags.run == RunState::SearchPounce);
+  TEST_ASSERT_TRUE(info.tags.role.empty());
+  TEST_ASSERT_EQUAL(8, info.antenna);
+
+  TEST_ASSERT_TRUE(parseLoggerRadioInfo(kDxlogRadioInfo, info));
+  TEST_ASSERT_EQUAL_STRING("DXLog", info.app.c_str());
+  TEST_ASSERT_EQUAL_STRING("STN1", info.station.c_str());
+  TEST_ASSERT_EQUAL_UINT32(7040000, info.frequencyHz);
+  TEST_ASSERT_EQUAL_STRING("R1", info.tags.role.c_str());
+  TEST_ASSERT_EQUAL(1, info.antenna);
+
+  TEST_ASSERT_TRUE(parseLoggerRadioInfo(kOpsLogRadioInfo, info));
+  TEST_ASSERT_TRUE(info.app.empty());
+  TEST_ASSERT_EQUAL_STRING("F4BPO", info.station.c_str());
+  TEST_ASSERT_EQUAL_UINT32(14025500, info.frequencyHz);
+  TEST_ASSERT_TRUE(info.tags.run == RunState::Run);
+  TEST_ASSERT_EQUAL(0, info.antenna);
+}
+
+void test_logger_packet_edge_cases() {
+  LoggerRadioInfo info;
+  // Not RadioInfo, incomplete, no RadioNr.
+  TEST_ASSERT_FALSE(parseLoggerRadioInfo("<contactinfo><app>N1MM</app><RadioNr>1</RadioNr></contactinfo>", info));
+  TEST_ASSERT_FALSE(parseLoggerRadioInfo("<RadioInfo><RadioNr>1</RadioNr>", info));
+  TEST_ASSERT_FALSE(parseLoggerRadioInfo("<RadioInfo><Freq>352211</Freq></RadioInfo>", info));
+  TEST_ASSERT_FALSE(parseLoggerRadioInfo("<RadioInfo><RadioNr>0</RadioNr></RadioInfo>", info));
+  TEST_ASSERT_FALSE(parseLoggerRadioInfo("", info));
+  // Empty Freq and TXFreq: no frequency; empty TXFreq falls back to Freq.
+  TEST_ASSERT_TRUE(parseLoggerRadioInfo("<RadioInfo><RadioNr>2</RadioNr><Freq></Freq><TXFreq></TXFreq></RadioInfo>", info));
+  TEST_ASSERT_FALSE(info.hasFrequency);
+  TEST_ASSERT_EQUAL(2, info.radioNr);
+  TEST_ASSERT_EQUAL(0, info.activeRadioNr);
+  TEST_ASSERT_TRUE(parseLoggerRadioInfo("<RadioInfo><RadioNr>1</RadioNr><Freq>712345</Freq><TXFreq>0</TXFreq></RadioInfo>", info));
+  TEST_ASSERT_EQUAL_UINT32(7123450, info.frequencyHz);
+  // Booleans 1/0 and lower case, unknown text leaves Unknown; tags in other case.
+  TEST_ASSERT_TRUE(parseLoggerRadioInfo("<RadioInfo><radionr>1</radionr><isrunning>1</isrunning></RadioInfo>", info));
+  TEST_ASSERT_TRUE(info.tags.run == RunState::Run);
+  TEST_ASSERT_TRUE(parseLoggerRadioInfo("<RadioInfo><RadioNr>1</RadioNr><IsRunning>0</IsRunning></RadioInfo>", info));
+  TEST_ASSERT_TRUE(info.tags.run == RunState::SearchPounce);
+  TEST_ASSERT_TRUE(parseLoggerRadioInfo("<RadioInfo><RadioNr>1</RadioNr><IsRunning>yes</IsRunning></RadioInfo>", info));
+  TEST_ASSERT_TRUE(info.tags.run == RunState::Unknown);
+  // Entities, too large values, antenna out of range.
+  TEST_ASSERT_TRUE(parseLoggerRadioInfo(
+      "<RadioInfo><StationName>A&amp;B</StationName><RadioNr>1</RadioNr><TXFreq>999999999</TXFreq>"
+      "<Antenna>64</Antenna></RadioInfo>",
+      info));
+  TEST_ASSERT_EQUAL_STRING("A&B", info.station.c_str());
+  TEST_ASSERT_FALSE(info.hasFrequency);
+  TEST_ASSERT_EQUAL(-1, info.antenna);
+  // Longer than kMaxLoggerPacket: dropped.
+  std::string big = std::string("<RadioInfo><RadioNr>1</RadioNr>") + std::string(kMaxLoggerPacket, ' ') + "</RadioInfo>";
+  TEST_ASSERT_FALSE(parseLoggerRadioInfo(big, info));
+}
+
+static LoggerRadioInfo parsed(const std::string& text) {
+  LoggerRadioInfo info;
+  TEST_ASSERT_TRUE(parseLoggerRadioInfo(text, info));
+  return info;
+}
+
+void test_logger_stations_learn_and_channels() {
+  const Ipv4 pcA = 0xC0A80105, pcB = 0xC0A80106, pcC = 0xC0A80107;
+  LoggerStations stations;
+  // Free slots learn the first two stations; a third is heard but refused.
+  TEST_ASSERT_TRUE(stations.onPacket(parsed(radioInfo("RUN-PC", 1, 1, 1402500, "True")), pcA, 1000) ==
+                   LoggerStations::Result::Learned);
+  TEST_ASSERT_EQUAL_STRING("RUN-PC", stations.slot(0).id.c_str());
+  TEST_ASSERT_TRUE(stations.onPacket(parsed(radioInfo("RUN-PC", 2, 1, 2102500, "False")), pcA, 1100) ==
+                   LoggerStations::Result::Updated);
+  TEST_ASSERT_TRUE(stations.onPacket(parsed(radioInfo("MULT-PC", 1, 0, 702500, "False", "M")), pcB, 1200) ==
+                   LoggerStations::Result::Learned);
+  TEST_ASSERT_TRUE(stations.onPacket(parsed(radioInfo("THIRD", 1, 1, 352500, "True")), pcC, 1300) ==
+                   LoggerStations::Result::Ignored);
+  TEST_ASSERT_EQUAL(3, stations.heardCount());
+  TEST_ASSERT_TRUE(stations.heard(2).refused);
+  TEST_ASSERT_EQUAL(-1, stations.heard(2).slot);
+
+  RadioState state;
+  stations.fill(state);
+  // Slot 1: R1 14.025 run (TX), R2 21.025 S&P, TX = R1.
+  TEST_ASSERT_TRUE(state.slices[0].open);
+  TEST_ASSERT_EQUAL_UINT32(14025000, state.slices[0].frequencyHz);
+  TEST_ASSERT_TRUE(state.slices[0].tx);
+  TEST_ASSERT_TRUE(state.slices[0].tags.run == RunState::Run);
+  TEST_ASSERT_EQUAL_UINT32(21025000, state.slices[1].frequencyHz);
+  TEST_ASSERT_FALSE(state.slices[1].tx);
+  TEST_ASSERT_EQUAL_UINT32(14025000, state.slices[2].frequencyHz);
+  TEST_ASSERT_TRUE(state.slices[2].tx);
+  // Slot 2: no ActiveRadioNr -> the reporting radio transmits; role M; radio 2 never seen.
+  TEST_ASSERT_EQUAL_UINT32(7025000, state.slices[3].frequencyHz);
+  TEST_ASSERT_EQUAL_STRING("M", state.slices[3].tags.role.c_str());
+  TEST_ASSERT_FALSE(state.slices[4].open);
+  TEST_ASSERT_EQUAL_UINT32(7025000, state.slices[5].frequencyHz);
+
+  // SO2R: ActiveRadioNr 2 moves the TX channel to radio 2.
+  stations.onPacket(parsed(radioInfo("RUN-PC", 1, 2, 1402500, "True")), pcA, 2000);
+  stations.fill(state);
+  TEST_ASSERT_FALSE(state.slices[0].tx);
+  TEST_ASSERT_TRUE(state.slices[1].tx);
+  TEST_ASSERT_EQUAL_UINT32(21025000, state.slices[2].frequencyHz);
+
+  // Same id from another address while the slot hears its own: refused; after 30 s silence it takes over.
+  TEST_ASSERT_TRUE(stations.onPacket(parsed(radioInfo("RUN-PC", 1, 1, 352500, "True")), pcC, 3000) ==
+                   LoggerStations::Result::Ignored);
+  TEST_ASSERT_EQUAL_UINT32(pcA, stations.slot(0).ip);
+  TEST_ASSERT_TRUE(stations.onPacket(parsed(radioInfo("RUN-PC", 1, 1, 352500, "True")), pcC,
+                                     2000 + LoggerStations::kAddressTakeoverMs) == LoggerStations::Result::Updated);
+  TEST_ASSERT_EQUAL_UINT32(pcC, stations.slot(0).ip);
+
+  // A changed slot id starts empty; configure with the same id keeps the state.
+  stations.configure(1, "MULT-PC");
+  stations.fill(state);
+  TEST_ASSERT_TRUE(state.slices[3].open);
+  stations.configure(1, "OTHER");
+  stations.fill(state);
+  TEST_ASSERT_FALSE(state.slices[3].open);
+  TEST_ASSERT_FALSE(state.slices[5].open);
+}
+
+void test_logger_stations_without_name_and_radio_numbers() {
+  LoggerStations stations;
+  stations.configure(0, "ip 10.0.0.9");
+  stations.configure(1, "X");
+  // No StationName: known by its address.
+  TEST_ASSERT_TRUE(stations.onPacket(parsed("<RadioInfo><RadioNr>1</RadioNr><TXFreq>1402500</TXFreq></RadioInfo>"),
+                                     0x0A000009, 10) == LoggerStations::Result::Updated);
+  // RadioNr 3: station heard, no channel.
+  TEST_ASSERT_TRUE(stations.onPacket(parsed("<RadioInfo><StationName>X</StationName><RadioNr>3</RadioNr></RadioInfo>"),
+                                     0x0A000008, 20) == LoggerStations::Result::Updated);
+  RadioState state;
+  stations.fill(state);
+  TEST_ASSERT_TRUE(state.slices[0].open);
+  TEST_ASSERT_FALSE(state.slices[3].open);
+  TEST_ASSERT_EQUAL_STRING("10.0.0.9", formatIpv4(0x0A000009).c_str());
+}
+
+void test_rules_with_run_and_role_conditions() {
+  const size_t r1 = channelsOf(SourceId::Logger).first;
+  const ChannelMask mask = channelBit(r1);
+  Rule run{14000000, 14350000, "http://x/run"};
+  run.channelMask = mask;
+  run.run = RunCondition::Run;
+  Rule sp{14000000, 14350000, "http://x/sp"};
+  sp.channelMask = mask;
+  sp.run = RunCondition::SearchPounce;
+  std::string error;
+  // Run and S&P on the same range and channel exclude each other; Any and Run do not.
+  TEST_ASSERT_TRUE(validateRules({run, sp}, error, 0, {}, channelMaskOf(SourceId::Logger)));
+  Rule any{14000000, 14350000, "http://x/any"};
+  any.channelMask = mask;
+  TEST_ASSERT_FALSE(validateRules({run, any}, error, 0, {}, channelMaskOf(SourceId::Logger)));
+  // Different roles exclude each other, a role and no role do not.
+  Rule roleR = any, roleM = any;
+  roleR.role = "R";
+  roleM.role = "M";
+  TEST_ASSERT_TRUE(validateRules({roleR, roleM}, error, 0, {}, channelMaskOf(SourceId::Logger)));
+  TEST_ASSERT_FALSE(validateRules({roleR, any}, error, 0, {}, channelMaskOf(SourceId::Logger)));
+  Rule badRole = any;
+  badRole.role = "X";
+  TEST_ASSERT_FALSE(validateRules({badRole}, error, 0, {}, channelMaskOf(SourceId::Logger)));
+  // Run/S&P on a Flex slice: refused.
+  Rule flexRun = run;
+  flexRun.channelMask = channelBit(0);
+  TEST_ASSERT_FALSE(validateRules({flexRun}, error));
+  TEST_ASSERT_EQUAL_STRING("Rule 1: Run/S&P and role need the logger source", error.c_str());
+
+  // Engine: the rule follows Run/S&P on the same frequency.
+  RecordingTrigger trigger;
+  RuleEngine engine(trigger, 500);
+  engine.setRules({run, sp}, 0);
+  ChannelTags tags;
+  tags.run = RunState::Run;
+  engine.onFrequency(r1, 14025000, 0, "", "", tags);
+  engine.tick(600);
+  TEST_ASSERT_EQUAL(1, trigger.fired.size());
+  TEST_ASSERT_EQUAL_STRING("http://x/run", trigger.fired[0].c_str());
+  tags.run = RunState::SearchPounce;
+  engine.onFrequency(r1, 14025000, 700, "", "", tags);
+  engine.tick(1300);
+  TEST_ASSERT_EQUAL(2, trigger.fired.size());
+  TEST_ASSERT_EQUAL_STRING("http://x/sp", trigger.fired[1].c_str());
+  // Unknown run state matches neither: the active rule stays.
+  engine.onFrequency(r1, 14025000, 1400, "", "", ChannelTags());
+  engine.tick(2000);
+  TEST_ASSERT_EQUAL(2, trigger.fired.size());
+  TEST_ASSERT_EQUAL(1, engine.activeRule(r1));
 }
 
 int main(int, char**) {
@@ -1933,5 +2179,10 @@ int main(int, char**) {
   RUN_TEST(test_beacon_fingerprint);
   RUN_TEST(test_beacon_source_tag);
   RUN_TEST(test_beacon_scheduler);
+  RUN_TEST(test_logger_packet_parses_n1mm_dxlog_opslog);
+  RUN_TEST(test_logger_packet_edge_cases);
+  RUN_TEST(test_logger_stations_learn_and_channels);
+  RUN_TEST(test_logger_stations_without_name_and_radio_numbers);
+  RUN_TEST(test_rules_with_run_and_role_conditions);
   return UNITY_END();
 }

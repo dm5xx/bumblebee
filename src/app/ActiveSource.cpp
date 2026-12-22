@@ -14,6 +14,10 @@ IRadioSource& ActiveSource::create(SourceId id, ICivPort* civPort, ICatPort* cat
       source_.reset(cat_);
       cat_->setPort(catPort);
       break;
+    case SourceId::Logger:
+      logger_ = new LoggerSource(settings_.logger, saver_, network_, manager_);
+      source_.reset(logger_);
+      break;
     case SourceId::Flex:
     default:
       flex_ = new FlexRadioSource(network_, manager_);

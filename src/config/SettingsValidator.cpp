@@ -2,6 +2,8 @@
 
 #include <IPAddress.h>
 
+#include "core/LoggerPacket.h"
+
 namespace bumblebxx {
 
 namespace {
@@ -144,6 +146,24 @@ bool validateCat(const CatModel& model, long baud, long stopBits, long pollMs, S
   if (pollMs < 50 || pollMs > 5000) {
     error = F("Poll interval must be 50-5000 ms");
     return false;
+  }
+  return true;
+}
+
+bool validateLogger(long port, const String stations[kLoggerStations], String& error) {
+  if (port < 1 || port > 65535) {
+    error = F("Logger port must be 1-65535");
+    return false;
+  }
+  for (size_t i = 0; i < kLoggerStations; ++i) {
+    const String& id = stations[i];
+    bool printable = true;
+    for (size_t k = 0; k < id.length(); ++k) printable = printable && id[k] >= 0x20 && id[k] != 0x7F;
+    if (id.length() > kMaxLoggerStationId || !printable) {
+      error = "Station " + String(static_cast<unsigned>(i + 1)) + ": at most " + String(kMaxLoggerStationId) +
+              " printable characters";
+      return false;
+    }
   }
   return true;
 }

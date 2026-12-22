@@ -43,6 +43,9 @@ h2{margin:0 0 12px;font-size:15px;display:flex;gap:10px;align-items:center;flex-
 .sls input{width:auto;margin:0}
 #rulesCard:not(.nofreq) .bo{display:none}
 #rulesCard.single .tx2{display:none}
+#rulesCard:not(.tags) .tg{display:none}
+.tgs{display:flex;gap:4px}
+.tgs select{width:auto}
 .wa{width:112px}
 select.rxs{color:var(--blue)}
 select.txs{color:var(--red)}
@@ -135,6 +138,7 @@ input:disabled{opacity:.4}
     <div class="card hs" id="hotSwitch" hidden><h2>Hotswitch protect</h2>PTT is pressed: a rule was held back and will not fire.</div>
     <div id="slices"></div>
     <div class="card" id="noSlice"><h2><span id="noSliceText">Radio disconnected</span></h2></div>
+    <div class="card" id="stCard" hidden><div class="l">Logger stations</div><table><tbody id="stList"></tbody></table></div>
     <div class="grid">
       <div class="card"><div class="l">Active rules</div><div id="actRule">-</div></div>
     </div>
@@ -158,7 +162,7 @@ input:disabled{opacity:.4}
       <h2>Rules</h2>
       <p class="l" id="rulesHelp"></p>
       <div class="tw"><table>
-        <thead><tr><th class="w1">#</th><th class="wb bo">Band</th><th class="wf fq">From (MHz)</th><th class="wf fq">To (MHz)</th><th class="w1" id="thCh">Slices</th><th class="wa fq" id="thRx">RX ant</th><th class="wa fq tx2">TX ant</th><th>ON URL</th><th>OFF URL</th><th class="w1"></th><th class="w1"></th><th class="w1"></th></tr></thead>
+        <thead><tr><th class="w1">#</th><th class="wb bo">Band</th><th class="wf fq">From (MHz)</th><th class="wf fq">To (MHz)</th><th class="w1" id="thCh">Slices</th><th class="wa fq" id="thRx">RX ant</th><th class="wa fq tx2">TX ant</th><th class="w1 tg" title="Run/S&amp;P and station role reported by the logger">Run / role</th><th>ON URL</th><th>OFF URL</th><th class="w1"></th><th class="w1"></th><th class="w1"></th></tr></thead>
         <tbody id="rules"></tbody>
       </table></div>
       <div class="row">
@@ -179,7 +183,7 @@ input:disabled{opacity:.4}
     <div class="card">
       <h2><span id="srcName">FlexRadio</span> <span id="connLink" class="b disconnected">disconnected</span></h2>
       <div class="form">
-        <label for="src">Source</label><select id="src"><option value="flex">FlexRadio (SmartSDR network)</option><option value="civ">Icom CI-V</option><option value="serial">Yaesu / Kenwood / Elecraft (serial CAT)</option></select>
+        <label for="src">Source</label><select id="src"><option value="flex">FlexRadio (SmartSDR network)</option><option value="civ">Icom CI-V</option><option value="serial">Yaesu / Kenwood / Elecraft (serial CAT)</option><option value="logger">Contest logger (N1MM, DXLog, OpsLog over UDP)</option></select>
       </div>
       <p class="l">One source drives the rules. Switching the source deletes all rules and reboots.</p>
       <div class="form" id="flexForm">
@@ -203,6 +207,13 @@ input:disabled{opacity:.4}
         <label for="catAuto">Auto information</label><label class="chk"><input id="catAuto" type="checkbox"> the rig reports changes itself (AI), polling continues slower</label>
         <span></span><span class="l" id="catHint"></span>
       </div>
+      <div class="form" id="logForm" hidden>
+        <label for="logPort">UDP port</label><input id="logPort" type="number" min="1" max="65535" value="12060">
+        <label for="logSt1">Station 1</label><input id="logSt1" maxlength="31" placeholder="empty = the next station heard">
+        <label for="logSt2">Station 2</label><input id="logSt2" maxlength="31" placeholder="empty = the next station heard">
+        <span></span><span class="l">Station = StationName (N1MM: the PC name, OpsLog) or Station (DXLog), or "ip 192.168.1.5" when the logger sends none. An empty slot takes the next station heard and keeps it. In the logger send the radio info to this device or to the subnet broadcast, port as above: N1MM Configurer &gt; Broadcast Data &gt; Radio, DXLog Options &gt; Network, OpsLog Settings &gt; Connections &gt; N1MM RadioInfo. The logger only reports PTT it keys itself: hotswitch protect does not work with this source.</span>
+      </div>
+      <div id="logHeard" hidden><div class="l">Stations heard</div><table><tbody id="logStations"></tbody></table></div>
       <div class="row"><button class="x p" id="saveConn">Save &amp; connect</button></div>
       <div class="msg" id="connMsg"></div>
     </div>
@@ -355,7 +366,7 @@ const el = (tag, props, ...kids) => { const e = Object.assign(document.createEle
 let state = null, rules = [], bands = [], maxRules = 32, maxUrl = 100, freqRules = true, dirty = false, tab = 'status';
 // Channels of the active source ({bit, name}), how they are called ("Slice", "VFO") and whether rules have RX and TX
 // antenna ("rxtx") or one antenna ("single"). Come from /api/rules and the live state.
-let channels = [], chWord = 'Slice', antMode = 'rxtx', srcTag = '', ruleSource = 'flex';
+let channels = [], chWord = 'Slice', antMode = 'rxtx', srcTag = '', ruleSource = 'flex', tagRules = false;
 const wordLow = () => chWord === 'Slice' ? 'slice' : chWord;
 const firstMask = () => channels.length ? 1 << channels[0].bit : 1;
 let placeholders = [], phEls = [], phMax = {count: 20, name: 10, value: 100, url: 200};
@@ -412,11 +423,11 @@ function sliceCard(index) {
   let c = sliceCards.get(index);
   if (c) return c;
   const span = cls => el('span', {className: cls});
-  c = {ptt: span('ptt'), name: span(''), freq: span(''), band: span('tag band'), mode: span('tag mode'), rx: span('tag rxa'), tx: span('tag txa')};
+  c = {ptt: span('ptt'), name: span(''), freq: span(''), band: span('tag band'), mode: span('tag mode'), rx: span('tag rxa'), tx: span('tag txa'), run: span('tag run')};
   c.ptt.title = 'PTT';
   c.root = el('div', {className: 'card sl'}, el('h2', {}, c.ptt, c.name),
     el('div', {className: 'freq'}, c.freq, el('small', {textContent: 'MHz'})),
-    el('div', {className: 'tags'}, c.band, c.mode, c.rx, c.tx));
+    el('div', {className: 'tags'}, c.band, c.mode, c.rx, c.tx, c.run));
   sliceCards.set(index, c);
   return c;
 }
@@ -436,10 +447,31 @@ function applySlices(r, hs) {
     const single = antMode === 'single';
     c.rx.textContent = single ? sl.rxAnt : sl.rxAnt && 'RX ' + sl.rxAnt;
     c.tx.textContent = single ? '' : sl.txAnt && 'TX ' + sl.txAnt;
+    c.run.textContent = [RUN_NAMES[sl.run] || '', sl.role || ''].filter(Boolean).join(' ');
     $('slices').append(c.root);
   });
   $('noSlice').hidden = open.length > 0;
   $('noSliceText').textContent = r.link === 'connected' ? 'No slice open' : r.source + ' ' + r.link;
+}
+const RUN_NAMES = {run: 'Run', sp: 'S&P'};
+// Logger source: the two station slots and stations heard but not followed (radio.stations of /api/state).
+function stationRows(list, pick) {
+  return list.map(st => {
+    const age = st.ageS === null || st.ageS === undefined ? 'not heard yet' : 'heard ' + agoS(st.ageS);
+    const radios = (st.radios || []).map((a, i) => a === null ? '' : 'R' + (i + 1) + (st.activeRadio === i + 1 ? ' (TX)' : '')).filter(Boolean).join(', ');
+    const who = st.slot ? 'Station ' + st.slot : st.refused ? 'Not followed' : 'Heard';
+    const text = (st.id || 'free (takes the next station)') + (st.ip ? '  ' + st.ip : '') + (st.app ? '  ' + st.app : '') + '  ' + age + (radios ? '  ' + radios : '');
+    const cells = [el('td', {className: 'l', textContent: who}), el('td', {textContent: text})];
+    if (pick) cells.push(el('td', {className: 'w1'}, ...[1, 2].map(n => el('button', {className: 'x', textContent: '\u2192 ' + n, title: 'Use as station ' + n, disabled: !st.id, onclick: () => { $('logSt' + n).value = st.id; }}))));
+    return el('tr', {}, ...cells);
+  });
+}
+function applyStations(list) {
+  $('stCard').hidden = !list;
+  $('logHeard').hidden = !list;
+  if (!list) return;
+  $('stList').replaceChildren(...stationRows(list, false));
+  $('logStations').replaceChildren(...stationRows(list, true));
 }
 function ruleText(i) {
   const saved = i >= 0 && !dirty ? rules[i] : null;
@@ -470,6 +502,7 @@ function applyState(s) {
   setLink($('hdrLink'), r.link, r.source + ' ' + r.link);
   setLink($('connLink'), r.link);
   applySlices(r, s.hotSwitch);
+  applyStations(r.stations);
   applyBeacon(s.beacon);
   $('hotSwitch').hidden = !(s.hotSwitch.enabled && s.hotSwitch.holding);
   if (r.rxAntennas || r.txAntennas) {
@@ -505,10 +538,8 @@ async function loadFires() {
   if (state && state.fireSeq !== fireSeq) { fireSeq = state.fireSeq; return loadFires(); }
   showFires();
 }
-function ago(at) {
-  const s = Math.max(0, (state ? state.uptimeS : fires.uptimeS) - at);
-  return s < 60 ? s + ' s ago' : s < 3600 ? Math.floor(s / 60) + ' min ago' : Math.floor(s / 3600) + ' h ' + Math.floor(s % 3600 / 60) + ' min ago';
-}
+const agoS = s => s < 60 ? s + ' s ago' : s < 3600 ? Math.floor(s / 60) + ' min ago' : Math.floor(s / 3600) + ' h ' + Math.floor(s % 3600 / 60) + ' min ago';
+const ago = at => agoS(Math.max(0, (state ? state.uptimeS : fires.uptimeS) - at));
 const fireResult = f => f.error.startsWith('skipped') ? f.error
   : (f.ok ? 'HTTP ' + f.code : f.error ? 'failed: ' + f.error : 'failed: HTTP ' + f.code) + ', ' + f.ms + ' ms';
 function showFires() {
@@ -577,6 +608,17 @@ function antennaSelect(rule, key, cls) {
   sel.addEventListener('change', () => { rule[key] = sel.value; if (single) rule.tx = sel.value; markDirty(); });
   return sel;
 }
+const RUNS = [['', 'Any'], ['run', 'Run'], ['sp', 'S&P']], ROLES = ['', 'R', 'M', 'R1', 'R2', 'R+'];
+function tagSelects(rule) {
+  const run = el('select', {title: 'Run or search & pounce'}, ...RUNS.map(([value, textContent]) => el('option', {value, textContent})));
+  const role = el('select', {title: 'Station role (DXLog: R, M, R1, R2, R+)'}, ...ROLES.map(r => el('option', {value: r, textContent: r || 'Any role'})));
+  run.value = rule.run; role.value = rule.role;
+  run.addEventListener('change', () => { rule.run = run.value; markDirty(); });
+  role.addEventListener('change', () => { rule.role = role.value; markDirty(); });
+  return el('div', {className: 'tgs'}, run, role);
+}
+// Run/S&P or roles that cannot both hold: such rules may share a range (firmware Rule::excludes).
+const excludes = (a, b) => (a.run && b.run && a.run !== b.run) || (a.role && b.role && a.role !== b.role);
 const chNames = mask => channels.filter(c => mask & (1 << c.bit)).map(c => c.name);
 const urlOk = url => !url || /^http:\/\/[^\s/?#@:]+(:\d{1,5})?([/?#]\S*)?$/i.test(url);
 
@@ -687,7 +729,7 @@ function checkRules() {
     for (let j = i + 1; j < rules.length; j++) {
       const a = hz[i], b = hz[j], shared = rules[i].mask & rules[j].mask;
       if (!shared || a.min === null || a.max === null || b.min === null || b.max === null) continue;
-      if (a.min > b.max || b.min > a.max) continue;
+      if (a.min > b.max || b.min > a.max || excludes(rules[i], rules[j])) continue;
       const on = ' on ' + wordLow() + ' ' + chNames(shared).join(', ');
       res[i].errors.push('overlaps #' + (j + 1) + on);
       res[j].errors.push('overlaps #' + (i + 1) + on);
@@ -726,15 +768,17 @@ function render() {
   const single = antMode === 'single', w = wordLow();
   $('rulesCard').classList.toggle('nofreq', !freqRules);
   $('rulesCard').classList.toggle('single', single);
+  $('rulesCard').classList.toggle('tags', tagRules);
   $('thCh').textContent = chWord + 's';
   $('thRx').textContent = single ? 'Antenna' : 'RX ant';
   $('rulesHelp').textContent = (freqRules
     ? 'When a checked ' + w + ' settles inside a range with the chosen ' + (single ? 'antenna' : 'RX and TX antenna') + ', its ON URL is called (HTTP GET); switching the antenna counts like tuning. It is not called again while another checked ' + w + ' is already in that rule. Frequencies in MHz; ranges of rules sharing a ' + w + ' must not overlap, whatever their antennas. "Any" matches every antenna.'
+      + (tagRules ? ' Run / role: the logger\'s Run or S&P setting and the station role (DXLog); rules with Run and S&P, or with two different roles, may share a range. ' + w + ' 1-TX follows the radio station 1 transmits on.' : '')
     : 'This radio only reports the band. When it changes to a band with a rule, its ON URL is called (HTTP GET).')
     + ' Before that, the OFF URL of the rule switched on last (on any ' + w + ') is called; if it fails, the ON URL is not called. Rules without ON URL call nothing.';
   rowEls = [];
   // Spanning hidden columns would add phantom columns: count only the visible ones.
-  const columns = freqRules ? (single ? 10 : 11) : 8;
+  const columns = (freqRules ? (single ? 10 : 11) : 8) + (tagRules ? 1 : 0);
   $('rules').replaceChildren(...rules.length ? [] : [el('tr', {}, el('td', {colSpan: columns, className: 'l', textContent: 'No rules. Press Default to create one rule per band, or + Add rule.'}))], ...rules.map((rule, i) => {
     const input = (key, ph, max) => {
       const e = el('input', {value: rule[key], placeholder: ph});
@@ -767,6 +811,7 @@ function render() {
     const tr = el('tr', {}, el('td', {className: 'w1 l', textContent: i + 1}), el('td', {className: 'bo'}, band.sel), el('td', {className: 'fq'}, from), el('td', {className: 'fq'}, to),
       el('td', {className: 'w1'}, slices),
       el('td', {className: 'fq wa'}, antennaSelect(rule, 'rx', single ? '' : 'rxs')), el('td', {className: 'fq wa tx2'}, antennaSelect(rule, 'tx', 'txs')),
+      el('td', {className: 'w1 tg'}, tagSelects(rule)),
       el('td', {className: 'wu'}, url), el('td', {className: 'wu'}, off),
       el('td', {className: 'w1'}, el('div', {className: 'fb'}, onBtn, offBtn)),
       el('td', {className: 'w1'}, info),
@@ -793,15 +838,18 @@ async function loadRules() {
     ruleSource = d.source || 'flex';
     chWord = d.channelWord;
     antMode = d.antennaMode;
+    tagRules = !!d.tagConditions;
+    // The logger reports antenna numbers 0-63 (N1MM Configurer > Antennas).
+    if (tagRules) antLists.rx = antLists.tx = Array.from({length: 64}, (_, i) => String(i));
     if (d.maxPlaceholders) phMax = {count: d.maxPlaceholders, name: d.maxPlaceholderName, value: d.maxPlaceholderValue, url: d.maxExpandedUrlLength};
     placeholders = (d.placeholders || []).map(p => ({name: p.name, value: p.value, committed: p.name}));
-    rules = d.rules.map(r => ({from: fmtShort(r.minHz), to: fmtShort(r.maxHz), url: r.url, off: r.offUrl || '', mask: r.sliceMask, rx: r.rxAnt, tx: r.txAnt}));
+    rules = d.rules.map(r => ({from: fmtShort(r.minHz), to: fmtShort(r.maxHz), url: r.url, off: r.offUrl || '', mask: r.sliceMask, rx: r.rxAnt, tx: r.txAnt, run: r.run || '', role: r.role || ''}));
     dirty = false;
     render();
     renderPlaceholders();
   } catch (e) { msg('rulesMsg', 'Loading rules failed: ' + e.message, 'err'); }
 }
-const rulesOut = () => rules.map(r => ({minHz: parse(r.from), maxHz: parse(r.to), url: r.url.trim(), offUrl: r.off.trim(), sliceMask: r.mask, rxAnt: r.rx, txAnt: r.tx}));
+const rulesOut = () => rules.map(r => ({minHz: parse(r.from), maxHz: parse(r.to), url: r.url.trim(), offUrl: r.off.trim(), sliceMask: r.mask, rxAnt: r.rx, txAnt: r.tx, run: r.run, role: r.role}));
 const placeholdersOut = () => placeholders.map(p => ({name: p.name.trim(), value: p.value.trim()}));
 async function saveRules() {
   if (!showChecks()) return;
@@ -815,11 +863,11 @@ async function fire(text) {
   catch (err) { msg('rulesMsg', err.message, 'err'); }
 }
 const freeBand = () => bands.find(b => !rules.some(r => parse(r.from) === b.minHz));
-const bandRule = b => ({from: fmtShort(b.minHz), to: fmtShort(b.maxHz), url: '', off: '', mask: firstMask(), rx: '', tx: ''});
+const bandRule = b => ({from: fmtShort(b.minHz), to: fmtShort(b.maxHz), url: '', off: '', mask: firstMask(), rx: '', tx: '', run: '', role: ''});
 const setRules = list => { rules = list; dirty = true; render(); };
 action('add', () => {
   const free = freqRules ? null : freeBand();
-  if (rules.length < maxRules) setRules([...rules, free ? bandRule(free) : {from: '', to: '', url: '', off: '', mask: firstMask(), rx: '', tx: ''}]);
+  if (rules.length < maxRules) setRules([...rules, free ? bandRule(free) : {from: '', to: '', url: '', off: '', mask: firstMask(), rx: '', tx: '', run: '', role: ''}]);
 });
 action('defaults', () => {
   if (!rules.length || confirm('Replace the ' + rules.length + ' rules with one rule per band?')) setRules(bands.map(bandRule));
@@ -849,7 +897,7 @@ function rulesetError(d) {
   if (d.placeholders.length > phMax.count) return d.placeholders.length + ' placeholders, at most ' + phMax.count + ' allowed';
   const str = v => v === undefined || typeof v === 'string';
   if (!d.placeholders.every(p => p && typeof p.name === 'string' && typeof p.value === 'string')) return 'broken placeholder entry';
-  if (!d.rules.every(r => r && Number.isInteger(r.minHz) && Number.isInteger(r.maxHz) && str(r.url) && str(r.offUrl) && str(r.rxAnt) && str(r.txAnt) && (r.sliceMask === undefined || Number.isInteger(r.sliceMask)))) return 'broken rule entry';
+  if (!d.rules.every(r => r && Number.isInteger(r.minHz) && Number.isInteger(r.maxHz) && str(r.url) && str(r.offUrl) && str(r.rxAnt) && str(r.txAnt) && str(r.run) && str(r.role) && (r.sliceMask === undefined || Number.isInteger(r.sliceMask)))) return 'broken rule entry';
   return null;
 }
 $('rsFile').addEventListener('change', async e => {
@@ -865,7 +913,7 @@ $('rsFile').addEventListener('change', async e => {
   if (!confirm(question)) return;
   const allowed = channels.reduce((m, c) => m | (1 << c.bit), 0);
   placeholders = d.placeholders.map(p => ({name: p.name, value: p.value, committed: p.name}));
-  rules = d.rules.map(r => ({from: fmtShort(r.minHz), to: fmtShort(r.maxHz), url: r.url || '', off: r.offUrl || '', mask: other ? 0 : (r.sliceMask || 0) & allowed, rx: other ? '' : r.rxAnt || '', tx: other ? '' : r.txAnt || ''}));
+  rules = d.rules.map(r => ({from: fmtShort(r.minHz), to: fmtShort(r.maxHz), url: r.url || '', off: r.offUrl || '', mask: other ? 0 : (r.sliceMask || 0) & allowed, rx: other ? '' : r.rxAnt || '', tx: other ? '' : r.txAnt || '', run: other ? '' : r.run || '', role: other ? '' : r.role || ''}));
   dirty = true;
   render();
   renderPlaceholders();
@@ -936,7 +984,7 @@ const sbHint = m => catHint(m) + (m && m.family === 'yaesu' ? ' On the OM4000A c
   if (m) $(stop).value = m.stopBits;
   show(m);
 }));
-const syncSource = () => { const s = $('src').value; $('flexForm').hidden = s !== 'flex'; $('civForm').hidden = s !== 'civ'; $('catForm').hidden = s !== 'serial'; };
+const syncSource = () => { const s = $('src').value; $('flexForm').hidden = s !== 'flex'; $('civForm').hidden = s !== 'civ'; $('catForm').hidden = s !== 'serial'; $('logForm').hidden = s !== 'logger'; };
 $('src').addEventListener('change', syncSource);
 async function loadConn(form) {
   if (connBusy) return;
@@ -957,6 +1005,7 @@ async function loadConn(form) {
         $('catStop').value = d.serial.stopBits; $('catPoll').value = d.serial.pollMs; $('catAuto').checked = d.serial.autoInfo;
         showCatModel(catModelOf(d.serial.model));
       }
+      if (d.logger) { $('logPort').value = d.logger.port; $('logSt1').value = d.logger.stations[0]; $('logSt2').value = d.logger.stations[1]; }
       syncSource();
     }
     $('srcName').textContent = d.name;
@@ -976,6 +1025,7 @@ action('saveConn', async () => {
   if (newModel && dirty && !confirm('The rules reload with the channels of the new TRX. Discard your unsaved rule changes?')) return;
   const body = {source, host: $('host').value.trim(), port: Number($('port').value)};
   if (catModels.length) body.serial = {model: $('catModel').value, baud: Number($('catBaud').value), stopBits: Number($('catStop').value), pollMs: Number($('catPoll').value), autoInfo: $('catAuto').checked};
+  if ($('logPort').value !== '') body.logger = {port: Number($('logPort').value), stations: [$('logSt1').value.trim(), $('logSt2').value.trim()]};
   if (rig !== null && own !== null) body.civ = {model: $('civModel').value, rigAddress: rig, controllerAddress: own, baud: Number($('civBaud').value), pollMs: Number($('civPoll').value)};
   try {
     const r = await api('/api/connection', body);

@@ -47,8 +47,10 @@ IP_SOF_BROADCAST=0, so no SO_BROADCAST is needed. Sockets: +1 (about 15 of 16 at
 
 ## Sources and channels (one active source, decided 2026-12-03)
 
-- `core/Channels.h`: `SourceId {Flex, Civ, Cat}` + `kChannelBlocks`: Flex = channels 0-3 (slices A-D), CI-V = 4-5
-  ("Main", "Sub"), Serial CAT = 6-7 ("A", "B"; key "serial"). `RestartMemo::kMagic` changes with the channel count. `Rule::channelMask` (JSON key still `"sliceMask"`) addresses channels; `validateRules` allows only
+- `core/Channels.h`: `SourceId {Flex, Civ, Cat, Logger}` + `kChannelBlocks`: Flex = channels 0-3 (slices A-D), CI-V = 4-5
+  ("Main", "Sub"), Serial CAT = 6-7 ("A", "B"; key "serial"), Logger = 8-13 ("1-R1", "1-R2", "1-TX", "2-R1", "2-R2",
+  "2-TX"; key "logger"; 14 of 16 mask bits used). `RadioState::slices` has `kStateChannels` = 6 entries (the largest
+  block; static_assert `blocksFitState`). `RestartMemo::kMagic` changes with the channel count. `Rule::channelMask` (JSON key still `"sliceMask"`) addresses channels; `validateRules` allows only
   `RadioHub::ruleChannels()` (the active source's block). Blocks are persisted bit positions: append new sources.
 - Memory (user decision 2026-12-05): only the configured source exists. `app/ActiveSource` creates it once in
   setup() on the heap (Flex ~1.5 KB line buffer, CI-V/CAT less) and is the Flex `INetworkEndpoint` (a new Flex address
@@ -95,6 +97,21 @@ IP_SOF_BROADCAST=0, so no SO_BROADCAST is needed. Sockets: +1 (about 15 of 16 at
   main.cpp until the UART pins are chosen. Settings JSON object `"serial"` {model, baud, stopBits, pollMs, autoInfo},
   defaults FTDX10 / 9600 / 8N2 / 200 ms / AI off; `validateCat` checks baud <= model maxBaud. `GET /api/connection`
   adds `serial` + `serialModels` (writeCatModels); the CI-V bridge stays allowed with source Serial.
+- Contest logger source (step 4, roadmap.md, 2026-12-22): `core/LoggerPacket` parses N1MM-compatible `<RadioInfo>`
+  (N1MM, DXLog `Station`/`StationType`, OpsLog without `app`; tag scan, no DOM, max 2048 B; TXFreq else Freq in 10 Hz;
+  RadioNr 0/missing refused). `core/LoggerStations`: 2 slots, id = StationName/Station, else "ip a.b.c.d"; a free slot
+  learns the next unknown station (LoggerSource copies it into `settings.logger.stations` + save), a slot id from
+  another IP within 30 s is refused, up to 6 stations heard are listed. Channels per slot: R1, R2, TX (= the radio
+  `ActiveRadioNr` names, else the packet's own); antenna = `Antenna` number as text (single). Silence switches
+  nothing (no channel lost; only the age shows). `radio/LoggerSource`: Mongoose `udp://0.0.0.0:<port>` (default
+  12060; one datagram per poll, lwIP mbox 6), reopens live on a port change, 5 s retry; `transmitting` always false,
+  so hotswitch protect does nothing. Settings `"logger"` {port, station1, station2}; `/api/connection` `logger`
+  {port, stations[2]} applied live; `/api/state` `radio.stations` (slots first, then heard with slot 0, refused) only
+  with this source. Not tested against a real N1MM/DXLog/OpsLog or on hardware yet; tools/flexsim sends the packets.
+- Run/S&P and role (logger only): `core/ChannelTags` {RunState run, role (R, M, R1, R2, R+)} on every SliceState;
+  RuleEngine re-evaluates when tags change. Rule conditions `run` ("", "run", "sp") and `role`; RuleValidator refuses
+  them on non-logger channels, and lets ranges overlap when `Rule::excludes` (Run vs S&P, or two different
+  non-empty roles). `writeSourceView` sends `tagConditions`; RestartMemo fingerprint includes run/role.
 - Adding a source (Serial CAT, BCD): enum entry + block in Channels.h, an `IRadioSource`, `radios.add(...)`, settings
   section + validator, `sourceKey`/`parseSourceKey`, `writeSourceView`, Connect form, mocks (`fw.channels`) and tests.
 
@@ -168,7 +185,7 @@ USB side: `SerialConfigService` (line-based JSON at 115200 baud) for `tools/seri
 LittleFS: `/settings.json` (`Settings`: hostname (default `BUMBLEBXX_HOSTNAME` from platformio.ini, "bbxx";
 set with the network settings in the web UI / USB page, saved value wins, reboot applies it), network, auth user/password, source, flex host/port, civ
 {model, rigAddress, controllerAddress, baud, pollMs}, bridge {enabled, model, address, baud, intervalS}, serial {model, baud, stopBits,
-pollMs, autoInfo}, serialBridge {enabled, model, baud, stopBits, intervalS}, hotSwitchProtect; one field list
+pollMs, autoInfo}, serialBridge {enabled, model, baud, stopBits, intervalS}, logger {port, station1, station2}, hotSwitchProtect; one field list
 `visitSettings()` in LittleFsSettingsRepository drives load and save: a new field = one line, keys never renamed) and
 `/rules.json` (rules + placeholders, format in `config/RuleJson.cpp`). Validation: `SettingsValidator`,
 `RuleValidator`, `Placeholder`. `readJsonFile` refuses files > 32 KB (`kMaxJsonFileSize`), rules.json with
@@ -176,13 +193,14 @@ more than kMaxRules entries is ignored before parsing the rules. Factory reset d
 
 ## Domain rules worth knowing
 
-- Rule = frequency range + channel mask (bit 0 = Flex slice A, bit 4 = CI-V Main) + optional rx/tx antenna + ON url + OFF url.
-  Ranges of rules sharing a channel must not overlap. Max sizes: see `constexpr k*` in code-index.md.
+- Rule = frequency range + channel mask (bit 0 = Flex slice A, bit 4 = CI-V Main, bit 8 = logger 1-R1) + optional rx/tx
+  antenna + optional run/role (logger) + ON url + OFF url.
+  Ranges of rules sharing a channel must not overlap, unless their run/role conditions exclude each other. Max sizes: see `constexpr k*` in code-index.md.
 - URLs may contain `[name]` placeholders (case-insensitive), expanded by `RuleEngine::expandUrl` and mirrored in the UI.
 - Hotswitch protect: while a source transmits, a rule that settles on its channels becomes active without firing
   (and is not fired later).
 - `IRadioSource::providesExactFrequency() == false` (e.g. BCD sources) -> rules on its channels are band + URL only.
-  Flex, CI-V and Serial CAT exist; BCD (older Yaesu) is open.
+  Flex, CI-V, Serial CAT and Contest logger exist; BCD (older Yaesu) is open.
 - Band plan: `core/BandPlan.cpp`.
 
 ## Web UI (web/index.html, one file, no build step except minify)

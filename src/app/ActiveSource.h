@@ -2,6 +2,7 @@
 
 #include <memory>
 
+#include "config/PersistenceService.h"
 #include "config/Settings.h"
 #include "core/Channels.h"
 #include "core/ICatPort.h"
@@ -12,6 +13,7 @@
 #include "radio/CatRadioSource.h"
 #include "radio/CivRadioSource.h"
 #include "radio/FlexRadioSource.h"
+#include "radio/LoggerSource.h"
 
 namespace bumblebxx {
 
@@ -21,8 +23,9 @@ namespace bumblebxx {
 // active one; otherwise it is only stored in the settings.
 class ActiveSource : public INetworkEndpoint {
  public:
-  ActiveSource(const Settings& settings, const INetworkStatus& network, mg_mgr& manager)
-      : settings_(settings), network_(network), manager_(manager) {}
+  // settings is not const: the logger source stores the station ids it learns (and asks saver to save them).
+  ActiveSource(Settings& settings, ISaveScheduler& saver, const INetworkStatus& network, mg_mgr& manager)
+      : settings_(settings), saver_(saver), network_(network), manager_(manager) {}
 
   // Once, in setup(). The ports are the hardware of the CI-V and serial CAT sources (nullptr = none).
   IRadioSource& create(SourceId id, ICivPort* civPort, ICatPort* catPort);
@@ -33,15 +36,18 @@ class ActiveSource : public INetworkEndpoint {
   const FlexRadioSource* flex() const { return flex_; }
   ICivPortUser* civ() const { return civ_; }
   ICatPortUser* cat() const { return cat_; }
+  const LoggerSource* logger() const { return logger_; }
 
  private:
-  const Settings& settings_;
+  Settings& settings_;
+  ISaveScheduler& saver_;
   const INetworkStatus& network_;
   mg_mgr& manager_;
   std::unique_ptr<IRadioSource> source_;
   FlexRadioSource* flex_ = nullptr;
   CivRadioSource* civ_ = nullptr;
   CatRadioSource* cat_ = nullptr;
+  LoggerSource* logger_ = nullptr;
 };
 
 }  // namespace bumblebxx

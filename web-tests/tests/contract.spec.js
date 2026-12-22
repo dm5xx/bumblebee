@@ -143,6 +143,55 @@ test.describe('responses: mock vs firmware JSON', () => {
     expect(get(dev, '/api/rules')).toMatchObject({ source: 'serial', ...fw.view.serial, channels: fw.channels.serial });
   });
 
+  test('logger source: state with stations, rules and connection carry the firmware fields', () => {
+    const dev = fullDevice();
+    dev.useSource('logger');
+    sameFields(fields(get(dev, '/api/state')), fw.response.stateLogger, 'state (logger)');
+    sameFields(fields(get(dev, '/api/rules')), fw.response.rules, 'rules (logger)');
+    sameFields(fields(get(dev, '/api/connection')), fw.response.connection, 'connection (logger)');
+    expect(get(dev, '/api/rules')).toMatchObject({ source: 'logger', ...fw.view.logger, channels: fw.channels.logger });
+    expect(fw.channels.logger.map(c => c.name)).toEqual(['1-R1', '1-R2', '1-TX', '2-R1', '2-R2', '2-TX']);
+    expect(fw.view.logger).toEqual({ channelWord: 'Radio', antennaMode: 'single', tagConditions: true });
+    const st = get(dev, '/api/state');
+    for (const sl of st.radio.slices) expect(fw.channels.logger.map(c => c.name)).toContain(sl.name);
+    for (const sl of st.radio.slices) {
+      expect(['', 'run', 'sp']).toContain(sl.run);
+      expect(['', 'R', 'M', 'R1', 'R2', 'R+']).toContain(sl.role);
+    }
+    for (const s of st.radio.stations) {
+      expect([0, 1, 2]).toContain(s.slot);
+      expect(s.ageS === null || Number.isInteger(s.ageS)).toBe(true);
+      expect(typeof s.refused).toBe('boolean');
+    }
+    expect(get(makeDevice(), '/api/state').radio.stations).toBeUndefined();
+  });
+
+  test('logger settings and rule conditions are checked like the firmware', () => {
+    const dev = makeDevice();
+    const post = logger => dev.respond('/api/connection', 'POST', { host: '', port: 4992, logger });
+    expect(post({ port: 0 }).json.error).toBe('Logger port must be 1-65535');
+    expect(post({ stations: ['A'] }).json.error).toBe('logger.stations must be a list of 2 station ids');
+    expect(post({ stations: ['A', 3] }).json.error).toBe('logger.stations must be a list of 2 station ids');
+    expect(post({ stations: ['x'.repeat(32), ''] }).json.error).toBe('Station 1: at most 31 printable characters');
+    expect(post({ port: 12061, stations: [' PC1 ', 'STN2'] }).status).toBe(200);
+    expect(get(dev, '/api/connection').logger).toEqual({ port: 12061, stations: ['PC1', 'STN2'] });
+    const rule = { minHz: 14000000, maxHz: 14350000, url: 'http://x/1', offUrl: '', rxAnt: '', txAnt: '' };
+    const rules = r => dev.respond('/api/rules', 'POST', { rules: [{ ...rule, ...r }] }).json;
+    expect(rules({ sliceMask: 1, run: 'run' }).error).toBe('Rule 1: Run/S&P and role need the logger source');
+    dev.useSource('logger');
+    const r1 = 1 << fw.channels.logger[0].bit;
+    expect(rules({ sliceMask: r1, role: 'X' }).error).toBe('Rule 1: invalid role (R, M, R1, R2 or R+)');
+    expect(rules({ sliceMask: r1, run: 'cq' }).error).toBe('Rule 1: invalid entry');
+    expect(rules({ sliceMask: r1, run: 'sp', role: 'R+' }).ok).toBe(true);
+    // The firmware texts the mock repeats.
+    const src = ['src/core/RuleValidator.cpp', 'src/config/SettingsValidator.cpp', 'src/web/ConnectionApi.cpp']
+      .map(f => fs.readFileSync(path.join(root, f), 'utf8')).join('\n');
+    for (const text of ['invalid role (R, M, R1, R2 or R+)', 'Run/S&P and role need the logger source', 'Logger port must be 1-65535',
+      'logger.stations must be a list of 2 station ids', ' printable characters', 'Source must be \\"flex\\", \\"civ\\", \\"serial\\" or \\"logger\\"']) {
+      expect(src, text).toContain(text);
+    }
+  });
+
   test('serial CAT models are the firmware table (core/CatModels.cpp)', () => {
     const models = get(makeDevice(), '/api/connection').serialModels;
     expect(models).toEqual(fw.catModels);
@@ -163,7 +212,7 @@ test.describe('responses: mock vs firmware JSON', () => {
     expect(post({ model: 'k3', baud: 115200 }).json.error).toBe('Elecraft K3 supports up to 38400 baud');
     expect(post({ stopBits: 3 }).json.error).toBe('Stop bits must be 1 or 2');
     expect(post({ pollMs: 10 }).json.error).toBe('Poll interval must be 50-5000 ms');
-    expect(dev.respond('/api/connection', 'POST', { source: 'x' }).json.error).toBe('Source must be "flex", "civ" or "serial"');
+    expect(dev.respond('/api/connection', 'POST', { source: 'x' }).json.error).toBe('Source must be "flex", "civ", "serial" or "logger"');
     expect(post({ model: 'ts480', baud: 115200, stopBits: 1, pollMs: 100, autoInfo: true }).status).toBe(200);
     expect(get(dev, '/api/connection').serial).toEqual({ model: 'ts480', baud: 115200, stopBits: 1, pollMs: 100, autoInfo: true });
   });

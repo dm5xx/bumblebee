@@ -80,7 +80,8 @@ for example:
 
 - A **WT32-ETH01** board, a power supply and a network cable to your router or switch.
 - Once, to put the firmware on: a **USB-to-serial adapter** (3.3 V signals) and a wire to connect IO0 to GND.
-- A **radio** Bumblebxx can follow. Today that is a **FlexRadio** in the same network (SmartSDR network API). Icom CI-V
+- A **radio** Bumblebxx can follow. Today that is a **FlexRadio** in the same network (SmartSDR network API), or a
+  **contest logger** (N1MM Logger+, DXLog.net, OpsLog) that broadcasts its radio status in the network. Icom CI-V
   and Yaesu/Kenwood/Elecraft serial CAT are built into the firmware, but the board has no cable port for them yet
   (see [Bridges](#bridges-tell-an-amplifier-the-frequency)).
 - Devices that switch when a URL is called (for example a network relay board).
@@ -138,6 +139,14 @@ Open the **Connect** tab.
    and the header shows **FlexRadio connected**.
 
 Careful: only one source can drive the rules. **Switching the source deletes all rules and restarts the board.**
+
+**Contest logger instead of a radio:** choose `Contest logger (N1MM, DXLog, OpsLog over UDP)`. In the logger, send the
+radio info to Bumblebxx: N1MM Configurer > Broadcast Data > Radio, DXLog Options > Network, OpsLog Settings >
+Connections > Outbound "N1MM RadioInfo". Enter `<Bumblebxx-IP>:12060` or the subnet broadcast `x.x.x.255:12060`.
+Bumblebxx follows two stations (for example a run and a mult PC). Leave **Station 1/2** empty: the first two
+stations heard take the slots and keep them (or pick them under **Stations heard**). Per station the rules see
+**Radio 1**, **Radio 2** and **TX** (the radio the logger transmits on), and they can also require **Run** or
+**S&P** and a DXLog station role. When a logger goes quiet, nothing is switched off; the status only shows the age.
 
 ## Step 4: write your first rules
 
@@ -215,7 +224,8 @@ amplifiers.
 - **FlexRadio simulator** (`tools/flexsim/`, needs Node.js): pretends to be 1 to 8 FlexRadios on your PC. Start it with
   `tools/flexsim/flexsim.cmd` (or `node tools/flexsim/flexsim.js`); its page opens at `http://127.0.0.1:8099`. In
   Bumblebxx enter your PC's IP address as the FlexRadio address and port `14992` for Flex 1. It also has a "URL sink"
-  on port `14990` that answers every URL with HTTP 200 and lists it, so you can see which URLs Bumblebxx calls.
+  on port `14990` that answers every URL with HTTP 200 and lists it, so you can see which URLs Bumblebxx calls, and
+  two simulated contest loggers (N1MM, DXLog or OpsLog packets) for the logger source.
   Details: [`tools/flexsim/README.md`](tools/flexsim/README.md).
 
 ## For developers

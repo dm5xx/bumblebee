@@ -26,6 +26,13 @@ bool isValidAntennaName(const std::string& name) {
   return true;
 }
 
+bool isValidStationRole(const std::string& role) {
+  for (const char* known : {"", "R", "M", "R1", "R2", "R+"}) {
+    if (role == known) return true;
+  }
+  return false;
+}
+
 namespace {
 
 bool isValidRuleUrl(const std::string& url, const PlaceholderList& placeholders, std::string& error) {
@@ -67,6 +74,14 @@ bool validateRules(const RuleList& rules, std::string& error, ChannelMask bandOn
       error = prefix + "invalid antenna name";
       return false;
     }
+    if (!isValidStationRole(rule.role)) {
+      error = prefix + "invalid role (R, M, R1, R2 or R+)";
+      return false;
+    }
+    if (rule.hasTagCondition() && (rule.channelMask & ~channelMaskOf(SourceId::Logger)) != 0) {
+      error = prefix + "Run/S&P and role need the logger source";
+      return false;
+    }
     std::string urlError;
     if (!isValidRuleUrl(rule.url, placeholders, urlError)) {
       error = prefix + "ON URL: " + urlError;
@@ -85,7 +100,7 @@ bool validateRules(const RuleList& rules, std::string& error, ChannelMask bandOn
     }
   }
 
-  // Ranges may overlap only for rules that share no channel.
+  // Ranges may overlap only for rules that share no channel or whose Run/S&P or role conditions exclude each other.
   std::vector<size_t> order(rules.size());
   for (size_t i = 0; i < order.size(); ++i) order[i] = i;
   std::sort(order.begin(), order.end(), [&rules](size_t a, size_t b) { return rules[a].minHz < rules[b].minHz; });
@@ -94,7 +109,7 @@ bool validateRules(const RuleList& rules, std::string& error, ChannelMask bandOn
     const Rule& previous = rules[order[i]];
     for (size_t j = i + 1; j < order.size() && rules[order[j]].minHz <= previous.maxHz; ++j) {
       const Rule& current = rules[order[j]];
-      if ((previous.channelMask & current.channelMask) == 0) continue;
+      if ((previous.channelMask & current.channelMask) == 0 || previous.excludes(current)) continue;
       error = "Rule " + std::to_string(order[i] + 1) + " (" + formatMHz(previous.minHz) + " - " +
               formatMHz(previous.maxHz) + ") overlaps rule " + std::to_string(order[j] + 1) + " (" +
               formatMHz(current.minHz) + " - " + formatMHz(current.maxHz) + ") for the same slice";

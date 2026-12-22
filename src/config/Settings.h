@@ -50,6 +50,14 @@ struct CatSettings {
   bool autoInfo = false;
 };
 
+// Contest logger as source (radio/LoggerSource): N1MM-format RadioInfo datagrams (N1MM Logger+, DXLog.net, OpsLog)
+// received on UDP port. stations[i] is the station id slot i follows (StationName / Station, or "ip a.b.c.d");
+// empty = the slot takes the next unknown station and stores it here.
+struct LoggerSettings {
+  uint16_t port = 12060;
+  String stations[kLoggerStations];
+};
+
 // Bridge mode: the active source's TX frequency goes out over CI-V as from an Icom rig.
 struct BridgeSettings {
   bool enabled = false;
@@ -101,6 +109,7 @@ struct Settings {
   FlexSettings flex;
   CivSettings civ;
   CatSettings cat;
+  LoggerSettings logger;
   BridgeSettings bridge;
   SerialBridgeSettings serialBridge;
   BeaconSettings beacon;

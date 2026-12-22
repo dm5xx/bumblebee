@@ -1,5 +1,6 @@
 // Self-tests of the FlexRadio simulator (tools/flexsim/): protocol as the firmware uses it
-// (src/radio/FlexRadioSource.cpp, FlexProtocol.cpp), random activity, config validation and the GUI.
+// (src/radio/FlexRadioSource.cpp, FlexProtocol.cpp), random activity, config validation, the GUI, and the contest
+// logger sender (logger-sender.js) against what core/LoggerPacket.cpp parses.
 
 const { test, expect } = require('@playwright/test');
 const fs = require('fs');
@@ -173,7 +174,7 @@ test('flexsim GUI switches radios on, edits slices and keys PTT', async ({ page 
   await new Promise(r => gui.listen(0, '127.0.0.1', r));
   try {
     await page.goto(`http://127.0.0.1:${gui.address().port}/`);
-    const cards = page.locator('section.card');
+    const cards = page.locator('#radios section.card');
     await expect(cards).toHaveCount(8);
     const second = cards.nth(1);
     await expect(second.locator('[data-live=status]')).toHaveText('off');
@@ -241,5 +242,117 @@ test('flexsim URL sink answers every URL with 200 and lists the hits', async ({ 
   } finally {
     gui.close();
     await sim.stopAll();
+  }
+});
+
+// ---- contest logger sender (logger-sender.js) ----
+const dgram = require('dgram');
+const { SimLogger, sanitizeLogger, defaultLogger, radioInfoXml, parseTarget } = require('../../tools/flexsim/logger-sender');
+
+// UDP receiver on loopback; collects RadioInfo packets as text.
+function udpReceiver() {
+  return new Promise(resolve => {
+    const socket = dgram.createSocket('udp4');
+    const packets = [];
+    socket.on('message', m => packets.push(m.toString('utf8')));
+    socket.bind(0, '127.0.0.1', () => resolve({ packets, port: socket.address().port, close: () => new Promise(r => socket.close(r)) }));
+  });
+}
+// The tags core/LoggerPacket.cpp reads.
+const tag = (xml, name) => { const m = new RegExp(`<${name}>([^<]*)</${name}>`).exec(xml); return m ? m[1] : undefined; };
+
+test('logger config is clamped and falls back on bad input', () => {
+  const base = defaultLogger(0);
+  expect(sanitizeLogger({ app: 'WinTest', target: 'nonsense', role: 'X', activeRadio: 9, bandMaxS: -5 }, base, bands))
+    .toMatchObject({ app: 'N1MM', target: base.target, role: '', activeRadio: 2, bandMaxS: 0 });
+  expect(sanitizeLogger({ station: '  ' + 'Y'.repeat(40) + ' ' }, base, bands).station).toBe('Y'.repeat(31));
+  expect(sanitizeLogger({ station: 'A<b>&c' }, base, bands).station).toBe('Abc');
+  // OpsLog reports radio 1 only.
+  expect(sanitizeLogger({ app: 'OpsLog', radios: [{ band: '20m' }, { band: '40m' }], activeRadio: 2 }, base, bands))
+    .toMatchObject({ radios: [{ band: '20m' }], activeRadio: 1 });
+  expect(sanitizeLogger({ radios: [{ band: 'nope' }] }, base, bands).radios).toEqual([{ band: '20m' }]);
+  expect(parseTarget('192.168.1.255:12060')).toEqual({ host: '192.168.1.255', port: 12060 });
+  for (const bad of ['192.168.1.256:12060', '10.0.0.1', '10.0.0.1:0', 'host:12060']) expect(parseTarget(bad), bad).toBeNull();
+});
+
+test('logger packets carry the fields of N1MM, DXLog and OpsLog', () => {
+  const radio = { nr: 2, hz: 21025000, mode: 'CW' };
+  const n1mm = radioInfoXml({ ...defaultLogger(0), activeRadio: 2 }, radio, 2);
+  expect(n1mm).toMatch(/^<\?xml[^>]*\?>\r\n<RadioInfo>/);
+  expect(n1mm.trim().endsWith('</RadioInfo>')).toBe(true);
+  expect([tag(n1mm, 'app'), tag(n1mm, 'StationName'), tag(n1mm, 'RadioNr'), tag(n1mm, 'TXFreq'), tag(n1mm, 'ActiveRadioNr'), tag(n1mm, 'IsRunning')])
+    .toEqual(['N1MM', 'CONTEST-PC1', '2', '2102500', '2', 'True']);
+  expect(tag(n1mm, 'Station')).toBeUndefined();
+
+  const dxlog = radioInfoXml({ ...defaultLogger(1), running: false }, { nr: 1, hz: 7010000, mode: 'CW' }, 1);
+  expect([tag(dxlog, 'app'), tag(dxlog, 'Station'), tag(dxlog, 'StationType'), tag(dxlog, 'Technique'), tag(dxlog, 'IsRunning'), tag(dxlog, 'Freq')])
+    .toEqual(['DXLog', 'STN2', 'M', 'SO1R', 'False', '701000']);
+  expect(tag(dxlog, 'StationName')).toBeUndefined();
+  expect(radioInfoXml({ ...defaultLogger(1), role: '' }, { nr: 1, hz: 7010000, mode: 'CW' }, 1)).not.toContain('StationType');
+
+  const ops = radioInfoXml({ ...defaultLogger(0), app: 'OpsLog', station: 'F4BPO', radios: [{ band: '20m' }], activeRadio: 1 }, { nr: 1, hz: 14025000, mode: 'CW' }, 1);
+  expect(ops).not.toMatch(/[\r\n]/);
+  expect(ops).not.toContain('<app>');
+  expect([tag(ops, 'StationName'), tag(ops, 'RadioNr'), tag(ops, 'TXFreq'), tag(ops, 'ActiveRadioNr')]).toEqual(['F4BPO', '1', '1402500', '1']);
+  // Below the firmware's packet limit (core/LoggerPacket.h kMaxLoggerPacket = 2048, Mongoose buffer 1460).
+  for (const p of [n1mm, dxlog, ops]) expect(Buffer.byteLength(p)).toBeLessThan(1460);
+});
+
+test('logger sends one packet per radio and again when the TX radio swaps', async () => {
+  const rx = await udpReceiver();
+  const logger = new SimLogger({ id: 1, bands });
+  try {
+    await logger.apply({ enabled: true, app: 'N1MM', target: `127.0.0.1:${rx.port}`, radios: [{ band: '20m' }, { band: '15m' }], activeRadio: 1, bandMaxS: 0, swapMaxS: 0, runMaxS: 0 });
+    await expect.poll(() => rx.packets.length).toBe(2);
+    expect(rx.packets.map(p => tag(p, 'RadioNr'))).toEqual(['1', '2']);
+    expect(rx.packets.map(p => tag(p, 'ActiveRadioNr'))).toEqual(['1', '1']);
+    const hz20 = Number(tag(rx.packets[0], 'Freq')) * 10;
+    expect(hz20 >= band('20m').minHz && hz20 <= band('20m').maxHz).toBe(true);
+    logger.swap();
+    await expect.poll(() => rx.packets.length).toBe(4);
+    expect(rx.packets.slice(2).map(p => tag(p, 'ActiveRadioNr'))).toEqual(['2', '2']);
+    logger.bandChange(0);
+    await expect.poll(() => rx.packets.length).toBe(6);
+    expect(tag(rx.packets[4], 'Freq')).not.toBe(tag(rx.packets[0], 'Freq'));
+    expect(logger.snapshot()).toMatchObject({ sending: true, sent: 6, activeRadio: 2 });
+    await logger.apply({ enabled: false });
+    expect(logger.snapshot()).toMatchObject({ sending: false, radios: [] });
+  } finally {
+    await logger.stop();
+    await rx.close();
+  }
+});
+
+test('flexsim GUI configures a contest logger and saves it', async ({ page }) => {
+  const rx = await udpReceiver();
+  const configFile = tempConfig();
+  const sim = new Simulator({ bands, configFile, log: () => {}, portFor: () => 0 });
+  await sim.startAll();
+  const gui = createGuiServer(sim);
+  await new Promise(r => gui.listen(0, '127.0.0.1', r));
+  try {
+    await page.goto(`http://127.0.0.1:${gui.address().port}/`);
+    const cards = page.locator('#loggers section.card');
+    await expect(cards).toHaveCount(2);
+    const second = cards.nth(1);
+    await expect(second.locator('[data-live=status]')).toHaveText('off');
+    await second.locator('[data-key=target]').fill(`127.0.0.1:${rx.port}`);
+    await second.locator('[data-key=bandMaxS]').fill('0');
+    await second.locator('[data-key=runMaxS]').fill('0');
+    await second.locator('[data-key=enabled]').check();
+    await expect(second.locator('[data-live=status]')).toHaveText(/^\d+ sent$/);
+    await expect.poll(() => rx.packets.length).toBeGreaterThan(0);
+    expect(tag(rx.packets[0], 'Station')).toBe('STN2');
+    await expect(second.locator('[data-key=role]')).toBeEnabled();
+    await second.locator('[data-key=app]').selectOption('OpsLog');
+    await expect(second.locator('[data-key=role]')).toBeDisabled();
+    await expect(second.locator('[data-key=count]')).toBeDisabled();
+    await expect.poll(() => rx.packets.some(p => !p.includes('<app>'))).toBe(true);
+    const saved = JSON.parse(fs.readFileSync(configFile, 'utf8')).loggers[1];
+    expect(saved).toMatchObject({ enabled: true, app: 'OpsLog', target: `127.0.0.1:${rx.port}` });
+  } finally {
+    gui.close();
+    await sim.stopAll();
+    await rx.close();
   }
 });

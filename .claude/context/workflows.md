@@ -15,7 +15,7 @@
 | Contract tests only | `npx playwright test contract` | mock vs firmware sources, ~5 s |
 | Load test (real device) | `cd web-tests && npm run load -- --device <ip> --source flex\|civ --duration 5m` | changes the device and restores it; password via env `BUMBLEBXX_PASSWORD`; firewall + details: `web-tests/load/README.md`; results in `web-tests/load-results/` |
 | Restart test (real device) | `cd web-tests && npm run restart-test -- --device <ip>` | ~3 min; normal reboot with every firmware, planned low-memory restart (`POST /api/sim-restart`) only with `wt32_eth01_sim`; checks stored data, no re-fire, OFF before ON; shared helpers in `load/common.js` |
-| FlexRadio simulator | `tools/flexsim/flexsim.cmd` or `node tools/flexsim/flexsim.js [--no-open] [--gui-port 8099]` | 1-8 simulated radios on `<PC-IP>:14992..14999` + URL sink `<PC-IP>:14990` (target of the simulation ruleset), GUI `http://127.0.0.1:8099`; bands parsed from `src/core/BandPlan.cpp`; settings in `tools/flexsim/flexsim.config.json` (checked in); ports kept outside the test ports (4173, 4992, 8089); GUI styled after `web/index.html` (keep in step); details `tools/flexsim/README.md`; self-tests `web-tests/tests/flexsim.spec.js` |
+| FlexRadio simulator | `tools/flexsim/flexsim.cmd` or `node tools/flexsim/flexsim.js [--no-open] [--gui-port 8099]` | 1-8 simulated radios on `<PC-IP>:14992..14999` + URL sink `<PC-IP>:14990` (target of the simulation ruleset) + 2 contest loggers sending N1MM/DXLog/OpsLog RadioInfo over UDP (`logger-sender.js`, target `IP:port`, default 255.255.255.255:12060), GUI `http://127.0.0.1:8099`; bands parsed from `src/core/BandPlan.cpp`; settings in `tools/flexsim/flexsim.config.json` (checked in); ports kept outside the test ports (4173, 4992, 8089); GUI styled after `web/index.html` (keep in step); details `tools/flexsim/README.md`; self-tests `web-tests/tests/flexsim.spec.js` |
 | Refresh compile db | `pio run -t compiledb -s` | writes `compile_commands.json` for Serena/clangd; rerun after adding files or changing build flags |
 | Refresh code index | `python tools/gen_context.py` | also checked by `npm test` (context.spec.js) |
 
@@ -56,6 +56,10 @@
 - Both envs write the same `src/web/IndexHtml.h` (with or without simulation UI): the last build wins; rebuild the env
   you flash.
 - CSS: `.form`/`.row` set `display`, which beats the `hidden` attribute; `[hidden]{display:none!important}` fixes it.
+- The firmware writes `radio.stations` in `/api/state` only with the logger source: the contract compares flex/civ/serial
+  against `fw.response.state` and the logger against `fw.response.stateLogger`. Rules always carry `run`/`role` ("").
+- Logger source on hardware: the sandboxed Bash cannot reach the LAN, so start flexsim from PowerShell (or a normal
+  terminal) when its packets must reach the device; Windows needs no firewall rule for sending.
 - `src/web/IndexHtml.h`, `.pio/`, `web-tests/node_modules/`, `lib/mongoose/` are generated or vendored: do not read them.
 - Changing `partitions.csv` so that the LittleFS area moves loses settings and rules on the first flash (download a
   backup in the UI first, restore it afterwards). The 2026-12-04 switch to OTA kept the offset.
