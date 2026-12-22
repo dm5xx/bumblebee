@@ -7,7 +7,7 @@ Not part of `npm test` (that runs only the tool self-tests, `tests/load-tools.sp
 
 1. **Backup** (nothing changed yet): `/api/backup`, `/api/connection`, `/api/settings`, `/api/bridge` are saved as
    `before-*.json` in the result folder.
-2. **Setup**: switches the source if needed (firmware clears the rules and reboots), turns hotswitch protect off,
+2. **Setup**: switches the other sources off if needed (the device reboots), turns hotswitch protect off,
    loads one rule per (slice/VFO, band) with placeholders `[sink]` = this PC, `[hole]` = 192.0.2.1 (RFC 5737, never
    answers).
 3. **Load** for `--duration`:
@@ -21,7 +21,7 @@ Not part of `npm test` (that runs only the tool self-tests, `tests/load-tools.sp
    - `--ws` live WebSocket clients and `--rest` REST pollers like open browsers.
 4. **Monitor** every `--interval-ms`: `GET /api/settings` (heap, largest block, CPU, longest loop pass, uptime) and
    `GET /api/state` (link, finished URL calls).
-5. **Restore** (also after Ctrl+C or an error): simulation off, source, Flex address, CI-V settings, then the backup
+5. **Restore** (also after Ctrl+C or an error): simulation off, the sources that were on, Flex address, CI-V settings, then the backup
    (rules, placeholders, hotswitch protect). Bridge settings are not touched. `--keep` skips the restore.
 6. **Report**: `load-results/<time>/report.html` (charts), `samples.csv`, `summary.json`. Exit code 0 = passed.
 
@@ -80,7 +80,7 @@ FlexRadio and the URL sink on this PC with two rules on slice A: 20 m and 40 m, 
 2. **Normal reboot** (`POST /api/reboot`, every firmware): reset reason "software restart", no low-memory flag,
    rule 20m calls its ON URL exactly once again (by design: a normal reboot does not resume), stored data unchanged.
 
-"Stored data" = rules, placeholders, source, Flex address, options, hostname, network config, login user,
+"Stored data" = rules, placeholders, sources that are on, Flex and TCI address, options, hostname, network config, login user,
 CI-V settings incl. model, bridge settings (`load/snapshot.js`). The device is restored afterwards (`--keep` skips
 it). Result: `load-results/restart-<time>/summary.json` with every check and every URL call in order. Exit code 0 =
 passed.

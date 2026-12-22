@@ -1,6 +1,6 @@
 // Icom CI-V as the active source: switching on the Connect page, the CI-V settings, the TRX model, rules with
 // Main/Sub and one antenna, the status view, and the bridge mode card.
-const { test, expect, openTab, ruleRows, hintOf, withDevice, fw } = require('./fixtures');
+const { test, expect, openTab, ruleRows, hintOf, withDevice, fw, tickSources, sourceBox } = require('./fixtures');
 
 // IC-7610: Main and Sub receiver, ANT1/ANT2 (core/CivModels.cpp).
 const civDevice = withDevice(dev => { dev.useSource('civ', 'ic7610'); dev.rules = []; });
@@ -8,13 +8,13 @@ const modelOf = key => fw.civModels.find(m => m.key === key);
 const hex = n => n.toString(16).toUpperCase().padStart(2, '0');
 
 test.describe('switching the source', () => {
-  test('shows the CI-V fields only for the CI-V source', async ({ app }) => {
+  test('shows the fields of a source only while it is ticked', async ({ app }) => {
     const { page } = app;
     await openTab(page, 'connect');
-    await expect(page.locator('#src')).toHaveValue('flex');
+    await expect(sourceBox(page, 'flex')).toBeChecked();
     await expect(page.locator('#flexForm')).toBeVisible();
     await expect(page.locator('#civForm')).toBeHidden();
-    await page.locator('#src').selectOption('civ');
+    await tickSources(page, 'civ');
     await expect(page.locator('#civForm')).toBeVisible();
     await expect(page.locator('#flexForm')).toBeHidden();
     await expect(page.locator('#civRig')).toHaveValue('94');
@@ -25,36 +25,41 @@ test.describe('switching the source', () => {
   test('asks before switching; cancel sends nothing', async ({ app, dev }) => {
     const { page } = app;
     await openTab(page, 'connect');
-    await page.locator('#src').selectOption('civ');
+    await tickSources(page, 'civ');
     let text = '';
     page.once('dialog', d => { text = d.message(); d.dismiss(); });
     await page.locator('#saveConn').click();
-    await expect.poll(() => text).toContain('All 2 rules are deleted');
+    await expect.poll(() => text).toBe('Switch on: Icom CI-V.\nSwitch off: FlexRadio (its rules are kept and rest).\nBumblebxx reboots.');
     expect(dev.callsTo('/api/connection', 'POST')).toHaveLength(0);
   });
 
-  test('switching deletes the rules, reboots and the page follows the new source', async ({ app, dev }) => {
+  test('switching reboots, the page follows the new source and the rules of the old one rest', async ({ app, dev }) => {
     const { page } = app;
     await openTab(page, 'connect');
-    await page.locator('#src').selectOption('civ');
+    await tickSources(page, 'civ');
     await page.locator('#civRig').fill('a4');
     page.once('dialog', d => d.accept());
     await page.locator('#saveConn').click();
-    await expect(page.locator('#connMsg')).toContainText('reboots with the new source');
-    expect(dev.lastBody('/api/connection')).toMatchObject({ source: 'civ', civ: { rigAddress: 0xA4, controllerAddress: 0xE0 } });
-    expect(dev.rules).toEqual([]);
+    await expect(page.locator('#connMsg')).toHaveText('Saved. Bumblebxx reboots to switch the sources.');
+    expect(dev.lastBody('/api/connection')).toMatchObject({ sources: { flex: false, civ: true, serial: false, logger: false, tci: false }, civ: { rigAddress: 0xA4, controllerAddress: 0xE0 } });
+    expect(dev.rules).toHaveLength(2);
     // The device is back with the CI-V source: the page reloads rules and shows the new channels.
     dev.push();
     await expect(page.locator('#srcTag')).toHaveText('CIV');
     await openTab(page, 'rules');
-    await expect(page.locator('#thCh')).toHaveText('VFOs');
-    await expect(ruleRows(page)).toHaveCount(0);
+    await expect(page.locator('#thCh')).toHaveText('Channels');
+    await expect(ruleRows(page)).toHaveCount(2);
+    await expect(ruleRows(page).nth(0)).toHaveClass(/rest/);
+    await expect(hintOf(page, 0)).toHaveText('FlexRadio is off: this rule rests');
+    await page.locator('#newSrc').selectOption('civ');
+    await page.locator('#add').click();
+    await expect(ruleRows(page).nth(2).locator('.sls label')).toHaveText([fw.channels.civ[0].name]);
   });
 
   test('refuses an invalid CI-V address before sending', async ({ app, dev }) => {
     const { page } = app;
     await openTab(page, 'connect');
-    await page.locator('#src').selectOption('civ');
+    await tickSources(page, 'civ');
     await page.locator('#civRig').fill('FF');
     await page.locator('#saveConn').click();
     await expect(page.locator('#connMsg')).toHaveText('CI-V addresses must be 01-EF (hex)');
@@ -135,19 +140,21 @@ test.describe('CI-V source', () => {
   test('connect page shows the CI-V interface info', async ({ app }) => {
     const { page } = app;
     await openTab(page, 'connect');
-    await expect(page.locator('#src')).toHaveValue('civ');
-    await expect(page.locator('#srcName')).toHaveText('Icom CI-V');
-    await expect(page.locator('#conn')).toContainText('CI-V hardware not configured yet');
+    await expect(sourceBox(page, 'civ')).toBeChecked();
+    await expect(page.locator('#src-civ h3')).toContainText('Icom CI-V');
+    await expect(page.locator('#src-civ .inf')).toContainText('CI-V hardware not configured yet');
   });
 
-  test('a Flex backup is refused while CI-V is the source', async ({ app, dev }) => {
+  test('a backup with Flex rules restores while only CI-V is on: the rules rest', async ({ app, dev }) => {
     const { page } = app;
     await openTab(page, 'settings');
-    const file = { type: fw.backup.type, version: fw.backup.version, source: 'flex', rules: [] };
+    const file = { type: fw.backup.type, version: 1, source: 'flex', rules: [{ minHz: 14000000, maxHz: 14350000, url: 'http://x/1', offUrl: '', sliceMask: 1, rxAnt: 'ANT1', txAnt: '' }] };
     page.once('dialog', d => d.accept());
     await page.locator('#file').setInputFiles({ name: 'b.json', mimeType: 'application/json', buffer: Buffer.from(JSON.stringify(file)) });
-    await expect(page.locator('#backupMsg')).toContainText('The backup is for source flex');
+    await expect(page.locator('#backupMsg')).toHaveText('Backup restored');
     expect(dev.source).toBe('civ');
+    await openTab(page, 'rules');
+    await expect(ruleRows(page).nth(0)).toHaveClass(/rest/);
   });
 });
 
@@ -155,7 +162,7 @@ test.describe('TRX model', () => {
   test('lists the firmware models and presets the address; the address stays editable', async ({ app, dev }) => {
     const { page } = app;
     await openTab(page, 'connect');
-    await page.locator('#src').selectOption('civ');
+    await tickSources(page, 'civ');
     await expect(page.locator('#civModel')).toBeVisible();
     await expect(page.locator('#civModel')).toHaveValue('generic');
     await expect(page.locator('#civModel option')).toHaveText(fw.civModels.map(m => m.name + ' (' + hex(m.address) + ')'));
@@ -168,7 +175,7 @@ test.describe('TRX model', () => {
     await page.locator('#civRig').fill('5a');
     page.once('dialog', d => d.accept());
     await page.locator('#saveConn').click();
-    await expect(page.locator('#connMsg')).toContainText('reboots with the new source');
+    await expect(page.locator('#connMsg')).toHaveText('Saved. Bumblebxx reboots to switch the sources.');
     expect(dev.lastBody('/api/connection').civ).toMatchObject({ model: 'ic705', rigAddress: 0x5A });
     expect(dev.connection.civ.model).toBe('ic705');
   });
@@ -277,7 +284,7 @@ test.describe('bridge mode card', () => {
     await page.locator('#saveBridge').click();
     // Switching the bridge on reboots: the firmware creates the bridge only at boot.
     await expect(page.locator('#bridgeMsg')).toHaveText('Saved. Bumblebxx reboots to switch the bridge on or off.');
-    expect(dev.lastBody('/api/bridge')).toEqual({ enabled: true, model: 'generic', address: 0x98, baud: 9600, intervalS: 5 });
+    expect(dev.lastBody('/api/bridge')).toEqual({ enabled: true, source: 'flex', model: 'generic', address: 0x98, baud: 9600, intervalS: 5 });
     expect(dev.callsTo('/api/bridge', 'GET')).toHaveLength(1);
   });
 
@@ -306,10 +313,10 @@ test.describe('bridge mode card', () => {
 
   test('explains why it does not run with the CI-V source', async ({ app, dev }) => {
     dev.useSource('civ');
-    Object.assign(dev.bridge, { enabled: true, reason: 'not available while CI-V is the source' });
+    Object.assign(dev.bridge, { enabled: true, reason: 'not available while the CI-V source is on' });
     await openTab(app.page, 'connect');
     await expect(app.page.locator('#bridgeState')).toHaveText('waiting');
-    await expect(app.page.locator('#bridgeInfo')).toContainText('not available while CI-V is the source');
+    await expect(app.page.locator('#bridgeInfo')).toContainText('not available while the CI-V source is on');
   });
 
   test('refuses an invalid address and shows device errors', async ({ app, dev }) => {

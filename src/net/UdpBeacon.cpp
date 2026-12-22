@@ -17,14 +17,16 @@ BeaconFields UdpBeacon::fields() const {
   return f;
 }
 
-std::string UdpBeacon::sourceTag() const {
-  const SourceId id = radios_.activeId();
+std::string UdpBeacon::sourceTag(SourceId id) const {
   uint8_t octet = 0;
   if (id == SourceId::Flex) {
     // The connected radio; before that the address from the settings.
-    const FlexRadioSource* flex = source_.flex();
+    const FlexRadioSource* flex = sources_.flex();
     octet = flex != nullptr ? flex->remoteLastOctet() : 0;
     if (octet == 0) octet = lastIpv4Octet(settings_.flex.host.c_str());
+  } else if (id == SourceId::Tci) {
+    octet = sources_.tci() != nullptr ? sources_.tci()->remoteLastOctet() : 0;
+    if (octet == 0) octet = lastIpv4Octet(settings_.tci.host.c_str());
   } else {
     octet = lastIpv4Octet(network_.ipAddress().c_str());
   }
@@ -35,7 +37,7 @@ void UdpBeacon::loop() {
   const BeaconSettings& config = settings_.beacon;
   if (!config.enabled) {
     checked_ = false;
-    scheduler_.due(false, 0, 0, 0, 0);
+    for (BeaconScheduler& scheduler : schedulers_) scheduler.due(false, 0, 0, 0, 0);
     closeConnection();
     return;
   }
@@ -44,14 +46,23 @@ void UdpBeacon::loop() {
   if (checked_ && now - lastCheckMs_ < kCheckIntervalMs) return;
   checked_ = true;
   lastCheckMs_ = now;
-  const std::string tag = sourceTag();
-  const RadioState& state = radios_.active().state();
-  const uint32_t fingerprint = beaconFingerprint(state, channelsOf(radios_.activeId()).count, fields(), tag);
-  if (!scheduler_.due(true, fingerprint, now, config.cooldownS * 1000UL, config.heartbeatS * 1000UL)) return;
+  for (size_t i = 0; i < kSourceCount; ++i) {
+    const SourceId id = static_cast<SourceId>(i);
+    if (const IRadioSource* source = radios_.source(id)) check(id, *source, now);
+  }
+}
+
+void UdpBeacon::check(SourceId id, const IRadioSource& source, uint32_t now) {
+  const BeaconSettings& config = settings_.beacon;
+  BeaconScheduler& scheduler = schedulers_[static_cast<size_t>(id)];
+  const std::string tag = sourceTag(id);
+  const RadioState& state = source.state();
+  const uint32_t fingerprint = beaconFingerprint(state, channelsOf(id).count, fields(), tag);
+  if (!scheduler.due(true, fingerprint, now, config.cooldownS * 1000UL, config.heartbeatS * 1000UL)) return;
   if (static_cast<int32_t>(now - nextSendMs_) < 0) return;
   if (!network_.isConnected() || !ensureConnection(now)) return;  // retried on the next pass
-  if (send(tag)) {
-    scheduler_.sent(fingerprint, now);
+  if (send(id, state, tag)) {
+    scheduler.sent(fingerprint, now);
   } else {
     nextSendMs_ = now + kSendRetryMs;
   }
@@ -93,10 +104,9 @@ void UdpBeacon::onEvent(mg_connection* connection, int event, void*) {
   }
 }
 
-bool UdpBeacon::send(const std::string& tag) {
+bool UdpBeacon::send(SourceId id, const RadioState& state, const std::string& tag) {
   const BeaconSettings& config = settings_.beacon;
-  const RadioState& state = radios_.active().state();
-  const ChannelBlock& channels = channelsOf(radios_.activeId());
+  const ChannelBlock& channels = channelsOf(id);
   JsonDocument doc;
   doc["src"] = tag;
   doc["hostname"] = settings_.hostname;

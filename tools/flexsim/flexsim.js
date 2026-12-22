@@ -2,7 +2,8 @@
 // FlexRadio simulator for Bumblebxx: 1-8 simulated radios on this PC, Flex n on TCP port 14991 + n
 // (Flex 1 = 14992 ... Flex 8 = 14999, outside the ports the tests use: 4173, 4992, 8089), a URL sink on 14990 for
 // the simulation ruleset of the Bumblebxx simulation firmware, two simulated contest loggers (N1MM / DXLog / OpsLog
-// RadioInfo over UDP, for the logger source) and a small GUI in the browser. No dependencies besides Node.
+// RadioInfo over UDP, for the logger source), a TCI server (Thetis / ExpertSDR3, port 50001) and a small GUI in the
+// browser. No dependencies besides Node.
 //
 //   node tools/flexsim/flexsim.js [--gui-port 8099] [--sink-port 14990] [--no-open] [--config <file>]
 //
@@ -19,12 +20,14 @@ const { spawn } = require('child_process');
 const { SimFlexRadio } = require('./flex-radio');
 const { RandomActivity, randomFrequency, pick } = require('./activity');
 const { UrlSink } = require('./url-sink');
+const { SimTciServer, TCI_PORT, PROFILES, MODES: TCI_MODES } = require('./tci-server');
 const { SimLogger, sanitizeLogger, APPS, ROLES } = require('./logger-sender');
 
 const RADIO_COUNT = 8;
 const LOGGER_COUNT = 2;  // Bumblebxx follows two logger stations (core/Channels.h kLoggerStations)
 const BASE_PORT = 14992;
 const SINK_PORT = 14990;  // also in web/index.html (simulation ruleset)
+const TCI_RECEIVERS = 2;  // core/Channels.h kTciReceivers
 const MAX_SLICES = 4;  // Bumblebxx maps slices A-D (core/Channels.h)
 // FlexRadio mode names known to the firmware (core/CivProtocol.cpp).
 const KNOWN_MODES = ['LSB', 'USB', 'AM', 'CW', 'FM', 'DIGL', 'DIGU', 'SAM', 'NFM', 'DFM'];
@@ -53,18 +56,22 @@ function defaultRadio(index) {
   };
 }
 
+function defaultTci() {
+  return { ...defaultRadio(1), profile: 'thetis', split: false, modes: ['USB', 'LSB', 'CW', 'DIGU'] };
+}
+
 const clampInt = (v, min, max, fallback) => {
   const n = Math.round(Number(v));
   return Number.isFinite(n) ? Math.min(max, Math.max(min, n)) : fallback;
 };
 
 // Returns a valid radio config; unknown or broken fields fall back to the previous value.
-function sanitize(input, previous, bands) {
+function sanitize(input, previous, bands, { maxSlices = MAX_SLICES, knownModes = KNOWN_MODES } = {}) {
   const out = { ...previous };
   if (!input || typeof input !== 'object') return out;
   if (typeof input.enabled === 'boolean') out.enabled = input.enabled;
   if (Array.isArray(input.slices) && input.slices.length >= 1) {
-    out.slices = input.slices.slice(0, MAX_SLICES).map((s, i) => ({
+    out.slices = input.slices.slice(0, maxSlices).map((s, i) => ({
       band: bands.some(b => b.name === (s && s.band)) ? s.band : (previous.slices[i] || previous.slices[0]).band,
     }));
   }
@@ -72,14 +79,22 @@ function sanitize(input, previous, bands) {
   out.pttHoldMaxS = clampInt(input.pttHoldMaxS, 1, 600, previous.pttHoldMaxS);
   out.txSlice = clampInt(input.txSlice, 0, out.slices.length - 1, Math.min(previous.txSlice, out.slices.length - 1));
   if (Array.isArray(input.modes)) {
-    const modes = KNOWN_MODES.filter(m => input.modes.includes(m));
+    const modes = knownModes.filter(m => input.modes.includes(m));
     if (modes.length) out.modes = modes;
   }
   return out;
 }
 
+function sanitizeTci(input, previous, bands) {
+  const out = sanitize(input, previous, bands, { maxSlices: TCI_RECEIVERS, knownModes: TCI_MODES });
+  if (!input || typeof input !== 'object') return out;
+  if (PROFILES.includes(input.profile)) out.profile = input.profile;
+  if (typeof input.split === 'boolean') out.split = input.split;
+  return out;
+}
+
 class Simulator {
-  constructor({ bands, configFile, log = console.log, portFor = i => BASE_PORT + i, sink = null }) {
+  constructor({ bands, configFile, log = console.log, portFor = i => BASE_PORT + i, tciPort = TCI_PORT, sink = null }) {
     this.sink = sink;
     this.bands = bands;
     this.configFile = configFile;
@@ -89,36 +104,42 @@ class Simulator {
       const radio = new SimFlexRadio({ id: i + 1, port: portFor(i), log });
       this.radios.push({ radio, activity: new RandomActivity(radio, bands), config: defaultRadio(i) });
     }
+    const tci = new SimTciServer({ port: tciPort, log });
+    this.tci = { radio: tci, activity: new RandomActivity(tci, bands), config: defaultTci() };
     this.loggers = Array.from({ length: LOGGER_COUNT }, (_, i) => new SimLogger({ id: i + 1, bands, log }));
   }
 
   load() {
     let saved = [];
     let savedLoggers = [];
+    let savedTci = null;
     try {
       const data = JSON.parse(fs.readFileSync(this.configFile, 'utf8'));
       saved = data.radios || [];
       savedLoggers = data.loggers || [];
+      savedTci = data.tci;
     } catch (_) { /* first start */ }
     this.radios.forEach((entry, i) => { entry.config = sanitize(saved[i], entry.config, this.bands); });
+    this.tci.config = sanitizeTci(savedTci, this.tci.config, this.bands);
     this.loggers.forEach((logger, i) => { logger.config = sanitizeLogger(savedLoggers[i], logger.config, this.bands); });
   }
 
   save() {
-    const data = { radios: this.radios.map(e => e.config), loggers: this.loggers.map(l => l.config) };
+    const data = { radios: this.radios.map(e => e.config), loggers: this.loggers.map(l => l.config), tci: this.tci.config };
     fs.writeFileSync(this.configFile, JSON.stringify(data, null, 2) + '\n');
   }
 
   async startAll() {
     if (this.sink) await this.sink.start();
     for (let i = 0; i < this.radios.length; ++i) await this.apply(i, this.radios[i].config);
+    await this.applyTci(this.tci.config);
     for (const logger of this.loggers) await logger.apply(logger.config);
   }
 
   async stopAll() {
     if (this.sink) await this.sink.stop();
     for (const logger of this.loggers) await logger.stop();
-    for (const { radio, activity } of this.radios) {
+    for (const { radio, activity } of [...this.radios, this.tci]) {
       activity.stop();
       await radio.stop();
     }
@@ -138,12 +159,7 @@ class Simulator {
       await radio.stop();
       return;
     }
-    const slices = config.slices.map((s, i) => {
-      const old = radio.slices[i];
-      if (old && old.band === s.band) return old;
-      const band = this.bands.find(b => b.name === s.band);
-      return { band: s.band, hz: randomFrequency(band, Math.random), mode: pick(config.modes, Math.random), antenna: 'ANT1' };
-    });
+    const slices = this.slicesFor(config, radio);
     const changed = slices.length !== radio.slices.length || slices.some((s, i) => s !== radio.slices[i]);
     if (changed) radio.setSlices(slices);
     radio.setTxSlice(config.txSlice);
@@ -151,8 +167,33 @@ class Simulator {
     activity.start(config);
   }
 
-  setManualPtt(index, on) {
-    const { radio } = this.radios[index];
+  slicesFor(config, radio) {
+    return config.slices.map((s, i) => {
+      const old = radio.slices[i];
+      if (old && old.band === s.band) return old;
+      const band = this.bands.find(b => b.name === s.band);
+      return { band: s.band, hz: randomFrequency(band, Math.random), mode: pick(config.modes, Math.random), antenna: 'ANT1' };
+    });
+  }
+
+  async applyTci(input) {
+    const { radio, activity } = this.tci;
+    const config = this.tci.config = sanitizeTci(input, this.tci.config, this.bands);
+    activity.stop();
+    if (!radio.manualPtt) radio.setPtt(false);
+    if (!config.enabled) {
+      radio.manualPtt = false;
+      await radio.stop();
+      return;
+    }
+    radio.configure({ profile: config.profile, slices: this.slicesFor(config, radio), txSlice: config.txSlice, split: config.split });
+    await radio.start();
+    activity.start(config);
+  }
+
+  setManualPtt(index, on) { this.keyManually(this.radios[index].radio, on); }
+
+  keyManually(radio, on) {
     if (!radio.listening) return;
     radio.manualPtt = on;
     radio.setPtt(on);
@@ -164,6 +205,9 @@ class Simulator {
       bands: this.bands,
       modes: KNOWN_MODES,
       radios: this.radios.map(e => ({ config: e.config, live: e.radio.snapshot() })),
+      tciModes: TCI_MODES,
+      tciProfiles: PROFILES,
+      tci: { config: this.tci.config, live: this.tci.radio.snapshot() },
       sink: this.sink ? this.sink.snapshot() : null,
       loggerApps: APPS,
       loggerRoles: ROLES,
@@ -207,6 +251,13 @@ function createGuiServer(sim) {
         json(200, sim.state());
       } else if (req.method === 'POST' && url.pathname === '/api/sink/clear' && sim.sink) {
         sim.sink.clear();
+        json(200, sim.state());
+      } else if (req.method === 'POST' && url.pathname === '/api/tci') {
+        await sim.applyTci(await readBody(req));
+        sim.save();
+        json(200, sim.state());
+      } else if (req.method === 'POST' && url.pathname === '/api/tci/ptt') {
+        sim.keyManually(sim.tci.radio, (await readBody(req)).on === true);
         json(200, sim.state());
       } else if (req.method === 'POST' && loggerMatch) {
         const logger = sim.loggers[Number(loggerMatch[1]) - 1];
@@ -270,7 +321,7 @@ async function main() {
     const url = `http://127.0.0.1:${args.guiPort}/`;
     console.log(`FlexRadio simulator GUI: ${url}`);
     console.log(`Radios on: ${localAddresses().map(a => a.address).join(', ') || '(no network)'}, ` +
-      `ports ${BASE_PORT}-${BASE_PORT + RADIO_COUNT - 1}, URL sink port ${sink.port}. Stop with Ctrl+C.`);
+      `ports ${BASE_PORT}-${BASE_PORT + RADIO_COUNT - 1}, URL sink port ${sink.port}, TCI port ${sim.tci.radio.port}. Stop with Ctrl+C.`);
     if (args.open) openBrowser(url);
   });
 
@@ -287,4 +338,4 @@ if (require.main === module) {
   main().catch(e => { console.error(e.message); process.exit(1); });
 }
 
-module.exports = { Simulator, createGuiServer, loadBands, sanitize, BASE_PORT, SINK_PORT, RADIO_COUNT, LOGGER_COUNT, KNOWN_MODES };
+module.exports = { Simulator, createGuiServer, loadBands, sanitize, BASE_PORT, SINK_PORT, TCI_PORT, RADIO_COUNT, LOGGER_COUNT, KNOWN_MODES };

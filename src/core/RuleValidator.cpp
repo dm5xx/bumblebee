@@ -35,6 +35,13 @@ bool isValidStationRole(const std::string& role) {
 
 namespace {
 
+bool withinOneSource(ChannelMask mask) {
+  for (size_t s = 0; s < kSourceCount; ++s) {
+    if ((mask & ~channelMaskOf(static_cast<SourceId>(s))) == 0) return true;
+  }
+  return false;
+}
+
 bool isValidRuleUrl(const std::string& url, const PlaceholderList& placeholders, std::string& error) {
   if (url.empty()) return true;
   if (url.size() > kMaxRuleUrlLength) {
@@ -67,7 +74,16 @@ bool validateRules(const RuleList& rules, std::string& error, ChannelMask bandOn
       return false;
     }
     if ((rule.channelMask & ~(kAllChannelsMask & allowedChannels)) != 0) {
-      error = prefix + "slice or VFO not available for the active source";
+      error = prefix + "slice or VFO not available";
+      return false;
+    }
+    // Every source switches its own rules, so a rule cannot be shared between them.
+    if (!withinOneSource(rule.channelMask)) {
+      error = prefix + "slices or VFOs of different sources";
+      return false;
+    }
+    if ((rule.channelMask & channelMaskOf(SourceId::Tci)) != 0 && !(rule.rxAntenna.empty() && rule.txAntenna.empty())) {
+      error = prefix + "TCI reports no antenna";
       return false;
     }
     if (!isValidAntennaName(rule.rxAntenna) || !isValidAntennaName(rule.txAntenna)) {

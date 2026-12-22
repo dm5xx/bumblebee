@@ -11,7 +11,7 @@ namespace bumblebxx {
 // the active rule per channel, so the same rule does not fire again after the restart (user decision
 // 2026-12-04). Only used when the stored rules are the same (fingerprint) and the memo is intact (checksum).
 struct RestartMemo {
-  static constexpr uint32_t kMagic = 0xB5B1EB03;  // 03: 14 channels (logger source)
+  static constexpr uint32_t kMagic = 0xB5B1EB04;  // 04: 18 channels, 5 sources (TCI)
 
   uint32_t magic = 0;
   uint32_t rulesFingerprint = 0;

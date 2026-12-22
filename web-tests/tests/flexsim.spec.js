@@ -356,3 +356,82 @@ test('flexsim GUI configures a contest logger and saves it', async ({ page }) =>
     await rx.close();
   }
 });
+
+// ---- TCI server (tci-server.js) ----
+// WebSocket client (Node's own, so the hand-written server side is tested against a real one).
+async function tciClient(port) {
+  const received = [];
+  const ws = new WebSocket(`ws://127.0.0.1:${port}/`);
+  ws.onmessage = e => received.push(...String(e.data).split(';').filter(Boolean));
+  await new Promise((resolve, reject) => { ws.onopen = resolve; ws.onerror = reject; });
+  const has = async command => expect.poll(() => received).toContain(command);
+  return { received, has, send: text => ws.send(text), close: () => ws.close() };
+}
+async function startTci(config) {
+  const sim = new Simulator({ bands, configFile: tempConfig(), log: () => {}, portFor: () => 0, tciPort: 0 });
+  await sim.applyTci({ enabled: true, slices: [{ band: '20m' }, { band: '40m' }], freqMaxS: 0, modeMaxS: 0, pttMaxS: 0, modes: ['CW'], ...config });
+  return sim;
+}
+
+test('TCI simulator as Thetis: greeting, reads, receivers off while transmitting', async () => {
+  const sim = await startTci({ profile: 'thetis' });
+  const c = await tciClient(sim.tci.radio.port);
+  try {
+    await c.has('ready');
+    expect(c.received[0]).toMatch(/^protocol:/);
+    expect(c.received).toEqual(expect.arrayContaining(['device:HERMESLITE', 'trx_count:2', 'channels_count:2', 'modulation:0,CWU', 'modulation:1,CWL', 'rx_enable:0,true']));
+    const hz = Number(c.received.find(l => l.startsWith('vfo:0,0,')).split(',')[2]);
+    expect(hz >= band('20m').minHz && hz <= band('20m').maxHz).toBe(true);
+    // The reads and the keep-alive of the firmware (core/TciRigState readRequests).
+    c.received.length = 0;
+    c.send('vfo:0,0;rx_channel_enable:0,1;RX_ENABLE:1;');
+    await c.has(`vfo:0,0,${hz}`);
+    await c.has('rx_channel_enable:0,1,false');
+    await c.has('rx_enable:1,true');
+    expect(sim.tci.radio.writes).toBe(0);
+    c.send('vfo:0,0,14100000;');
+    await expect.poll(() => sim.tci.radio.writes).toBe(1);
+    c.received.length = 0;
+    sim.keyManually(sim.tci.radio, true);
+    await c.has('trx:0,true');
+    expect(c.received.indexOf('rx_enable:0,false')).toBeLessThan(c.received.indexOf('trx:0,true'));
+    sim.keyManually(sim.tci.radio, false);
+    await c.has('trx:0,false');
+    await c.has('rx_enable:0,true');
+  } finally { c.close(); await sim.stopAll(); }
+});
+
+test('TCI simulator as ExpertSDR3: lower-case modes, split sends the VFO B frequency, receivers stay on', async () => {
+  const sim = await startTci({ profile: 'expertsdr3', split: true });
+  const c = await tciClient(sim.tci.radio.port);
+  try {
+    await c.has('ready');
+    expect(c.received).toEqual(expect.arrayContaining(['device:SunSDR2PRO', 'modulation:0,cw', 'split_enable:0,true', 'rx_channel_enable:0,1,false']));
+    const vfoB = c.received.find(l => l.startsWith('vfo:0,1,')).split(',')[2];
+    expect(c.received).toContain(`tx_frequency:${vfoB}`);
+    c.received.length = 0;
+    sim.keyManually(sim.tci.radio, true);
+    await c.has('trx:0,true');
+    expect(c.received.some(l => l.startsWith('rx_enable'))).toBe(false);
+  } finally { c.close(); await sim.stopAll(); }
+});
+
+test('TCI simulator card switches it on and keeps the settings', async ({ page }) => {
+  const configFile = tempConfig();
+  const sim = new Simulator({ bands, configFile, log: () => {}, portFor: () => 0, tciPort: 0 });
+  await sim.startAll();
+  const gui = createGuiServer(sim);
+  await new Promise(r => gui.listen(0, '127.0.0.1', r));
+  try {
+    await page.goto(`http://127.0.0.1:${gui.address().port}/`);
+    const card = page.locator('#tci section.card');
+    await expect(card.locator('[data-live=status]')).toHaveText('off');
+    await card.locator('[data-key=enabled]').check();
+    await expect(card.locator('[data-live=status]')).toHaveText('waiting');
+    await card.locator('[data-key=profile]').selectOption('expertsdr3');
+    await card.locator('[data-key=split]').check();
+    await card.locator('[data-ptt]').click();
+    await expect(card).toHaveClass(/(^| )tx( |$)/);
+    await expect.poll(() => JSON.parse(fs.readFileSync(configFile, 'utf8')).tci).toMatchObject({ enabled: true, profile: 'expertsdr3', split: true });
+  } finally { gui.close(); await sim.stopAll(); }
+});

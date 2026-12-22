@@ -15,7 +15,7 @@
 | Contract tests only | `npx playwright test contract` | mock vs firmware sources, ~5 s |
 | Load test (real device) | `cd web-tests && npm run load -- --device <ip> --source flex\|civ --duration 5m` | changes the device and restores it; password via env `BUMBLEBXX_PASSWORD`; firewall + details: `web-tests/load/README.md`; results in `web-tests/load-results/` |
 | Restart test (real device) | `cd web-tests && npm run restart-test -- --device <ip>` | ~3 min; normal reboot with every firmware, planned low-memory restart (`POST /api/sim-restart`) only with `wt32_eth01_sim`; checks stored data, no re-fire, OFF before ON; shared helpers in `load/common.js` |
-| FlexRadio simulator | `tools/flexsim/flexsim.cmd` or `node tools/flexsim/flexsim.js [--no-open] [--gui-port 8099]` | 1-8 simulated radios on `<PC-IP>:14992..14999` + URL sink `<PC-IP>:14990` (target of the simulation ruleset) + 2 contest loggers sending N1MM/DXLog/OpsLog RadioInfo over UDP (`logger-sender.js`, target `IP:port`, default 255.255.255.255:12060), GUI `http://127.0.0.1:8099`; bands parsed from `src/core/BandPlan.cpp`; settings in `tools/flexsim/flexsim.config.json` (checked in); ports kept outside the test ports (4173, 4992, 8089); GUI styled after `web/index.html` (keep in step); details `tools/flexsim/README.md`; self-tests `web-tests/tests/flexsim.spec.js` |
+| FlexRadio simulator | `tools/flexsim/flexsim.cmd` or `node tools/flexsim/flexsim.js [--no-open] [--gui-port 8099]` | 1-8 simulated radios on `<PC-IP>:14992..14999` + URL sink `<PC-IP>:14990` (target of the simulation ruleset) + TCI server `<PC-IP>:50001` (`tci-server.js`, profiles Thetis / ExpertSDR3) + 2 contest loggers sending N1MM/DXLog/OpsLog RadioInfo over UDP (`logger-sender.js`, target `IP:port`, default 255.255.255.255:12060), GUI `http://127.0.0.1:8099`; bands parsed from `src/core/BandPlan.cpp`; settings in `tools/flexsim/flexsim.config.json` (checked in); ports kept outside the test ports (4173, 4992, 8089); GUI styled after `web/index.html` (keep in step); details `tools/flexsim/README.md`; self-tests `web-tests/tests/flexsim.spec.js` |
 | Refresh compile db | `pio run -t compiledb -s` | writes `compile_commands.json` for Serena/clangd; rerun after adding files or changing build flags |
 | Refresh code index | `python tools/gen_context.py` | also checked by `npm test` (context.spec.js) |
 
@@ -28,10 +28,10 @@
 - `mock/firmware.js` reads `src/web/{RestApi,ConnectionApi,BridgeApi,JsonRoutes}.cpp` as one text (handlers matched as `void \w+Api::name(`); a new API class must be added to that list.
 - Memory facts (2026-12-04): the embedded UI (`kIndexHtmlGz`, 19.5 KB) is in flash, not DRAM (build RAM figure unchanged with a 51-byte page); nm types are misleading here. `std::string` <= 15 chars needs no heap (SSO); only antenna lists use `AntennaList` (FixedString<95>).
 - `sim-ruleset.spec.js` can time out once under full parallel load; it passes alone (flaky timing, not a firmware bug).
-- `mock/firmware.js` reads the CAT model table row by row (positional regex on `core/CatModels.cpp`): new columns there need the regex adjusted; `writeSourceView` must keep the `rig ? "x" : "y"` form.
+- `mock/firmware.js` reads the CAT model table row by row (positional regex on `core/CatModels.cpp`): new columns there need the regex adjusted; `writeSourceView` must keep its conditional form (`logger ? "x" : rig || tci ? ...`).
 - Flaky UI test = look for a real race first (2026-12-04: both "flakes" were UI bugs: stale poll answer after WS reconnect, late sim prefill). No retries in playwright.config.js: they would hide such bugs. Reproduce with `npx playwright test <spec> --repeat-each=5`; a regression test holds the late answer with `page.route` + a promise.
 - Customise the mock per test: `test.use(withDevice(dev => { ... }))`; fake timers: `test.use({ useClock: true })`.
-- CI-V as source: `dev.useSource('civ')`. Simulation firmware: `test.use({ simBuild: true })` (page `/?sim`, `/api/sim`).
+- One source: `dev.useSource('civ')`; several: `dev.useSources(['flex', 'tci'])` (none: `[]`). `dev.radio`/`dev.source` = the first one, `dev.radios.tci` = a certain one. Connect page helpers in `fixtures.js`: `tickSources`, `sourceBox`, `sourceLink`, `sourceInfo`. Simulation firmware: `test.use({ simBuild: true })` (page `/?sim`, `/api/sim`).
 - `serve.js` and `mock/page.js` serve the page through `tools/web_variant.py` (needs python), like the firmware build.
 - Failure injection: `dev.fail['POST /api/rules'] = 'message'`; push live state: change `dev.radio`, call `dev.push()`.
 - `dev.refuse()` answers like HttpServer before a handler: 415 for a POST without `application/json` /
@@ -62,7 +62,7 @@
 - Both envs write the same `src/web/IndexHtml.h` (with or without simulation UI): the last build wins; rebuild the env
   you flash.
 - CSS: `.form`/`.row` set `display`, which beats the `hidden` attribute; `[hidden]{display:none!important}` fixes it.
-- The firmware writes `radio.stations` in `/api/state` only with the logger source: the contract compares flex/civ/serial
+- The firmware writes `stations` in `/api/state` `radios[]` only for the logger source: the contract compares flex/civ/serial
   against `fw.response.state` and the logger against `fw.response.stateLogger`. Rules always carry `run`/`role` ("").
 - Logger source on hardware: the sandboxed Bash cannot reach the LAN, so start flexsim from PowerShell (or a normal
   terminal) when its packets must reach the device; Windows needs no firewall rule for sending.

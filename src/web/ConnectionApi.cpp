@@ -51,20 +51,42 @@ void ConnectionApi::begin() {
   routes_.post("/api/connection", [this](HttpRequest& request, JsonVariantConst body) { postConnection(request, body); });
 }
 
-void ConnectionApi::getConnection(HttpRequest& request) {
-  const IRadioSource& radio = deps_.radios.active();
-  InfoList info;
-  radio.describe(info);
+namespace {
 
+// One entry of "sources": info holds the connection details, only while the source is on.
+void writeSource(JsonObject out, SourceId id, const IRadioSource* source) {
+  out["key"] = sourceKey(id);
+  out["name"] = sourceName(id);
+  out["enabled"] = source != nullptr;
+  out["link"] = source != nullptr ? radioLinkName(source->state().link) : "off";
+  JsonArray items = out["info"].to<JsonArray>();
+  if (source == nullptr) return;
+  InfoList info;
+  source->describe(info);
+  for (const auto& entry : info) {
+    JsonArray pair = items.add<JsonArray>();
+    pair.add(entry.first);
+    pair.add(entry.second);
+  }
+}
+
+}  // namespace
+
+void ConnectionApi::getConnection(HttpRequest& request) {
   char flag[4] = {};
   const bool withModels = !(request.query("models", flag, sizeof(flag)) && strcmp(flag, "0") == 0);
 
   JsonDocument doc;
-  doc["source"] = sourceKey(deps_.radios.activeId());
-  doc["name"] = radio.name();
-  doc["link"] = radioLinkName(radio.state().link);
+  JsonArray sources = doc["sources"].to<JsonArray>();
+  for (size_t i = 0; i < kSourceCount; ++i) {
+    const SourceId id = static_cast<SourceId>(i);
+    writeSource(sources.add<JsonObject>(), id, deps_.radios.source(id));
+  }
   doc["host"] = deps_.settings.flex.host;
   doc["port"] = deps_.settings.flex.port;
+  JsonObject tci = doc["tci"].to<JsonObject>();
+  tci["host"] = deps_.settings.tci.host;
+  tci["port"] = deps_.settings.tci.port;
   JsonObject civ = doc["civ"].to<JsonObject>();
   civ["model"] = civModel(deps_.settings.civ.model).key;
   civ["rigAddress"] = deps_.settings.civ.rigAddress;
@@ -85,35 +107,36 @@ void ConnectionApi::getConnection(HttpRequest& request) {
   logger["port"] = deps_.settings.logger.port;
   JsonArray stations = logger["stations"].to<JsonArray>();
   for (const String& id : deps_.settings.logger.stations) stations.add(id);
-  JsonArray items = doc["info"].to<JsonArray>();
-  for (const auto& entry : info) {
-    JsonArray pair = items.add<JsonArray>();
-    pair.add(entry.first);
-    pair.add(entry.second);
-  }
   request.sendJson(doc);
 }
 
 void ConnectionApi::postConnection(HttpRequest& request, JsonVariantConst body) {
-  SourceId source = deps_.radios.activeId();
-  if (!body["source"].isNull() && !parseSourceKey(body["source"].as<const char*>(), source)) {
-    request.sendError("Source must be \"flex\", \"civ\", \"serial\" or \"logger\"");
-    return;
+  // {"sources":{"flex":true,"tci":false}}: a source that is not named stays as it is.
+  bool sources[kSourceCount];
+  for (size_t i = 0; i < kSourceCount; ++i) {
+    JsonVariantConst wanted = body["sources"][sourceKey(static_cast<SourceId>(i))];
+    if (!wanted.isNull() && !wanted.is<bool>()) {
+      request.sendError("Expected \"sources\":{\"flex\":true or false, ...}");
+      return;
+    }
+    sources[i] = wanted | deps_.settings.sources[i];
   }
   FlexSettings flex;
   CivSettings civ;
   CatSettings cat;
   LoggerSettings logger;
+  TciSettings tci;
   String error;
   if (!readFlexRequest(body, flex, error) || !readCivRequest(body["civ"], deps_.settings.civ, civ, error) ||
       !readCatRequest(body["serial"], deps_.settings.cat, cat, error) ||
-      !readLoggerRequest(body["logger"], deps_.settings.logger, logger, error)) {
+      !readLoggerRequest(body["logger"], deps_.settings.logger, logger, error) ||
+      !readTciRequest(body["tci"], deps_.settings.tci, tci, error)) {
     request.sendError(error.c_str());
     return;
   }
   // A rig without sub receiver has only channel Main: rules on Sub would be left without a channel.
   const CivModel& model = civModel(civ.model);
-  if (source == SourceId::Civ && deps_.radios.activeId() == SourceId::Civ && !model.mainSub) {
+  if (sources[static_cast<size_t>(SourceId::Civ)] && !model.mainSub) {
     const ChannelMask subBit = channelBit(channelsOf(SourceId::Civ).first + 1);
     size_t onSub = 0;
     for (const Rule& rule : deps_.ruleEngine.rules()) {
@@ -131,21 +154,22 @@ void ConnectionApi::postConnection(HttpRequest& request, JsonVariantConst body) 
   deps_.settings.civ = civ;
   deps_.settings.cat = cat;
   deps_.settings.logger = logger;
-  deps_.radioEndpoint.setEndpoint(flex.host.c_str(), flex.port);
+  deps_.settings.tci = tci;
+  deps_.flexEndpoint.setEndpoint(flex.host.c_str(), flex.port);
+  deps_.tciEndpoint.setEndpoint(tci.host.c_str(), tci.port);
 
-  if (source == deps_.radios.activeId()) {
-    deps_.saver.requestSettingsSave();
-    request.sendOk();
-    return;
+  // Sources are created at boot only: one that is off takes no memory and no socket.
+  bool switched = false;
+  for (size_t i = 0; i < kSourceCount; ++i) {
+    switched = switched || sources[i] != deps_.settings.sources[i];
+    deps_.settings.sources[i] = sources[i];
   }
-  // Rules address the channels of one source: a new source starts without rules.
-  BB_LOG("Source changed to %s: rules cleared, rebooting", sourceKey(source));
-  deps_.settings.source = source;
-  deps_.ruleEngine.setRules(RuleList(), millis());
   deps_.saver.requestSettingsSave();
-  deps_.saver.requestRulesSave();
-  request.sendOk(true);
-  deps_.system.scheduleReboot(1500);
+  request.sendOk(switched);
+  if (switched) {
+    BB_LOG("Sources switched on or off: rebooting");
+    deps_.system.scheduleReboot(1500);
+  }
 }
 
 }  // namespace bumblebxx

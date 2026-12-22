@@ -36,7 +36,7 @@ test.describe('simulation firmware', () => {
     let question = '';
     page.once('dialog', d => { question = d.message(); d.accept(); });
     await page.locator('#simRules').click();
-    expect(question).toBe(`Replace the 2 rules and 1 placeholders in the editor with ${bandCount} band rules for all slices and the placeholder [sim]?\n` +
+    expect(question).toBe(`Replace the 2 rules and 1 placeholders in the editor with ${bandCount} band rules for all slices of FlexRadio and the placeholder [sim]?\n` +
       'Press Save rules afterwards to apply them.');
     await expect(page.locator('#tab-rules')).toBeVisible();
     await expect(ruleRows(page)).toHaveCount(bandCount);

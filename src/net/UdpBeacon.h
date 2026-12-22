@@ -2,8 +2,8 @@
 
 #include <string>
 
-#include "app/ActiveSource.h"
 #include "app/RadioHub.h"
+#include "app/SourceSet.h"
 #include "config/Settings.h"
 #include "core/ISystem.h"
 #include "core/UdpBeacon.h"
@@ -17,12 +17,12 @@ namespace bumblebxx {
 //   {"src":"flex118","ptt":false,"slices":[{"name":"A","frequencyHz":14074000,"mode":"USB",
 //     "band":"20m","rxAnt":"ANT1","txAnt":"ANT1","tx":true}]}
 // src, name, frequencyHz and mode always; band, rxAnt/txAnt, tx + ptt only when selected. "slices" is empty while
-// the radio is not connected. Settings apply live; the UDP socket exists only while the beacon is on.
+// the radio is not connected. Every source that is on has its own packets and timing (told apart by src). Settings apply live; the UDP socket exists only while the beacon is on.
 class UdpBeacon : public IBeaconStatus {
  public:
-  UdpBeacon(const Settings& settings, const RadioHub& radios, const ActiveSource& source,
+  UdpBeacon(const Settings& settings, const RadioHub& radios, const SourceSet& sources,
             const INetworkStatus& network, mg_mgr& manager)
-      : settings_(settings), radios_(radios), source_(source), network_(network), manager_(manager) {}
+      : settings_(settings), radios_(radios), sources_(sources), network_(network), manager_(manager) {}
 
   void loop();
 
@@ -36,19 +36,20 @@ class UdpBeacon : public IBeaconStatus {
   static constexpr size_t kMaxPacket = 768;
 
   BeaconFields fields() const;
-  std::string sourceTag() const;
+  std::string sourceTag(SourceId id) const;
+  void check(SourceId id, const IRadioSource& source, uint32_t nowMs);
   // Opens the UDP socket for the configured target; reopens it when the target changed.
   bool ensureConnection(uint32_t nowMs);
   void closeConnection();
-  bool send(const std::string& tag);
+  bool send(SourceId id, const RadioState& state, const std::string& tag);
   static void onEvent(mg_connection* connection, int event, void* eventData);
 
   const Settings& settings_;
   const RadioHub& radios_;
-  const ActiveSource& source_;
+  const SourceSet& sources_;
   const INetworkStatus& network_;
   mg_mgr& manager_;
-  BeaconScheduler scheduler_;
+  BeaconScheduler schedulers_[kSourceCount];
   mg_connection* connection_ = nullptr;
   std::string target_;
   uint32_t nextOpenMs_ = 0;

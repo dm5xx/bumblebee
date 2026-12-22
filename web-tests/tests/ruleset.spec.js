@@ -2,7 +2,7 @@
 // (applied to the device only with "Save rules").
 
 const fs = require('fs');
-const { test, expect, openTab, ruleRows, hintOf, withDevice } = require('./fixtures');
+const { test, expect, openTab, ruleRows, hintOf, withDevice, fw } = require('./fixtures');
 const { RELAY } = require('../mock/device');
 
 const RULES = [
@@ -39,7 +39,7 @@ test.describe('save ruleset', () => {
     const { page, dev } = app;
     const { name, data } = await save(page);
     expect(name).toMatch(/^bumblebxx-ruleset-flex-\d{4}-\d{2}-\d{2}-\d{6}\.json$/);
-    expect(data).toMatchObject({ format: 'bumblebxx-ruleset', version: 1, source: 'flex', placeholders: dev.placeholders, rules: dev.rules });
+    expect(data).toMatchObject({ format: 'bumblebxx-ruleset', version: 2, sources: ['flex'], placeholders: dev.placeholders, rules: dev.rules });
     expect(Date.parse(data.savedAt)).not.toBeNaN();
     await expect(page.locator('#rulesMsg')).toHaveText(`Ruleset exported: ${name}`);
     expect(dev.callsTo('/api/rules', 'POST')).toHaveLength(0);
@@ -106,23 +106,26 @@ test.describe('load ruleset', () => {
     await expect(page.locator('#rulesMsg')).toHaveText('');
   });
 
-  test('a ruleset of another source keeps frequencies and URLs but clears slices and antennas', async ({ app }) => {
-    const { page } = app;
+  test('a version 1 ruleset of a source that is off loads complete and its rules rest', async ({ app }) => {
+    const { page, dev } = app;
     let question = '';
     page.once('dialog', d => { question = d.message(); d.accept(); });
-    await page.locator('#rsFile').setInputFiles(file(ruleset({ source: 'civ' })));
+    const rules = RULES.map(r => ({ ...r, sliceMask: 1 << fw.channels.civ[1].bit }));
+    await page.locator('#rsFile').setInputFiles(file(ruleset({ source: 'civ', rules })));
     await expect(urlInput(page, 0)).toHaveValue('[pa]/band/15');
-    expect(question).toContain('The ruleset was made for another source (civ): slices and antennas are cleared, set them again.');
+    expect(question).toContain('Rules for a source that is off (Icom CI-V) rest until it is switched on.');
     for (const i of [0, 1]) {
-      await expect(sliceBox(page, i, 0)).not.toBeChecked();
-      await expect(sliceBox(page, i, 1)).not.toBeChecked();
-      await expect(ruleRows(page).nth(i).locator('select.rxs')).toHaveValue('');
-      await expect(hintOf(page, i)).toContainText('no slice checked, never fires');
+      await expect(ruleRows(page).nth(i)).toHaveClass(/rest/);
+      await expect(sliceBox(page, i, 1)).toBeChecked();
+      await expect(hintOf(page, i)).toContainText('Icom CI-V is off: this rule rests');
     }
-    await expect(page.locator('#rulesMsg')).toHaveText('Ruleset my.json loaded into the editor. Check it and press Save rules to apply. Set the slices and antennas.');
+    await expect(page.locator('#rulesMsg')).toHaveText('Ruleset my.json loaded into the editor. Check it and press Save rules to apply. Rules for Icom CI-V rest: the source is off.');
+    await page.locator('#save').click();
+    await expect(page.locator('#rulesMsg')).toHaveText('Rules saved');
+    expect(dev.lastBody('/api/rules').rules.map(r => r.sliceMask)).toEqual(rules.map(r => r.sliceMask));
   });
 
-  test('slice bits outside the active source are dropped', async ({ app }) => {
+  test('slice bits of a second source are dropped', async ({ app }) => {
     const { page } = app;
     await load(page, ruleset({ rules: [{ ...RULES[1], sliceMask: 1 | (1 << 4) }] }));
     await expect(ruleRows(page)).toHaveCount(1);
@@ -160,14 +163,16 @@ test.describe('load ruleset', () => {
 });
 
 test.describe('CI-V source', () => {
-  test.use(withDevice(dev => { dev.useSource('civ'); }));
+  test.use(withDevice(dev => { dev.useSource('civ'); dev.rules.forEach(r => { r.sliceMask = 1 << fw.channels.civ[0].bit; r.rxAnt = ''; }); }));
 
-  test('saves the source with the ruleset and clears channels of a Flex ruleset', async ({ app }) => {
+  test('names the sources of its rules; a Flex ruleset loads and rests', async ({ app }) => {
     const { page } = app;
     const { name, data } = await save(page);
     expect(name).toMatch(/^bumblebxx-ruleset-civ-/);
-    expect(data.source).toBe('civ');
+    expect(data.sources).toEqual(['civ']);
     await load(page, ruleset());
-    await expect(hintOf(page, 0)).toContainText('never fires');
+    await expect(ruleRows(page).nth(0)).toHaveClass(/rest/);
+    await expect(sliceBox(page, 0, 1)).toBeChecked();
+    await expect(hintOf(page, 0)).toHaveText('FlexRadio is off: this rule rests');
   });
 });

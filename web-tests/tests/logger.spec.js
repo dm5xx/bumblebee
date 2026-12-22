@@ -1,6 +1,6 @@
 // Contest logger (N1MM Logger+, DXLog.net, OpsLog RadioInfo over UDP) as the active source: switching on the Connect
 // page, the UDP port and the two station slots, stations heard, the status view, and rules with Run/S&P and role.
-const { test, expect, openTab, ruleRows, hintOf, withDevice, fw } = require('./fixtures');
+const { test, expect, openTab, ruleRows, hintOf, withDevice, fw, tickSources, sourceBox } = require('./fixtures');
 
 const loggerDevice = withDevice(dev => { dev.useSource('logger'); dev.rules = []; });
 const bit = name => 1 << fw.channels.logger.find(c => c.name === name).bit;
@@ -11,7 +11,7 @@ test.describe('switching to the logger', () => {
     const { page } = app;
     await openTab(page, 'connect');
     await expect(page.locator('#logForm')).toBeHidden();
-    await page.locator('#src').selectOption('logger');
+    await tickSources(page, 'logger');
     await expect(page.locator('#logForm')).toBeVisible();
     await expect(page.locator('#flexForm')).toBeHidden();
     await expect(page.locator('#logPort')).toHaveValue('12060');
@@ -20,22 +20,24 @@ test.describe('switching to the logger', () => {
     await expect(page.locator('#logHeard')).toBeHidden();
   });
 
-  test('switching deletes the rules, reboots and the page shows the logger channels', async ({ app, dev }) => {
+  test('switching reboots, keeps the rules and the page shows the logger channels', async ({ app, dev }) => {
     const { page } = app;
     await openTab(page, 'connect');
-    await page.locator('#src').selectOption('logger');
+    await tickSources(page, 'logger');
     await page.locator('#logPort').fill('12061');
     await page.locator('#logSt1').fill('  CONTEST-PC1 ');
     page.once('dialog', d => d.accept());
     await page.locator('#saveConn').click();
-    await expect(page.locator('#connMsg')).toContainText('reboots with the new source');
-    expect(dev.lastBody('/api/connection')).toMatchObject({ source: 'logger', logger: { port: 12061, stations: ['CONTEST-PC1', ''] } });
-    expect(dev.rules).toEqual([]);
+    await expect(page.locator('#connMsg')).toHaveText('Saved. Bumblebxx reboots to switch the sources.');
+    expect(dev.lastBody('/api/connection')).toMatchObject({ sources: { flex: false, logger: true }, logger: { port: 12061, stations: ['CONTEST-PC1', ''] } });
+    expect(dev.rules).toHaveLength(2);
     dev.push();
     await expect(page.locator('#srcTag')).toHaveText('LOG');
     await openTab(page, 'rules');
-    await expect(page.locator('#thCh')).toHaveText('Radios');
-    await expect(ruleRows(page)).toHaveCount(0);
+    await expect(ruleRows(page)).toHaveCount(2);
+    await page.locator('#newSrc').selectOption('logger');
+    await page.locator('#add').click();
+    await expect(ruleRows(page).nth(2).locator('.sls label')).toHaveText(fw.channels.logger.map(c => c.name));
   });
 });
 
@@ -70,7 +72,7 @@ test.describe('logger source', () => {
 
   test('radio cards show channel, antenna number, Run/S&P and role', async ({ app }) => {
     const { page } = app;
-    const cards = page.locator('#slices > *');
+    const cards = page.locator('#slices .sl');
     await expect(cards).toHaveCount(5);  // radio 2 of station 2 is closed
     await expect(cards.first()).toContainText('Radio 1-R1');
     await expect(cards.first()).toContainText('Run');
@@ -82,7 +84,7 @@ test.describe('logger source', () => {
   test('a station heard is taken into a slot with the arrow buttons', async ({ app, dev }) => {
     const { page } = app;
     await openTab(page, 'connect');
-    await expect(page.locator('#src')).toHaveValue('logger');
+    await expect(sourceBox(page, 'logger')).toBeChecked();
     await expect(page.locator('#logHeard')).toBeVisible();
     const third = page.locator('#logStations tr').nth(2);
     await third.locator('button', { hasText: '2' }).click();

@@ -170,13 +170,13 @@ test('restart test: stored data is compared without volatile fields', () => {
   const device = () => ({
     settings: { hostname: 'bb', netConfig: { dhcp: true }, authUser: 'admin', hotSwitchProtect: false, version: '1.0',
       system: { uptimeS: 10, freeHeap: 1 } },
-    connection: { source: 'flex', link: 'connected', civ: { model: 'ic7300', rigAddress: 0x94 }, info: [['x', 'y']] },
-    backup: { source: 'flex', rules: [{ minHz: 1, url: 'a' }], placeholders: [], flex: { host: 'h', port: 4992 }, options: {} },
-    bridge: { enabled: false, model: 'generic', address: 0x94, baud: 19200, intervalS: 1, framesSent: 3, running: false },
+    connection: { sources: [{ key: 'flex', enabled: true, link: 'connected', info: [['x', 'y']] }], civ: { model: 'ic7300', rigAddress: 0x94 } },
+    backup: { tci: { host: '', port: 50001 }, rules: [{ minHz: 1, url: 'a' }], placeholders: [], flex: { host: 'h', port: 4992 }, options: {} },
+    bridge: { enabled: false, source: 'flex', model: 'generic', address: 0x94, baud: 19200, intervalS: 1, framesSent: 3, running: false },
   });
   const a = device(), b = device();
   b.settings.system.uptimeS = 2;
-  b.connection.link = 'connecting';
+  b.connection.sources[0].link = 'connecting';
   b.bridge.framesSent = 0;
   expect(diff(persisted(a), persisted(b))).toEqual([]);
   b.backup.rules[0].url = 'b';

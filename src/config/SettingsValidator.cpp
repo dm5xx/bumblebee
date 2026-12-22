@@ -226,6 +226,10 @@ unsigned sanitizeSettings(Settings& settings) {
     settings.flex = defaults.flex;
     ++reset;
   }
+  if (!validateFlexEndpoint(settings.tci.host, settings.tci.port, error)) {
+    settings.tci = defaults.tci;
+    ++reset;
+  }
   if (!validateCiv(settings.civ.rigAddress, settings.civ.controllerAddress, settings.civ.baud, settings.civ.pollMs,
                    error)) {
     const CivModelId model = settings.civ.model;

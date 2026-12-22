@@ -56,6 +56,7 @@ const firmwareUploadH = read('src/core/FirmwareUpload.h');
 
 const fn = {
   stateWrite: body(stateJson, /void StateJsonBuilder::write\(/),
+  radio: body(stateJson, /void StateJsonBuilder::writeRadio\(/),
   sourceView: body(stateJson, /void writeSourceView\(/),
   getBridge: body(restApi, /void \w+Api::getBridge\(/),
   getBeacon: body(restApi, /void \w+Api::getBeacon\(/),
@@ -74,6 +75,7 @@ const fn = {
   getRules: body(restApi, /void \w+Api::getRules\(/),
   getBackup: body(restApi, /void \w+Api::getBackup\(/),
   getConnection: body(restApi, /void \w+Api::getConnection\(/),
+  connectionSource: body(restApi, /void writeSource\(/),
   catModels: body(restApi, /void writeCatModels\(/),
   civModels: body(restApi, /void writeCivModels\(/),
   getSettings: body(restApi, /void \w+Api::getSettings\(/),
@@ -92,6 +94,8 @@ const civModes = { names: modeTable('kModes'), aliases: modeTable('kAliases') };
 if (!civModes.names.length || !civModes.aliases.length) throw new Error('CI-V mode table not found');
 
 const post = name => keys(body(restApi, new RegExp('void \\w+Api::' + name + '\\(')));
+// Both bridges read "source" with the shared helper BridgeApi::readSource.
+const readsSource = name => (body(restApi, new RegExp('void \\w+Api::' + name + '\\(')).includes('readSource(') ? keys(body(restApi, /bool \w+Api::readSource\(/)) : []);
 const serial = name => keys(body(serialSvc, new RegExp('void SerialConfigService::' + name + '\\(')));
 // A reader in config/SettingsRequests.cpp; the handler that calls it must really call it.
 const reader = (name, handler) => {
@@ -139,7 +143,7 @@ const bands = [...read('src/core/BandPlan.cpp').matchAll(/\{"(\w+)",\s*(\d+),\s*
   .map(m => ({ name: m[1], minHz: Number(m[2]), maxHz: Number(m[3]) }));
 if (!bands.length) throw new Error('firmware band plan not found');
 
-// Rule channels per source, as core/Channels.h defines them: Flex slices A.. from bit 0, then CI-V, CAT and logger.
+// Rule channels per source, as core/Channels.h defines them: Flex slices A.. from bit 0, then CI-V, CAT, logger and TCI.
 const names = key => [...((channelsH.match(new RegExp(key + '\\[\\]\\s*=\\s*\\{([^}]*)\\}')) || [])[1] || '').matchAll(/"([\w-]+)"/g)].map(m => m[1]);
 const civNames = names('kCivChannelNames');
 if (!civNames.length) throw new Error('firmware CI-V channel names not found');
@@ -147,6 +151,8 @@ const catNames = names('kCatChannelNames');
 if (!catNames.length) throw new Error('firmware serial CAT channel names not found');
 const loggerNames = names('kLoggerChannelNames');
 if (!loggerNames.length) throw new Error('firmware logger channel names not found');
+const tciNames = names('kTciChannelNames');
+if (!tciNames.length) throw new Error('firmware TCI channel names not found');
 const sliceCount = need('kSliceCount');
 const loggerStations = need('kLoggerStations');
 const channels = {
@@ -154,19 +160,28 @@ const channels = {
   civ: civNames.map((name, i) => ({ bit: sliceCount + i, name })),
   serial: catNames.map((name, i) => ({ bit: sliceCount + civNames.length + i, name })),
   logger: loggerNames.map((name, i) => ({ bit: sliceCount + civNames.length + catNames.length + i, name })),
+  tci: tciNames.map((name, i) => ({ bit: sliceCount + civNames.length + catNames.length + loggerNames.length + i, name })),
 };
+// sourceKey()/sourceName(): SourceId::X -> key and name shown in the UI, in the order of enum SourceId.
+const sourceIds = [...((channelsH.match(/enum class SourceId[^{]*\{([^}]*)\}/) || [])[1] || '').matchAll(/(\w+)\s*(?:=\s*\d+)?\s*(?:,|$|\/)/g)].map(m => m[1]);
+const sourceTexts = signature => Object.fromEntries([...body(channelsH, signature).matchAll(/((?:case SourceId::\w+:\s*|default:\s*)+)return "([^"]+)";/g)]
+  .flatMap(m => [...m[1].matchAll(/SourceId::(\w+)/g)].map(id => [id[1], m[2]])));
+const sourceKeys = sourceTexts('sourceKey('), sourceNames = sourceTexts('sourceName(');
+const sources = sourceIds.filter(id => sourceKeys[id]).map(id => ({ key: sourceKeys[id], name: sourceNames[id] }));
+if (sources.length !== Object.keys(channels).length || sources.some(s => !s.name || !channels[s.key])) throw new Error('firmware source keys and names not found');
 // writeSourceView(): how the UI names channels and antennas per source ("rig" = CI-V and serial CAT).
 const rigLine = fn.sourceView.match(/const bool rig = ([^;]+);/);
 if (!rigLine || !/SourceId::Civ/.test(rigLine[1]) || !/SourceId::Cat/.test(rigLine[1])) throw new Error('firmware writeSourceView: rig sources not found');
-if (!/const bool logger = source == SourceId::Logger;/.test(fn.sourceView)) throw new Error('firmware writeSourceView: logger source not found');
-const wordLine = fn.sourceView.match(/"channelWord"\] = logger \? "(\w+)" : rig \? "(\w+)" : "(\w+)"/);
-const antLine = fn.sourceView.match(/"antennaMode"\] = rig \|\| logger \? "(\w+)" : "(\w+)"/);
+if (!/const bool logger = source == SourceId::Logger;/.test(fn.sourceView) || !/const bool tci = source == SourceId::Tci;/.test(fn.sourceView)) throw new Error('firmware writeSourceView: logger source not found');
+const wordLine = fn.sourceView.match(/"channelWord"\] = logger \? "(\w+)" : rig \|\| tci \? "(\w+)" : "(\w+)"/);
+const antLine = fn.sourceView.match(/"antennaMode"\] = tci \? "(\w+)" : rig \|\| logger \? "(\w+)" : "(\w+)"/);
 if (!wordLine || !antLine || !/"tagConditions"\] = logger;/.test(fn.sourceView)) throw new Error('firmware writeSourceView: fields not found');
 const view = {
-  flex: { channelWord: wordLine[3], antennaMode: antLine[2], tagConditions: false },
-  civ: { channelWord: wordLine[2], antennaMode: antLine[1], tagConditions: false },
-  serial: { channelWord: wordLine[2], antennaMode: antLine[1], tagConditions: false },
-  logger: { channelWord: wordLine[1], antennaMode: antLine[1], tagConditions: true },
+  flex: { channelWord: wordLine[3], antennaMode: antLine[3], tagConditions: false },
+  civ: { channelWord: wordLine[2], antennaMode: antLine[2], tagConditions: false },
+  serial: { channelWord: wordLine[2], antennaMode: antLine[2], tagConditions: false },
+  logger: { channelWord: wordLine[1], antennaMode: antLine[2], tagConditions: true },
+  tci: { channelWord: wordLine[2], antennaMode: antLine[1], tagConditions: false },
 };
 
 // Icom rig models (core/CivModels.cpp): key, name, default address, Main/Sub, antennas.
@@ -249,6 +264,7 @@ module.exports = {
   },
   bands,
   channels,
+  sources,
   loggerStations,
   view,
 
@@ -266,12 +282,12 @@ module.exports = {
 
   // Field names of every response (flat: nesting is ignored).
   response: {
-    // radio.stations (writeLoggerStations) is written only while the logger is the source: see stateLogger.
-    state: keys(fn.stateWrite, fn.sourceView, fn.fireResult).filter(k => k !== 'stations'),
-    stateLogger: keys(fn.stateWrite, fn.sourceView, fn.fireResult, fn.loggerStations),
+    // stations (writeLoggerStations) is written only for the logger, i.e. while it is on: see stateLogger.
+    state: keys(fn.stateWrite, fn.radio, fn.sourceView, fn.fireResult).filter(k => k !== 'stations'),
+    stateLogger: keys(fn.stateWrite, fn.radio, fn.sourceView, fn.fireResult, fn.loggerStations),
     rules: keys(fn.getRules, fn.sourceView, fn.bandPlan, fn.writePlaceholders, fn.writeRules),
     fires: keys(fn.fireHistory, fn.fireResult),
-    connection: keys(fn.getConnection, fn.catModels, fn.civModels),
+    connection: keys(fn.getConnection, fn.connectionSource, fn.catModels, fn.civModels),
     bridge: keys(fn.getBridge),
     beacon: keys(fn.getBeacon),
     serialBridge: keys(fn.getSerialBridge),
@@ -291,10 +307,10 @@ module.exports = {
     placeholder: keys(fn.readPlaceholders),
     network: keys(postNetwork, reader('applyNetworkRequest', postNetwork)),
     connection: keys(postConnection, reader('readFlexRequest', postConnection), reader('readCivRequest', postConnection),
-      reader('readCatRequest', postConnection), reader('readLoggerRequest', postConnection)),
-    bridge: post('postBridge'),
+      reader('readCatRequest', postConnection), reader('readLoggerRequest', postConnection), reader('readTciRequest', postConnection)),
+    bridge: [...new Set([...post('postBridge'), ...readsSource('postBridge')])].sort(),
     beacon: post('postBeacon'),
-    serialBridge: post('postSerialBridge'),
+    serialBridge: [...new Set([...post('postSerialBridge'), ...readsSource('postSerialBridge')])].sort(),
     // Query parameters of GET /api/bridge/set.
     bridgeSet: [...fn.getBridgeSet.matchAll(/param\("(\w+)"/g)].map(m => m[1]).sort(),
     sim: keys(body(simApi, /void SimulationApi::postSim\(/)),
@@ -318,7 +334,10 @@ module.exports = {
   // What the backup endpoint insists on when restoring.
   backup: {
     type: (restApi.match(/body\["type"\] != "([\w-]+)"/) || [])[1],
-    version: Number((restApi.match(/body\["version"\] != (\d+)/) || [])[1]),
+    // Every version it takes; the last one is what GET /api/backup writes.
+    versions: [...restApi.matchAll(/body\["version"\] != (\d+)/g)].map(m => Number(m[1])),
+    version: Number((fn.getBackup.match(/\["version"\] = (\d+)/) || [])[1]),
+    error: (restApi.match(/"(Not a Bumblebxx backup[^"]*)"/) || [])[1],
   },
   factoryResetWord: (restApi.match(/body\["confirm"\] != "(\w+)"/) || [])[1],
 };

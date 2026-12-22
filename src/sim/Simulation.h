@@ -24,7 +24,7 @@ struct ScenarioInfo {
 // The users of one port kind and its hardware port: the source and the bridge on CI-V or on serial CAT.
 template <typename Port, typename User>
 struct SimPorts {
-  // nullptr unless that source is the active one (only the active source exists, app/ActiveSource).
+  // nullptr while that source is off (app/SourceSet).
   User* source;
   User& bridge;
   Port* hardware;
@@ -42,7 +42,7 @@ class Simulation {
 
   static const ScenarioInfo* scenarios(size_t& count);
 
-  // In setup(), once the active source exists: its port user (nullptr for the sources that are not active).
+  // In setup(), once the sources exist: their port users (nullptr for a source that is off).
   void setSources(ICivPortUser* civ, ICatPortUser* cat) {
     civ_.source = civ;
     cat_.source = cat;

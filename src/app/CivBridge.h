@@ -10,18 +10,18 @@
 
 namespace bumblebxx {
 
-// Bridge mode: sends the frequency and mode of the active source's TX slice over CI-V as an Icom
+// Bridge mode, always next to the rules: sends the frequency and mode of the TX slice of settings.source over CI-V as an Icom
 // rig would (core/CivBridgeEngine: transceive messages on change and every intervalS, answers
 // frequency/mode polls to its address). Use case: an OM Power PA that follows an Icom rig. Not
-// available while CI-V is the active source, because that source uses the one CI-V port. A URL
+// available while the CI-V source is on, because that source uses the one CI-V port. A URL
 // command (GET /api/bridge/set) sets frequency/mode directly; it wins until the source's value changes.
-// Memory: the engine (emulator, parser, schedule) exists only when the bridge was enabled at boot and CI-V is not
-// the source; switching the bridge on or off saves and reboots (BridgeApi). Without it this is a few bytes.
+// Memory: the engine (emulator, parser, schedule) exists only when the bridge was enabled at boot and the CI-V
+// source is off; switching the bridge on or off saves and reboots (BridgeApi). Without it this is a few bytes.
 class CivBridge : public ICivPortUser {
  public:
   CivBridge(const RadioHub& radios, const BridgeSettings& settings) : radios_(radios), settings_(settings) {}
 
-  // In setup(), after the active source is set: creates the engine when the bridge can run.
+  // In setup(), after the sources were added: creates the engine when the bridge can run.
   void begin();
   void setPort(ICivPort* port) override;
   void loop();
@@ -44,7 +44,11 @@ class CivBridge : public ICivPortUser {
   bool commandActive() const { return engine_ && engine_->commandActive(); }
 
  private:
-  RigValue sourceValue() const { return txSliceValue(radios_.active().state()); }
+  // Nothing while the chosen source is off: a URL command still gets through.
+  RigValue sourceValue() const {
+    const IRadioSource* source = radios_.source(settings_.source);
+    return source != nullptr ? txSliceValue(source->state()) : RigValue();
+  }
 
   const RadioHub& radios_;
   const BridgeSettings& settings_;

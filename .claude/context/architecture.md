@@ -1,15 +1,15 @@
 # Bumblebxx architecture (hand-written; types and methods: see code-index.md)
 
-Frequency watcher on a WT32-ETH01. It follows one radio source (FlexRadio slices over the SmartSDR TCP API, or an
-Icom rig over CI-V), and when a slice/VFO settles in a configured frequency range it calls HTTP URLs (relay boards
-etc.). Bridge mode re-sends the source's TX frequency over CI-V as an Icom rig (e.g. for an OM Power PA).
-Web UI + USB setup page. Roadmap and user decisions: roadmap.md; protocol facts: ~/knowledge/proto/{civ,cat,flexradio-smartsdr-api}.md.
+Frequency watcher on a WT32-ETH01. It follows any number of radio sources at the same time (FlexRadio
+slices over the SmartSDR TCP API, Icom CI-V, serial CAT, contest loggers over UDP, TCI servers), and when a slice/VFO settles in a configured frequency range it calls HTTP URLs (relay boards
+etc.). Bridge mode re-sends the TX frequency of one chosen source over CI-V as an Icom rig (e.g. for an OM Power PA).
+Web UI + USB setup page. Roadmap and user decisions: roadmap.md; protocol facts: ~/knowledge/proto/{civ,cat,flexradio-smartsdr-api,tci}.md.
 
 ## Data flow
 
 ```
-RadioHub (app/): all sources added, ONE active (settings.source); only it gets begin()/loop()
-FlexRadioSource (TCP, FlexProtocol)  |  CivRadioSource (CivRigClient over ICivPort)    radio/ + core/
+SourceSet (app/) creates the sources that are on (settings.sources[]); RadioHub runs begin()/loop() of each
+FlexRadioSource (TCP) | CivRadioSource | CatRadioSource | LoggerSource (UDP) | TciRadioSource (WebSocket)    radio/ + core/
   -> IRadioListener::onRadioStateChanged(RadioState)
 RadioRuleBridge(source): slice i -> channel block.first+i
   -> RuleEngine.onFrequency/onChannelLost/onSourceLost(source)/setTransmitting(source)    app/ -> core/
@@ -30,7 +30,8 @@ a saved rule list does not re-fire or lose its OFF.
 ```
 CivBridge (app/, thin: blocked reason + RadioHub value) -> core/CivBridgeEngine (port, CivRigEmulator, RigOverride,
   BridgeSchedule, counters; native tests) -> ICivPort: transceive 00/01 on change
-  and every intervalS, answers 03/04 polls to its address. Blocked while CI-V is the source (one CI-V port).
+  and every intervalS, answers 03/04 polls to its address. Follows settings.bridge.source (any but CI-V, live), needs no rules; a source that
+  is off gives no value. Blocked while the CI-V source is on (one CI-V port).
   URL command GET /api/bridge/set?band=20m|hz=..|mhz=..[&mode=USB] (NO login, user decision 2026-12-04, e.g. to
   switch an OM4000A from other devices): core/BridgeCommand parses it (band = centre rounded down to kHz), RigOverride
   makes it win until the source's value (frequency/mode/TX slice) changes. It goes to every running bridge (reply
@@ -39,8 +40,8 @@ CivBridge (app/, thin: blocked reason + RadioHub value) -> core/CivBridgeEngine 
   RTTY variant (RTTY-R, FSK, FSK-R, RTTY-L/U, RTTY-LSB/USB) is "RTTY" (user decision 2026-12-04); CAT alias RTTY ->
   FSK / RTTY-L / RTTY-LSB / RTTY, Elecraft none.
 CatBridge (app/, thin) -> core/CatBridgeEngine: same TX slice value -> CatRigEmulator (settings.serialBridge.model, default FTDX10) -> ICatPort:
-  FA + mode on change and every intervalS, answers reads. Runs in parallel to CivBridge; blocked while serial CAT is
-  the source (shares `catHardware` with CatRadioSource). REST GET/POST /api/serial-bridge.
+  FA + mode on change and every intervalS, answers reads. Follows settings.serialBridge.source (any but serial CAT). Runs in parallel to CivBridge; blocked while
+  the serial CAT source is on (shares `catHardware` with CatRadioSource). REST GET/POST /api/serial-bridge.
 ```
 
 UDP status beacon (user decisions 2026-12-05): `net/UdpBeacon` (loop) -> core/UdpBeacon (`beaconFingerprint`,
@@ -52,22 +53,41 @@ also fires while the status keeps changing faster than the cool-down (user decis
 field names: `{"src":"flex118","hostname":"bbxx","ptt":false,"slices":[{"name":"A","frequencyHz":..,"mode":"USB","band":"20m",
 "rxAnt":"ANT1","txAnt":"ANT1","tx":true}]}`; src/hostname/name/frequencyHz/mode always, band / rxAnt+txAnt / tx+ptt by
 checkbox (default off); slices only while the radio is connected. src = flex<last octet of the connected radio's IP,
-before that of settings.flex.host> | civ<own IP octet> | ser<own IP octet>. PTT counts as a change only with
+before that of settings.flex.host> | tci<last octet of the TCI server> |
+civ/ser/log<own IP octet>. One packet per source that is on, each
+with its own fingerprint and scheduler. PTT counts as a change only with
 `pttIsChange` (default off). GET/POST /api/beacon (web/BeaconApi, live, no reboot); live state `beacon {enabled,
 sent}` -> neon blue dot (#1f51ff) right of "live" in the header, hidden while off, 1 s on per packet. lwIP here has
-IP_SOF_BROADCAST=0, so no SO_BROADCAST is needed. Sockets: +1 (about 15 of 16 at most).
+IP_SOF_BROADCAST=0, so no SO_BROADCAST is needed. Sockets: +1.
+Socket budget (lwIP max 16): `HttpServer::kMaxConnections` was cut from 8 to 6 when sources became parallel (2026-12-22);
+that pays for the two extra network sources (Flex + logger + TCI = 3 instead of 1), so the worst case stays at about 15.
 
-## Sources and channels (one active source, decided 2026-12-03)
+## Sources and channels (parallel sources, user decision 2026-12-22; replaces "one active source" of 2026-12-03)
 
-- `core/Channels.h`: `SourceId {Flex, Civ, Cat, Logger}` + `kChannelBlocks`: Flex = channels 0-3 (slices A-D), CI-V = 4-5
+- Any set of sources is on, also none (`settings.sources[]`, JSON `sources {flex, civ, serial, logger, tci}`). Each works on
+  its own rules (a rule's channels lie in exactly one block) and calls OFF/ON only of its own rules; all calls go through
+  the one queue of HttpUrlTrigger, so for the same band on two sources both are called and the last one wins. PTT
+  (hotswitch protect) holds back only the rules of the source that transmits.
+- Rules of a source that is off are kept, listed grey in the UI and rest. Switching sources (POST /api/connection
+  `sources`, partial) saves and reboots, because sources are created at boot only. Settings from before (`source`) are
+  migrated in LittleFsSettingsRepository (`adoptSingleSource`): that source is on, the bridges follow it.
+- CI-V source and CI-V bridge exclude each other (one port), likewise serial CAT and serial bridge.
+- TCI (`core/TciProtocol`, `core/TciRigState`, `radio/TciRadioSource`): one client connection (settings `tci {host, port 50001}`,
+  live), receivers 1-2 x VFO A/B, no antenna, READ ONLY (only read commands are sent; never tunes or keys). VFO B is open with
+  `rx_channel_enable` or split; a receiver closes only 1 s after `rx_enable:n,false` outside a transmission, because Thetis
+  disables its receivers while it transmits. TX = receiver keyed last (VFO B with split), corrected by `tx_frequency`.
+  Missing state after `ready;` is asked for; `vfo:0,0;` every 10 s as keep-alive, 30 s silence = disconnected, back-off
+  2-30 s. Not tested with a real Thetis/HL2 or ExpertSDR3/SunSDR2 yet (tools/flexsim plays both).
+
+- `core/Channels.h`: `SourceId {Flex, Civ, Cat, Logger, Tci}` + `kChannelBlocks`: Flex = channels 0-3 (slices A-D), CI-V = 4-5
   ("Main", "Sub"), Serial CAT = 6-7 ("A", "B"; key "serial"), Logger = 8-13 ("1-R1", "1-R2", "1-TX", "2-R1", "2-R2",
-  "2-TX"; key "logger"; 14 of 16 mask bits used). `RadioState::slices` has `kStateChannels` = 6 entries (the largest
+  "2-TX"; key "logger"), TCI = 14-17 ("1-A", "1-B", "2-A", "2-B"). `ChannelMask` is 32 bit. `RadioState::slices` has `kStateChannels` = 6 entries (the largest
   block; static_assert `blocksFitState`). `RestartMemo::kMagic` changes with the channel count. `Rule::channelMask` (JSON key still `"sliceMask"`) addresses channels; `validateRules` allows only
-  `RadioHub::ruleChannels()` (the active source's block). Blocks are persisted bit positions: append new sources.
-- Memory (user decision 2026-12-05): only the configured source exists. `app/ActiveSource` creates it once in
-  setup() on the heap (Flex ~1.5 KB line buffer, CI-V/CAT less) and is the Flex `INetworkEndpoint` (a new Flex address
-  only reaches a Flex source that exists). RadioHub gets just that one source. CivBridge/CatBridge are thin shells;
-  their engine is created in `begin()` only when enabled at boot and the port is not the source's, so switching a
+  `RadioHub::ruleChannels()` (all sources, also those that are off) and one block per rule. Blocks are persisted bit positions: append new sources.
+- Memory (user decision 2026-12-05): only the sources that are on exist. `app/SourceSet` creates them once in
+  setup() on the heap (Flex ~1.5 KB line buffer, CI-V/CAT less) and hands out the Flex and TCI `INetworkEndpoint` (a new address
+  only reaches a source that exists). CivBridge/CatBridge are thin shells;
+  their engine is created in `begin()` only when enabled at boot and the source on the same port is off, so switching a
   bridge on or off (POST /api/bridge, /api/serial-bridge) saves and reboots (`reboot: true`; status "restart
   pending" until then). Other bridge settings apply live. Static RAM 51432 -> 46464 bytes (2026-12-05).
   A/B on hardware (sim firmware, Flex source, bridges off, idle, uptime 124-136 s, 2026-12-05): dc68f78 free heap
@@ -79,9 +99,10 @@ IP_SOF_BROADCAST=0, so no SO_BROADCAST is needed. Sockets: +1 (about 15 of 16 at
   measured with heap_caps_print_heap_info: 0x3FFE4350 113840 B (largest block 110580 lives here), 0x3FFC9AE0
   91424 B, 0x3FFE0440 15072 B, six small regions full. `heapOutsideLargestBlock` (was heapFragmentation) is
   structural (separate regions), never 0: watch its trend only.
-- One rule set. Switching the source (POST /api/connection with another `source`) clears the rules, saves and reboots.
-  Backups carry `source`; restoring a backup of another source is refused (no `source` = flex).
-- UI wording per source comes from `writeSourceView()`: `channelWord` ("Slice"/"VFO"), `antennaMode` ("rxtx"/"single").
+- Backup version 2: rules of all sources, `flex` and `tci` address, no list of sources that are on. Version 1 (one source,
+  `source`) still restores: channel bits never change. Ruleset files (UI): version 2 with `sources`, version 1 still loads.
+- UI wording per source comes from `writeSourceView()`: `channelWord` ("Slice"/"VFO"/"Radio"), `antennaMode` ("rxtx"/"single"/"none"),
+  sent per source in `/api/rules` `sources[]` and `/api/state` `radios[]` (only sources that are on).
   CI-V has one antenna (ANT1..ANTn of the model), stored in a rule as rxAnt = txAnt.
 - CI-V rig model (`core/CivModels`, settings `civ.model`/`bridge.model` by key, default `generic`): presets the
   address in the UI and sets the command set via `CivLinkConfig{mainSub, antennas}`. Main/Sub rigs (7610, 7760, 7800,
@@ -123,14 +144,14 @@ IP_SOF_BROADCAST=0, so no SO_BROADCAST is needed. Sockets: +1 (about 15 of 16 at
   nothing (no channel lost; only the age shows). `radio/LoggerSource`: Mongoose `udp://0.0.0.0:<port>` (default
   12060; one datagram per poll, lwIP mbox 6), reopens live on a port change, 5 s retry; `transmitting` always false,
   so hotswitch protect does nothing. Settings `"logger"` {port, station1, station2}; `/api/connection` `logger`
-  {port, stations[2]} applied live; `/api/state` `radio.stations` (slots first, then heard with slot 0, refused) only
+  {port, stations[2]} applied live; `/api/state` `stations` of the logger entry in `radios` (slots first, then heard with slot 0, refused) only
   with this source. Not tested against a real N1MM/DXLog/OpsLog or on hardware yet; tools/flexsim sends the packets.
 - Run/S&P and role (logger only): `core/ChannelTags` {RunState run, role (R, M, R1, R2, R+)} on every SliceState;
   RuleEngine re-evaluates when tags change. Rule conditions `run` ("", "run", "sp") and `role`; RuleValidator refuses
   them on non-logger channels, and lets ranges overlap when `Rule::excludes` (Run vs S&P, or two different
   non-empty roles). `writeSourceView` sends `tagConditions`; RestartMemo fingerprint includes run/role.
-- Adding a source (Serial CAT, BCD): enum entry + block in Channels.h, an `IRadioSource`, `radios.add(...)`, settings
-  section + validator, `sourceKey`/`parseSourceKey`, `writeSourceView`, Connect form, mocks (`fw.channels`) and tests.
+- Adding a source (BCD): enum entry + block at the end in Channels.h, an `IRadioSource`, creation in `SourceSet`, settings
+  section + validator, `sourceKey`/`sourceName`/`parseSourceKey`, `writeSourceView`, beacon tag, Connect block `#src-<key>`, mocks (`fw.channels`) and tests.
 
 ## Simulation (build flag, decided 2026-12-03)
 
@@ -145,7 +166,7 @@ IP_SOF_BROADCAST=0, so no SO_BROADCAST is needed. Sockets: +1 (about 15 of 16 at
   linkloss, random. RAM only, off after reboot. `/api/sim` (SimulationApi) is registered only in that build. `POST /api/sim-restart` forces
   HeapGuard critical (`HeapGuard::forceCritical`) to run the real planned low-memory restart (button + load/restart.js).
 - Simulation ruleset (UI only, sim build): Settings > Simulation generates one rule per band (`bands` of /api/rules)
-  for all channels of the active source, ON/OFF `[sim]/<band>/on|off`, placeholder `[sim]` = URL sink of tools/flexsim
+  and source that is on, for all its channels, ON/OFF `[sim]/<band>/on|off`, placeholder `[sim]` = URL sink of tools/flexsim
   (`http://<PC-IP>:14990`, prefilled from an existing [sim] or the Flex host), into the Rules editor (Save rules applies).
   New fires whose URL starts with [sim] are logged to the browser console (`[Bumblebxx simulation] ...`); the sim block
   wraps `showFires`.

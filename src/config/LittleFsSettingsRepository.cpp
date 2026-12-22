@@ -25,7 +25,9 @@ void visitSettings(Io& io, S& s, const Settings& d) {
   io.value("flex", "host", s.flex.host, d.flex.host);
   io.value("flex", "port", s.flex.port, d.flex.port);
   io.value(nullptr, "hotSwitchProtect", s.hotSwitchProtect, d.hotSwitchProtect);
-  io.value(nullptr, "source", s.source, d.source);
+  for (size_t i = 0; i < kSourceCount; ++i) io.value("sources", sourceKey(static_cast<SourceId>(i)), s.sources[i], d.sources[i]);
+  io.value("tci", "host", s.tci.host, d.tci.host);
+  io.value("tci", "port", s.tci.port, d.tci.port);
   io.value("civ", "model", s.civ.model, d.civ.model);
   io.value("civ", "rigAddress", s.civ.rigAddress, d.civ.rigAddress);
   io.value("civ", "controllerAddress", s.civ.controllerAddress, d.civ.controllerAddress);
@@ -40,11 +42,13 @@ void visitSettings(Io& io, S& s, const Settings& d) {
   io.value("logger", "station1", s.logger.stations[0], d.logger.stations[0]);
   io.value("logger", "station2", s.logger.stations[1], d.logger.stations[1]);
   io.value("bridge", "enabled", s.bridge.enabled, d.bridge.enabled);
+  io.value("bridge", "source", s.bridge.source, d.bridge.source);
   io.value("bridge", "model", s.bridge.model, d.bridge.model);
   io.value("bridge", "address", s.bridge.address, d.bridge.address);
   io.value("bridge", "baud", s.bridge.baud, d.bridge.baud);
   io.value("bridge", "intervalS", s.bridge.intervalS, d.bridge.intervalS);
   io.value("serialBridge", "enabled", s.serialBridge.enabled, d.serialBridge.enabled);
+  io.value("serialBridge", "source", s.serialBridge.source, d.serialBridge.source);
   io.value("serialBridge", "model", s.serialBridge.model, d.serialBridge.model);
   io.value("serialBridge", "baud", s.serialBridge.baud, d.serialBridge.baud);
   io.value("serialBridge", "stopBits", s.serialBridge.stopBits, d.serialBridge.stopBits);
@@ -115,6 +119,17 @@ struct Writer {
   }
 };
 
+// Settings written before sources ran in parallel (up to 0.3.0) name the one active source: it alone is on and the
+// bridges follow it.
+void adoptSingleSource(const char* key, Settings& settings) {
+  SourceId only = SourceId::Flex;
+  parseSourceKey(key, only);
+  for (size_t i = 0; i < kSourceCount; ++i) settings.sources[i] = static_cast<SourceId>(i) == only;
+  // A bridge cannot follow the source on its own port.
+  if (only != SourceId::Civ) settings.bridge.source = only;
+  if (only != SourceId::Cat) settings.serialBridge.source = only;
+}
+
 }  // namespace
 
 bool LittleFsSettingsRepository::load(Settings& settings) {
@@ -123,6 +138,7 @@ bool LittleFsSettingsRepository::load(Settings& settings) {
   const Settings defaults;
   Reader reader{doc};
   visitSettings(reader, settings, defaults);
+  if (reader.at(nullptr, "sources").isNull()) adoptSingleSource(reader.at(nullptr, "source") | "", settings);
   const unsigned reset = sanitizeSettings(settings);
   if (reset > 0) BB_LOG("Stored settings: %u groups out of range, defaults used for them", reset);
   return true;

@@ -7,7 +7,7 @@ Rules for 4 slices, UI is functionally fine as built. Future sources: CI-V (Icom
 Serial CAT (Yaesu), BCD (older Yaesu). Every source sits behind `IRadioSource` (SOLID: new source = new type).
 
 ## Step 2 (implemented 2026-12-03, see architecture.md): CI-V source (simulated, no hardware yet) + bridge mode
-- **One active source** drives the URL sink. Chosen in the Connect card (Flex | CI-V, later Serial | BCD); source-specific
+- (Replaced by step 5: sources run in parallel, switching keeps the rules.) **One active source** drives the URL sink. Chosen in the Connect card (Flex | CI-V, later Serial | BCD); source-specific
   settings appear there. Replaces the earlier "sources in parallel, rule masks may span sources" decision.
 - **One rule set.** Switching the active source clears the rules (after confirmation in the UI).
 - Rules view follows the active source: Flex = slices A-D + rx/tx antenna; CI-V = Main/Sub (default Main) + antenna
@@ -43,7 +43,7 @@ Serial CAT (Yaesu), BCD (older Yaesu). Every source sits behind `IRadioSource` (
 - Loggers: **N1MM Logger+, DXLog.net, OpsLog** (N1MM-compatible RadioInfo over UDP). Not supported: Win-Test and
   Logger32 (dropped by the user), HAM OFFICE (sends no UDP). Facts: `~/knowledge/proto/logger-udp-n1mm-dxlog.md`,
   `logger-udp-wintest-logger32.md`, `opslog-station-control.md`.
-- **Own source** like Flex/CI-V/Serial (one rule set; switching clears the rules).
+- **Own source** like Flex/CI-V/Serial.
 - **2 stations** x channels **Radio 1 / Radio 2 / TX**. Station = logger id (StationName / Station), else sender IP.
   Slots **learn + keep**: a free slot takes the next unknown station and stores it.
 - **Run/S&P and role** (DXLog StationType) are rule conditions. Overlap allowed when the conditions exclude each other
@@ -51,6 +51,16 @@ Serial CAT (Yaesu), BCD (older Yaesu). Every source sits behind `IRadioSource` (
 - **Silence**: switch nothing, only show the age.
 - Open: hardware test (sim firmware, flexsim logger sender, unicast and subnet broadcast), test with a real N1MM /
   DXLog / OpsLog, DXLog SO2V ("Report SO2V as two radios"), multicast (not in v1).
+
+## Step 5 (decided and implemented 2026-12-22; open: hardware and real programs): parallel sources, TCI, bridge source
+- **All sources in parallel**, each with its own rules; each calls only its own OFF/ON, calls go out one after another, the
+  last one wins. A rule belongs to exactly one source.
+- **Everything can be switched off individually to save resources**: every source, every bridge, the beacon; also all
+  sources at once. Off = not created (no RAM, socket, CPU). Rules of a source that is off are kept and rest.
+- **TCI** as a new source (one connection): Hermes Lite 2 via Thetis/AetherSDR, SunSDR2 Pro via ExpertSDR3. Read only.
+- **Bridges** follow a source chosen per bridge (e.g. TCI -> CI-V) and always run next to the rules, also without rules.
+- CI-V stays simulated: UART and pins are a separate step.
+- Open: test on the device (heap and sockets with Flex + logger + TCI), real Thetis + HL2, real ExpertSDR3 + SunSDR2 Pro.
 
 ## End-to-end load test on the real device (decided 2026-12-03, implemented in web-tests/load/)
 - Run 2026-12-03: short flex + civ runs passed on hardware (sim firmware). Soak run (flex, ~2 h): only once the
@@ -72,4 +82,4 @@ Serial CAT (Yaesu), BCD (older Yaesu). Every source sits behind `IRadioSource` (
   per model not documented (only the address is preset); IC-7760 and IC-7300MK2 are ALPHA/BETA in Hamlib, verify on
   a rig; existing settings load as `generic` (no Sub/antenna polling until a model is chosen).
 - OM4000A: poll vs. transceive unknown -> bridge does both. Which TCVR entry/address to set on the PA: test.
-- Backup does not contain CI-V or bridge settings yet (only rules, placeholders, flex address, hotswitch protect).
+- Backup does not contain CI-V or bridge settings yet (only rules, placeholders, flex and TCI address, hotswitch protect).

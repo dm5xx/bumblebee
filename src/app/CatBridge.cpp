@@ -7,7 +7,7 @@
 namespace bumblebxx {
 
 void CatBridge::begin() {
-  if (!settings_.enabled || radios_.activeId() == SourceId::Cat) return;
+  if (!settings_.enabled || radios_.enabled(SourceId::Cat)) return;
   engine_.reset(new CatBridgeEngine());
   engine_->setPort(port_);
 }
@@ -19,7 +19,7 @@ void CatBridge::setPort(ICatPort* port) {
 
 const char* CatBridge::blockedReason() const {
   if (!settings_.enabled) return "off";
-  if (radios_.activeId() == SourceId::Cat) return "not available while serial CAT is the source";
+  if (radios_.enabled(SourceId::Cat)) return "not available while the serial CAT source is on";
   if (!engine_) return "restart pending";
   if (port_ == nullptr) return "no serial interface (hardware not configured yet)";
   return "";

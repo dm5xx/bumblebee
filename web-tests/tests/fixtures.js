@@ -34,6 +34,13 @@ exports.openTab = (page, name) => page.locator(`nav button[data-tab="${name}"]`)
 exports.ruleRows = page => page.locator('#rules tr:has(input.num)');
 exports.hintOf = (page, i) => page.locator('#rules tr.hintrow').nth(i).locator('.hint');
 exports.phRows = page => page.locator('#phs tr:has(input)');
+// Connect page: ticks exactly these sources ('flex', 'civ', 'serial', 'logger', 'tci').
+exports.tickSources = async (page, ...keys) => {
+  for (const { key } of fw.sources) await page.locator(`#src-${key} .srcOn`).setChecked(keys.includes(key));
+};
+exports.sourceBox = (page, key) => page.locator(`#src-${key} .srcOn`);
+exports.sourceLink = (page, key) => page.locator(`#src-${key} h3 .b`);
+exports.sourceInfo = (page, key) => page.locator(`#src-${key} .inf tr`);
 exports.withDevice = fn => ({ deviceSetup: { fn } });
 exports.fw = fw;
 // Same formatting as the page: MHz with at least 3 decimals, e.g. 1810000 -> '1.810'.

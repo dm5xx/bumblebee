@@ -9,7 +9,7 @@ const path = require('path');
 const net = require('net');
 
 const { DeviceClient } = require('./device-client');
-const { parseArgs, parseDuration, localAddressFor, sleep, log, waitFor, switchSource, restoreDevice, readDevice } = require('./common');
+const { parseArgs, parseDuration, localAddressFor, sleep, log, waitFor, isOnly, onlySource, radioOf, sourceNames, switchSources, restoreDevice, readDevice } = require('./common');
 const { buildRules, parseMix } = require('./rules');
 const { FakeFlex } = require('./fake-flex');
 const { Sink } = require('./sink');
@@ -84,7 +84,7 @@ async function main() {
   for (const [name, data] of Object.entries(before)) {
     fs.writeFileSync(path.join(outDir, `before-${name}.json`), JSON.stringify(data, null, 2));
   }
-  log(`firmware ${before.settings.version}, active source ${before.connection.source}, ${before.backup.rules.length} rules backed up`);
+  log(`firmware ${before.settings.version}, sources ${sourceNames(before.connection)}, ${before.backup.rules.length} rules backed up`);
   if (source === 'civ') {
     const sim = await client.request('GET', '/api/sim');
     if (sim.status !== 200) throw new Error('no /api/sim: flash the simulation firmware (env wt32_eth01_sim) for --source civ');
@@ -112,20 +112,21 @@ async function main() {
 
     // ---- Setup ----
     restoreNeeded = true;
-    if (before.connection.source !== source) await switchSource(client, source, before.connection);
+    // Only this source: the results stay comparable and nothing else fires.
+    if (!isOnly(before.connection, source)) await switchSources(client, onlySource(before.connection, source), before.connection);
     await client.post('/api/options', { hotSwitchProtect: false });
     const plan = buildRules({ source, sinkHost: `${hostIp}:${sinkPort}`, mix });
     await client.post('/api/rules', { rules: plan.rules, placeholders: plan.placeholders });
     log(`${plan.rules.length} rules loaded (${plan.channels.length} channels x ${plan.bands.length} bands)`);
 
     if (source === 'flex') {
-      await client.post('/api/connection', { source, host: hostIp, port: flexPort, civ: before.connection.civ });
+      await client.post('/api/connection', { host: hostIp, port: flexPort, civ: before.connection.civ });
       await waitFor('the device to connect to the fake FlexRadio (firewall? see README)', async () => flex.connected, 30000);
       timers.push(...startFlexDriver(flex, plan, config));
     } else {
       await client.post('/api/sim', { enabled: true, scenario: config.scenario });
     }
-    await waitFor('the source link', async () => (await client.get('/api/state')).radio.link === 'connected', 30000);
+    await waitFor('the source link', async () => (radioOf(await client.get('/api/state'), source) || {}).link === 'connected', 30000);
     log('source connected, load starts');
 
     // ---- Load ----
@@ -164,7 +165,7 @@ async function main() {
           ok: true, uptimeS: sys.uptimeS, freeHeap: sys.freeHeap, minFreeHeap: sys.minFreeHeap,
           maxFreeBlock: sys.maxFreeBlock, heapOutsideLargestBlock: sys.heapOutsideLargestBlock,
           core0: sys.cpu.core0, core1: sys.cpu.core1, maxLoopMs: sys.cpu.maxLoopMs,
-          link: state.radio.link, fireSeq: state.fireSeq,
+          link: (radioOf(state, source) || {}).link, fireSeq: state.fireSeq,
         });
       } catch { /* counted as a failed poll */ }
       samples.push(sample);

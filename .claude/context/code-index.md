@@ -5,21 +5,17 @@ Types and public methods per header, line counts, constants and UI functions. Op
 
 ### src/
 
-- main.cpp (212)
+- main.cpp (225)
 
 ### src/app/
 
-- ActiveSource.cpp (35)
-- **ActiveSource.h (53)**
-  - **ActiveSource** - Owns the one radio source the settings select. Only that source is created (once, in setup()); the others never take RAM. Switching the source goes through a reboot (ConnectionApi), so it is never ...  
-    `settings_, create, setEndpoint, flex, civ, cat, logger`
 - CatBridge.cpp (48)
-- **CatBridge.h (54)**
-  - **CatBridge** - Serial bridge: sends the frequency and mode of the active source's TX slice over serial CAT as a Kenwood, Elecraft or Yaesu rig (settings.model) would (core/CatBridgeEngine: FA + mode on every chan...  
+- **CatBridge.h (58)**
+  - **CatBridge** - Serial bridge: sends the frequency and mode of the TX slice of settings.source over serial CAT as a Kenwood, Elecraft or Yaesu rig (settings.model) would (core/CatBridgeEngine: FA + mode on every c...  
     `CatBridge, begin, setPort, loop, blockedReason, running, portDescription, hasFrequency, frequencyHz, modeName, messagesSent, pollsAnswered, command, commandActive`
 - CivBridge.cpp (48)
-- **CivBridge.h (55)**
-  - **CivBridge** - Bridge mode: sends the frequency and mode of the active source's TX slice over CI-V as an Icom rig would (core/CivBridgeEngine: transceive messages on change and every intervalS, answers frequency/...  
+- **CivBridge.h (59)**
+  - **CivBridge** - Bridge mode, always next to the rules: sends the frequency and mode of the TX slice of settings.source over CI-V as an Icom rig would (core/CivBridgeEngine: transceive messages on change and every ...  
     `CivBridge, begin, setPort, loop, blockedReason, running, portDescription, hasFrequency, frequencyHz, modeName, framesSent, pollsAnswered, command, commandActive`
 - CpuMonitor.cpp (91)
 - **CpuMonitor.h (50)**
@@ -47,12 +43,16 @@ Types and public methods per header, line counts, constants and UI functions. Op
 - **QuietCheck.h (33)**
   - **QuietCheck** - A restart now would go unnoticed: no transmission, no URL call or OFF->ON switch running, no rule waiting in its debounce, nothing waiting to be saved, no firmware upload running.  
     `radios_`
-- **RadioHub.h (70)**
-  - **RadioHub** - The radio sources the firmware knows (Flex, CI-V; later Serial, BCD). Exactly one is active: it alone is started and driven from loop() and feeds the rule engine through its bridge. A new source is...  
-    `RadioHub, setActive, activeId, active, source`
+- **RadioHub.h (81)**
+  - **RadioHub** - The radio sources that are switched on. They run in parallel: each is driven from loop() and feeds its own channels into the rule engine, which switches per source; the URL calls of all sources go ...  
+    `RadioHub, source, enabled`
 - **RadioRuleBridge.h (41)**
   - **RadioRuleBridge** - Feeds the frequency of every open slice of one source into the rule engine, as the channels of that source's block (slice i -> channel first + i).  
     `RadioRuleBridge`
+- SourceSet.cpp (34)
+- **SourceSet.h (67)**
+  - **SourceSet** - Owns the radio sources that are switched on in the settings. Only those are created (once, in setup()): a source that is off takes no RAM, no socket and no loop time. Switching one on or off goes t...  
+    `settings_, create, flexEndpoint, tciEndpoint, flex, tci, civ, cat, logger`
 - **SystemControl.h (29)**
   - **SystemControl** - Reboots from loop() so pending HTTP or serial replies can still be sent.
 
@@ -61,7 +61,7 @@ Types and public methods per header, line counts, constants and UI functions. Op
 - JsonFile.cpp (93)
 - **JsonFile.h (16)**
   functions: `readJsonFile, writeJsonFile`
-- LittleFsSettingsRepository.cpp (139)
+- LittleFsSettingsRepository.cpp (155)
 - **LittleFsSettingsRepository.h (18)**
   - **LittleFsSettingsRepository**  
     `LittleFsSettingsRepository, load, save`
@@ -82,23 +82,25 @@ Types and public methods per header, line counts, constants and UI functions. Op
     `~IRuleRepository, load, save`
   - **LittleFsRuleRepository**  
     `LittleFsRuleRepository, load, save`
-- **Settings.h (127)**
+- **Settings.h (138)**
   - **NetworkSettings**
   - **AuthSettings**
   - **FlexSettings**
+  - **TciSettings** - TCI server as source (radio/TciRadioSource): ExpertSDR3, Thetis or AetherSDR on this address.
   - **CivSettings** - CI-V rig as source. The UART pins are not chosen yet (no hardware); baud is kept for it.
   - **CatSettings** - Serial CAT rig (Kenwood, Elecraft, Yaesu ASCII CAT) as source. UART pins: later, with the hardware (TX/RX only, RS-232 through a TTL converter). Data format 8 bits, no parity, stopBits 1 or 2.
   - **LoggerSettings** - Contest logger as source (radio/LoggerSource): N1MM-format RadioInfo datagrams (N1MM Logger+, DXLog.net, OpsLog) received on UDP port. stations[i] is the station id slot i follows (StationName / St...
-  - **BridgeSettings** - Bridge mode: the active source's TX frequency goes out over CI-V as from an Icom rig.
+  - **BridgeSettings** - Bridge mode: the TX frequency of one source goes out over CI-V as from an Icom rig, next to the rules.
   - **SerialBridgeSettings** - Serial bridge (app/CatBridge): emulated Kenwood/Elecraft/Yaesu rig on the serial CAT port. Serial format defaults follow the model (Hamlib); the UI presets the stop bits when the model changes.
   - **BeaconSettings** - UDP status beacon (net/UdpBeacon): JSON with frequency, mode and source tag of every open slice, sent to address:port when the status changed and stayed unchanged for cooldownS, else every heartbea...
-  - **Settings**
+  - **Settings**  
+    `sourceOn`
   - **ISettingsRepository**  
     `~ISettingsRepository, load, save`
-- SettingsRequests.cpp (110)
-- **SettingsRequests.h (25)**
-  functions: `applyNetworkRequest, applyAuthRequest, readFlexRequest, readCivRequest, readCatRequest, readLoggerRequest`
-- SettingsValidator.cpp (283)
+- SettingsRequests.cpp (124)
+- **SettingsRequests.h (27)**
+  functions: `applyNetworkRequest, applyAuthRequest, readFlexRequest, readTciRequest, readCivRequest, readCatRequest, readLoggerRequest`
+- SettingsValidator.cpp (287)
 - **SettingsValidator.h (33)**
   functions: `validateNetwork, validateHostname, validateAuth, validateFlexEndpoint, validateCiv, validateCat, validateBridge, validateLogger, validateSerialBridge, validateBeacon, sanitizeSettings`
 
@@ -131,7 +133,7 @@ Types and public methods per header, line counts, constants and UI functions. Op
   - **CatAntennaQuery** - Antenna read command and answer layout (Hamlib kenwood_get_ant, newcat; command references).
   - **CatModel**
   functions: `catModelCount, catModelAt, catModel, findCatModel, catFamilyKey`
-- CatProtocol.cpp (213)
+- CatProtocol.cpp (216)
 - **CatProtocol.h (51)**
   - **MessageParser** - Collects one ASCII CAT message up to its ';' (CR/LF and other control characters are ignored).  
     `push, text`
@@ -147,7 +149,7 @@ Types and public methods per header, line counts, constants and UI functions. Op
     `setModel, model, setMode, clear, hasFrequency, frequencyHz, modeKnown, modeCode, announce, answer`
 - **ChannelTags.h (25)**
   - **ChannelTags** - What a channel reports besides frequency and antennas; rules can require it (core/Rule.h).
-- **Channels.h (132)**
+- **Channels.h (153)**
   - **ChannelBlock**
   functions: `channelBit, channelsOf`
 - CivBridgeEngine.cpp (65)
@@ -158,7 +160,7 @@ Types and public methods per header, line counts, constants and UI functions. Op
 - **CivModels.h (32)**
   - **CivModel**
   functions: `civModelCount, civModelAt, civModel, findCivModel`
-- CivProtocol.cpp (135)
+- CivProtocol.cpp (136)
 - **CivProtocol.h (77)**
   - **Frame**  
     `command`
@@ -274,7 +276,7 @@ Types and public methods per header, line counts, constants and UI functions. Op
 - **RuleEngine.h (97)**
   - **RuleEngine** - Per channel (core/Channels.h): fires a rule's URL when the channel's frequency and antennas settle in a rule other than its active one. Matching no rule keeps the active rule, so returning to it do...  
     `RuleEngine, setRules, setPlaceholders, placeholders, expandUrl, onChannelLost, onSourceLost, tick, setHotSwitchProtect, setTransmitting, hotSwitchProtect, holding, resumeActive, settling`
-- RuleValidator.cpp (123)
+- RuleValidator.cpp (139)
 - **RuleValidator.h (25)**
   functions: `isValidHttpUrl, isValidAntennaName, isValidStationRole`
 - **Slices.h (16)**
@@ -283,7 +285,16 @@ Types and public methods per header, line counts, constants and UI functions. Op
 - **SwitchSequencer.h (57)**
   - **SwitchSequencer** - Runs one SwitchJob at a time as up to two URL calls: the OFF URL of the rule that is on for the job's source, then the ON URL of the new rule. The OFF step is chosen when the job starts, so queued ...  
     `begin, finished, onRule, assumeOn, renumber, onSkipped, job, offRule`
-- UdpBeacon.cpp (112)
+- TciProtocol.cpp (84)
+- **TciProtocol.h (34)**
+  - **Command** - Expert Electronics TCI (github.com/ExpertSDR3/TCI, version 2.1): WebSocket text messages with one or more commands "name:arg1,arg2;". Names and logical arguments ignore the case. Nothing is copied:...  
+    `is, index, flag, frequency`
+  functions: `nextCommand`
+- TciRigState.cpp (201)
+- **TciRigState.h (82)**
+  - **TciRigState** - What a TCI server has reported so far, as RadioState: receiver 1 and 2, each with VFO A and B (channels 1-A .. 2-B). Server differences handled here: - Thetis reports rx_enable:<n>,false for every ...  
+    `reset, apply, tick, ready, readRequests, write, receiverCount, device, protocol`
+- UdpBeacon.cpp (113)
 - **UdpBeacon.h (62)**
   - **BeaconFields** - UDP status beacon (net/UdpBeacon sends it): which optional fields go into the packet and whether a PTT change counts as a status change. Frequency, mode and the source tag are always in it.
   - **IBeaconStatus** - What the live state reports about the beacon (header indicator in the UI).  
@@ -307,8 +318,8 @@ Types and public methods per header, line counts, constants and UI functions. Op
 - **NetworkServices.h (39)**
   - **NetworkServices** - Owns the Mongoose event manager that runs every connection (web server, Flex, URL calls) in loop(), plus the mDNS responder for <hostname>.local.  
     `NetworkServices, begin, loop, manager`
-- UdpBeacon.cpp (133)
-- **UdpBeacon.h (61)**
+- UdpBeacon.cpp (143)
+- **UdpBeacon.h (62)**
   - **UdpBeacon** - UDP status beacon: sends the status of the open slices as JSON to settings.address:port (default the limited broadcast 255.255.255.255:14555) when it changed and then stayed unchanged for cooldownS...  
     `settings_, loop, beaconEnabled, beaconSent`
 
@@ -335,6 +346,10 @@ Types and public methods per header, line counts, constants and UI functions. Op
 - **LoggerSource.h (63)**
   - **LoggerSource** - Contest logger as source (user decisions 2026-12-22): listens on UDP settings.port (default 12060) for N1MM-format <RadioInfo> datagrams (N1MM Logger+, DXLog.net, OpsLog), sent to Bumblebxx's addre...  
     `settings_, ~LoggerSource, name, tag, channelCount, begin, loop, state, setListener, describe, stations`
+- TciRadioSource.cpp (223)
+- **TciRadioSource.h (84)**
+  - **TciRadioSource** - Client of a TCI server (WebSocket): ExpertSDR3 (SunSDR2 Pro), Thetis or AetherSDR (Hermes Lite 2). The server pushes every change; this source only reads and never tunes or keys the radio. Reconnec...  
+    `TciRadioSource, setEndpoint, name, tag, begin, loop, state, setListener, describe, remoteLastOctet`
 
 ### src/serial/
 
@@ -387,15 +402,15 @@ Types and public methods per header, line counts, constants and UI functions. Op
 - **BeaconApi.h (28)**
   - **BeaconApi** - GET/POST /api/beacon: settings of the UDP status beacon (net/UdpBeacon). Applied live, no reboot.  
     `routes_, begin`
-- BridgeApi.cpp (163)
-- **BridgeApi.h (44)**
+- BridgeApi.cpp (183)
+- **BridgeApi.h (45)**
   - **BridgeApiDependencies**
   - **BridgeApi** - Bridge settings and status: GET/POST /api/bridge (CI-V), GET/POST /api/serial-bridge, and the URL command GET /api/bridge/set (no login) for every running bridge.  
     `BridgeApi, begin`
-- ConnectionApi.cpp (151)
-- **ConnectionApi.h (47)**
+- ConnectionApi.cpp (175)
+- **ConnectionApi.h (48)**
   - **ConnectionApiDependencies**
-  - **ConnectionApi** - GET/POST /api/connection: the active source and its settings (FlexRadio, Icom CI-V, serial CAT, contest logger) on the Connect page. GET ...?models=0 leaves out the rig model tables, which never ch...  
+  - **ConnectionApi** - GET/POST /api/connection: which sources are on and their settings (FlexRadio, Icom CI-V, serial CAT, contest logger, TCI) on the Connect page. GET ...?models=0 leaves out the rig model tables, whic...  
     `ConnectionApi, begin`
 - FirmwareUpdateApi.cpp (88)
 - **FirmwareUpdateApi.h (36)**
@@ -415,20 +430,20 @@ Types and public methods per header, line counts, constants and UI functions. Op
 - **LiveStatePublisher.h (41)**
   - **LiveStatePublisher** - Pushes the live state to WebSocket clients on /ws whenever it changes. Skips a client whose send buffer is still full from the previous message. While the heap is low (IHealthStatus::shedding) it p...  
     `LiveStatePublisher, begin, loop, clientCount`
-- RestApi.cpp (248)
-- **RestApi.h (69)**
+- RestApi.cpp (256)
+- **RestApi.h (70)**
   - **RestApiDependencies**
   - **RestApi** - JSON endpoints under /api used by the web UI: state, rules, fires, backup, device settings. The connection (web/ConnectionApi) and the bridges (web/BridgeApi) have their own classes.  
     `RestApi, begin`
-- StateJson.cpp (222)
-- **StateJson.h (73)**
-  - **StateJsonBuilder** - Live state shown in the web UI: radio (the active source), band, active rule, last fired URL. fireSeq changes with every rule call; the UI then fetches /api/fires.  
+- StateJson.cpp (233)
+- **StateJson.h (75)**
+  - **StateJsonBuilder** - Live state shown in the web UI: radios (every source that is on), band, active rule, last fired URL. fireSeq changes with every rule call; the UI then fetches /api/fires.  
     `saves_, write, setLoggerStations`
   functions: `networkStateName, writeDeviceInfo, writeSystemInfo, writeBandPlan, writeFireResult, writeFireHistory, writeSourceView, writeLoggerStations`
 
 ### test/test_core/
 
-- test_main.cpp (2406)
+- test_main.cpp (2682)
 
 ### tools/
 
@@ -441,13 +456,13 @@ Types and public methods per header, line counts, constants and UI functions. Op
 
 ### tools/flexsim/
 
-- **gui.html (367)**
-  JS: `mhz, showError, api, options, cardHtml, readConfig, submit, buildCard, updateLive, loggerCardHtml, readLogger, submitLogger, buildLoggerCard, updateLoggerLive, renderLoggers, renderSink, render, setLive, poll`
+- **gui.html (431)**
+  JS: `mhz, showError, api, options, cardHtml, readConfig, submit, buildCard, updateLive, tciCardHtml, submitTci, renderTci, loggerCardHtml, readLogger, submitLogger, buildLoggerCard, updateLoggerLive, renderLoggers, renderSink, render, setLive, poll`
 
 ### web/
 
-- **index.html (1406)**
-  JS: `el, wordLow, firstMask, fmt, fmtShort, parse, bandFor, msg, setLink, api, fill, action, applyBeacon, sliceCard, applySlices, stationRows, applyStations, ruleText, bootStart, showMemRestart, showSwitchFault, applyState, loadFires, agoS, ago, fireResult, showFires, showInfo, startPoll, socket, bandSelect, antennaSelect, tagSelects, excludes, chNames, urlOk, phFind, expand, expanded, phUses, checkPlaceholders, renamePlaceholder, renderPlaceholders, showPlaceholderChecks, checkRules, showChecks, render, markDirty, loadRules, rulesOut, placeholdersOut, saveRules, fire, freeBand, bandRule, setRules, stamp, rulesetError, hex, civAddress, civModelOf, civCaps, fillCivModels, catModelOf, catCaps, catHint, fillCatBauds, fillCatModels, showCatModel, sbHint, syncSource, showPorts, loadConn, loadBridge, loadSerialBridge, bridgeQuery, showBridgeUrl, loadSim, simPost, simPlaceholder, prefillSimBase, loadSettings, syncDhcp, post, num, loadBeacon, pause, fwSplit, fwText, fwSync, fwInfoOf, loadUpdate, fwUpload, fwWait`
+- **index.html (1543)**
+  JS: `el, srcOf, maskOf, low, firstMask, shownSources, fmt, fmtShort, parse, bandFor, msg, setLink, api, fill, action, applyBeacon, sliceCard, applySlices, openSlices, stationRows, applyStations, ruleText, bootStart, showMemRestart, showSwitchFault, applyState, loadFires, agoS, ago, fireResult, fireChannel, showFires, showInfo, startPoll, socket, bandSelect, antennaSelect, tagSelects, excludes, sourceSelect, chNames, urlOk, phFind, expand, expanded, phUses, checkPlaceholders, renamePlaceholder, renderPlaceholders, showPlaceholderChecks, checkRules, showChecks, render, newSource, showAddButtons, markDirty, firstOn, ruleSource, ruleIn, loadRules, rulesOut, placeholdersOut, saveRules, fire, freeBand, emptyRule, bandRule, setRules, stamp, rulesetError, srcEl, wantOn, hex, civAddress, civModelOf, civCaps, fillCivModels, catModelOf, catCaps, catHint, fillCatBauds, fillCatModels, showCatModel, sbHint, syncSources, showPorts, loadConn, fillBridgeSources, bridgeSending, loadBridge, loadSerialBridge, bridgeQuery, showBridgeUrl, loadSim, simPost, simPlaceholder, prefillSimBase, loadSettings, syncDhcp, post, num, loadBeacon, pause, fwSplit, fwText, fwSync, fwInfoOf, loadUpdate, fwUpload, fwWait`
 
 ### Constants
 
@@ -460,19 +475,23 @@ Types and public methods per header, line counts, constants and UI functions. Op
 - kAutoInfoPollMs = 1000  (src/core/CatRigClient.h)
 - kBroadcast = 0x00  (src/core/CivProtocol.h)
 - kCapacity = N  (src/core/FixedString.h)
-- kChannelCount = kSliceCount + 4 + kLoggerStations * kLoggerChannelsPerStation  (src/core/Channels.h)
+- kChannelCount = kSliceCount + 4 + kLoggerStations * kLoggerChannelsPerStation + kTciReceivers * kTciVfos  (src/core/Channels.h)
 - kCheckIntervalMs = 100  (src/net/UdpBeacon.h)
+- kCloseDelayMs = 1000  (src/core/TciRigState.h)
 - kConnectTimeoutMs = 5000  (src/radio/FlexRadioSource.h)
+- kConnectTimeoutMs = 5000  (src/radio/TciRadioSource.h)
 - kCores = 2  (src/app/CpuMonitor.h)
 - kCriticalBlock = 8192  (src/core/HeapGuard.h)
 - kCriticalForMs = 5000  (src/core/HeapGuard.h)
 - kCriticalFree = 16384  (src/core/HeapGuard.h)
 - kDefaultController = 0xE0  (src/core/CivProtocol.h)
 - kDefaultPort = 4992  (src/radio/FlexRadioSource.h)
+- kDefaultPort = 50001  (src/radio/TciRadioSource.h)
 - kDefaultRig = 0x94  (src/core/CivProtocol.h)
 - kEnd = 0xFD  (src/core/CivProtocol.h)
 - kEsp32ImageMagic = 0xE9  (src/core/FirmwareUpload.h)
 - kFrequencyBytes = 5  (src/core/CivProtocol.h)
+- kHandshakeTimeoutMs = 10000  (src/radio/TciRadioSource.h)
 - kHandshakeTimeoutMs = 5000  (src/radio/FlexRadioSource.h)
 - kIdleTimeoutMs = 30000  (src/core/ConnectionPolicy.h)
 - kIdleTimeoutMs = 30000  (src/core/FirmwareUpload.h)
@@ -481,15 +500,16 @@ Types and public methods per header, line counts, constants and UI functions. Op
 - kLineBufferSize = 1536  (src/radio/FlexRadioSource.h)
 - kLoggerChannelsPerStation = 3  (src/core/Channels.h)
 - kLoggerStations = 2  (src/core/Channels.h)
-- kMagic = 0xB5B1EB03  (src/core/RestartMemo.h)
+- kMagic = 0xB5B1EB04  (src/core/RestartMemo.h)
 - kMainSubSelection = 0xD2  (src/core/CivProtocol.h)
 - kMaxAntennaLength = 15  (src/core/Rule.h)
+- kMaxArgs = 4  (src/core/TciProtocol.h)
 - kMaxBody = 16  (src/core/CivProtocol.h)
 - kMaxBodyWhileShedding = 1024  (src/core/ConnectionPolicy.h)
 - kMaxBytesPerLoop = 256  (src/serial/SerialConfigService.h)
 - kMaxChunk = 8192  (src/core/FirmwareUpload.h)
 - kMaxClients = 3  (src/web/LiveStatePublisher.h)
-- kMaxConnections = 8  (src/web/HttpServer.h)
+- kMaxConnections = 6  (src/web/HttpServer.h)
 - kMaxFrame = kMaxBody + 5  (src/core/CivProtocol.h)
 - kMaxHeard = 6  (src/core/LoggerStations.h)
 - kMaxInfo = 40  (src/core/FirmwareUpload.h)
@@ -512,17 +532,20 @@ Types and public methods per header, line counts, constants and UI functions. Op
 - kMaxReply = 48  (src/core/CatRigEmulator.h)
 - kMaxRequestBytes = MG_MAX_RECV_SIZE - 512  (src/web/HttpServer.h)
 - kMaxRetryDelayMs = 30000  (src/radio/FlexRadioSource.h)
+- kMaxRetryDelayMs = 30000  (src/radio/TciRadioSource.h)
 - kMaxRuleUrlLength = 100  (src/core/Rule.h)
 - kMaxRules = 32  (src/core/Rule.h)
 - kMaxUrlLength = 200  (src/core/Rule.h)
 - kMaxUrls = 48  (src/core/FireHistory.h)
 - kMinRetryDelayMs = 2000  (src/radio/FlexRadioSource.h)
+- kMinRetryDelayMs = 2000  (src/radio/TciRadioSource.h)
 - kModeLength = 15  (src/radio/FlexProtocol.h)
 - kNg = 0xFA  (src/core/CivProtocol.h)
 - kNoPriority = -1  (src/core/PollCycle.h)
 - kNoRule = -1  (src/core/RuleEngine.h)
 - kOk = 0xFB  (src/core/CivProtocol.h)
 - kPingIntervalMs = 10000  (src/radio/FlexRadioSource.h)
+- kPingIntervalMs = 10000  (src/radio/TciRadioSource.h)
 - kPollIntervalMs = 2000  (src/sim/VirtualCatPa.h)
 - kPollIntervalMs = 2000  (src/sim/VirtualPa.h)
 - kPollIntervalMs = 250  (src/net/EthernetManager.h)
@@ -549,11 +572,14 @@ Types and public methods per header, line counts, constants and UI functions. Op
 - kSilenceTimeoutMs = 3000  (src/core/CatRigClient.h)
 - kSilenceTimeoutMs = 3000  (src/core/CivRigClient.h)
 - kSilenceTimeoutMs = 30000  (src/radio/FlexRadioSource.h)
+- kSilenceTimeoutMs = 30000  (src/radio/TciRadioSource.h)
 - kSize = 512  (src/sim/CivByteQueue.h)
 - kSliceCount = 4  (src/core/Slices.h)
-- kSourceCount = 4  (src/core/Channels.h)
+- kSourceCount = 5  (src/core/Channels.h)
 - kStallTimeoutMs = 15000  (src/core/ConnectionPolicy.h)
 - kStateChannels = 6  (src/core/Slices.h)
+- kTciReceivers = 2  (src/core/Channels.h)
+- kTciVfos = 2  (src/core/Channels.h)
 - kTransceiverStatus = 0x1C  (src/core/CivProtocol.h)
 - kValidAfterMs = 60000  (src/app/FirmwareValidation.h)
 - kVfoFrequency = 0x25  (src/core/CivProtocol.h)

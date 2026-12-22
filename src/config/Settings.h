@@ -28,6 +28,12 @@ struct FlexSettings {
   uint16_t port = 4992;
 };
 
+// TCI server as source (radio/TciRadioSource): ExpertSDR3, Thetis or AetherSDR on this address.
+struct TciSettings {
+  String host;
+  uint16_t port = 50001;
+};
+
 // CI-V rig as source. The UART pins are not chosen yet (no hardware); baud is kept for it.
 struct CivSettings {
   // Rig model: decides which commands are polled (main/sub, antennas); presets the address in the UI.
@@ -58,9 +64,10 @@ struct LoggerSettings {
   String stations[kLoggerStations];
 };
 
-// Bridge mode: the active source's TX frequency goes out over CI-V as from an Icom rig.
+// Bridge mode: the TX frequency of one source goes out over CI-V as from an Icom rig, next to the rules.
 struct BridgeSettings {
   bool enabled = false;
+  SourceId source = SourceId::Flex;
   // Emulated rig model: only presets the address in the UI; what is sent is the same for all models.
   CivModelId model = CivModelId::Generic;
   uint8_t address = civ::kDefaultRig;
@@ -73,6 +80,7 @@ struct BridgeSettings {
 // defaults follow the model (Hamlib); the UI presets the stop bits when the model changes.
 struct SerialBridgeSettings {
   bool enabled = false;
+  SourceId source = SourceId::Flex;
   CatModelId model = CatModelId::Ftdx10;
   uint32_t baud = 9600;
   uint8_t stopBits = 2;
@@ -104,9 +112,10 @@ struct Settings {
   String hostname = BUMBLEBXX_HOSTNAME;
   NetworkSettings network;
   AuthSettings auth;
-  // The one source that drives the rules; changing it clears the rules and reboots.
-  SourceId source = SourceId::Flex;
+  // Sources that are switched on, by SourceId; any number, also none. A change reboots; rules are kept.
+  bool sources[kSourceCount] = {true, false, false, false, false};
   FlexSettings flex;
+  TciSettings tci;
   CivSettings civ;
   CatSettings cat;
   LoggerSettings logger;
@@ -115,6 +124,8 @@ struct Settings {
   BeaconSettings beacon;
   // Shows the PTT state and holds back rules while transmitting.
   bool hotSwitchProtect = true;
+
+  bool sourceOn(SourceId id) const { return sources[static_cast<size_t>(id)]; }
 };
 
 class ISettingsRepository {

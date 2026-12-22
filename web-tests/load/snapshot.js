@@ -3,7 +3,8 @@
 
 function persisted({ settings, connection, backup, bridge }) {
   return {
-    source: backup.source,
+    sources: Object.fromEntries(connection.sources.map(s => [s.key, s.enabled])),
+    tci: backup.tci,
     rules: backup.rules,
     placeholders: backup.placeholders,
     flex: backup.flex,
@@ -14,7 +15,7 @@ function persisted({ settings, connection, backup, bridge }) {
     hotSwitchProtect: settings.hotSwitchProtect,
     firmware: settings.version,
     civ: connection.civ,
-    bridge: { enabled: bridge.enabled, model: bridge.model, address: bridge.address, baud: bridge.baud, intervalS: bridge.intervalS },
+    bridge: { enabled: bridge.enabled, source: bridge.source, model: bridge.model, address: bridge.address, baud: bridge.baud, intervalS: bridge.intervalS },
   };
 }
 

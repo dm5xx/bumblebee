@@ -10,18 +10,18 @@
 
 namespace bumblebxx {
 
-// Serial bridge: sends the frequency and mode of the active source's TX slice over serial CAT as a Kenwood, Elecraft
+// Serial bridge: sends the frequency and mode of the TX slice of settings.source over serial CAT as a Kenwood, Elecraft
 // or Yaesu rig (settings.model) would (core/CatBridgeEngine: FA + mode on every change and every intervalS, answers
-// read commands). Use case: an OM Power OM4000A on its TCVR RS-232 port. Runs next to the CI-V bridge (both send the
-// same value). Not available while serial CAT is the source, because that source uses the serial port. A URL command
+// read commands). Use case: an OM Power OM4000A on its TCVR RS-232 port. Runs next to the CI-V bridge (each
+// follows its own source). Not available while the serial CAT source is on, because that source uses the serial port. A URL command
 // (GET /api/bridge/set) sets frequency/mode directly; it wins until the source's value changes.
-// Memory: the engine exists only when the bridge was enabled at boot and serial CAT is not the source; switching
+// Memory: the engine exists only when the bridge was enabled at boot and the serial CAT source is off; switching
 // the bridge on or off saves and reboots (BridgeApi).
 class CatBridge : public ICatPortUser {
  public:
   CatBridge(const RadioHub& radios, const SerialBridgeSettings& settings) : radios_(radios), settings_(settings) {}
 
-  // In setup(), after the active source is set: creates the engine when the bridge can run.
+  // In setup(), after the sources were added: creates the engine when the bridge can run.
   void begin();
   void setPort(ICatPort* port) override;
   void loop();
@@ -43,7 +43,11 @@ class CatBridge : public ICatPortUser {
   bool commandActive() const { return engine_ && engine_->commandActive(); }
 
  private:
-  RigValue sourceValue() const { return txSliceValue(radios_.active().state()); }
+  // Nothing while the chosen source is off: a URL command still gets through.
+  RigValue sourceValue() const {
+    const IRadioSource* source = radios_.source(settings_.source);
+    return source != nullptr ? txSliceValue(source->state()) : RigValue();
+  }
 
   const RadioHub& radios_;
   const SerialBridgeSettings& settings_;

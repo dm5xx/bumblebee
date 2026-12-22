@@ -39,6 +39,8 @@ addresses and frequencies in them are **example values**.
 | **Rule** | "If slice A is between 14.000 and 14.350 MHz, call this URL." |
 | **Placeholder** | A short name for a part of a URL, for example `[relay]` for `http://192.168.0.104:59`. |
 | **PTT** | "Push to talk": the radio is transmitting. |
+| **TCI** | The network language of the programs ExpertSDR3, Thetis and AetherSDR. |
+| **Source** | A radio or program Bumblebxx follows: FlexRadio, TCI, Icom CI-V, serial CAT or a contest logger. |
 | **CI-V / CAT** | The cable languages that Icom (CI-V) and Yaesu/Kenwood/Elecraft (CAT) radios speak. |
 | **DHCP** | Your router gives the board an IP address automatically. |
 
@@ -81,7 +83,8 @@ for example:
 
 - A **WT32-ETH01** board, a power supply and a network cable to your router or switch.
 - Once, to put the firmware on: a **USB-to-serial adapter** (3.3 V signals) and a wire to connect IO0 to GND.
-- A **radio** Bumblebxx can follow. Today that is a **FlexRadio** in the same network (SmartSDR network API), or a
+- A **radio** Bumblebxx can follow. Today that is a **FlexRadio** in the same network (SmartSDR network API), a radio
+  whose PC program speaks **TCI** (Hermes Lite 2 with Thetis or AetherSDR, SunSDR2 Pro with ExpertSDR3), or a
   **contest logger** (N1MM Logger+, DXLog.net, OpsLog) that broadcasts its radio status in the network. Icom CI-V
   and Yaesu/Kenwood/Elecraft serial CAT are built into the firmware, but the board has no cable port for them yet
   (see [Bridges](#bridges-tell-an-amplifier-the-frequency)).
@@ -134,14 +137,23 @@ Open the **Connect** tab.
 
 ![Connect tab (example data)](docs/img/connect.png)
 
-1. **Source**: choose `FlexRadio (SmartSDR network)`.
+1. Tick **FlexRadio (SmartSDR network)** (it is on when the board is new).
 2. **IP address**: the address of your FlexRadio, for example `192.168.0.118`. **Port**: leave `4992`.
-3. Click **Save & connect**. The **Connection** card then shows the radio model, its firmware and the number of slices,
+3. Click **Save & connect**. Below the address the page then shows the radio model, its firmware and the number of slices,
    and the header shows **FlexRadio connected**.
 
-Careful: only one source can drive the rules. **Switching the source deletes all rules and restarts the board.**
+**Several sources at once.** Tick every source you use and leave the others off: a source that is off costs no memory and
+no connection. Every source works on its own rules. If FlexRadio and logger both have a rule for 20 m, both URLs are
+called one after the other, and the last one wins. Switching a source on or off restarts the board. Its rules are
+kept: they turn grey and rest until the source is on again.
 
-**Contest logger instead of a radio:** choose `Contest logger (N1MM, DXLog, OpsLog over UDP)`. In the logger, send the
+**TCI (Hermes Lite 2, SunSDR2 Pro):** tick `TCI`, enter the IP address of the **PC** that runs the radio program and
+port `50001` (ExpertSDR2: `40001`), and switch the TCI server on in that program. Thetis only listens on its own PC
+(`127.0.0.1`) at first: enter the PC's network address as the bind address in its TCI setup, and allow the port in the
+Windows firewall. The rules see receiver 1 and 2 with VFO A and B (`1-A`, `1-B`, `2-A`, `2-B`). TCI reports no antenna.
+Bumblebxx only listens and never tunes or keys your radio.
+
+**Contest logger:** tick `Contest logger (N1MM, DXLog, OpsLog over UDP)`. In the logger, send the
 radio info to Bumblebxx: N1MM Configurer > Broadcast Data > Radio, DXLog Options > Network, OpsLog Settings >
 Connections > Outbound "N1MM RadioInfo". Enter `<Bumblebxx-IP>:12060` or the subnet broadcast `x.x.x.255:12060`.
 Bumblebxx follows two stations (for example a run and a mult PC). Leave **Station 1/2** empty: the first two
@@ -159,6 +171,7 @@ Open the **Rules** tab.
    write `[relay]/set1/0/1` instead of the whole address. Upper and lower case do not matter. Up to 20 placeholders.
 2. **Rules**: click **+ Add rule** (or **Default** for one rule per band). For each rule fill in:
    - **From / To (MHz)**: the frequency range, for example `14.000` to `14.350`.
+   - **Source** (only shown with several sources): whose frequency counts.
    - **Slices**: tick the slices that count (A, B, C, D).
    - **RX ant / TX ant**: an antenna or `Any`.
    - **ON URL**: called when a ticked slice settles in the range. **OFF URL**: called before the next rule switches on
@@ -199,13 +212,14 @@ away.
 | **Hotswitch protect** | Never switch while transmitting (see Example 4). |
 | **UDP beacon** | Send the status as JSON over UDP. Off by default. Default address `255.255.255.255`, port `14555`. |
 | **Web login** | User name and new password. Letters, digits and signs only (no umlauts), no `:` in the user name. |
-| **Backup** | **Download backup** saves rules, placeholders, the radio address and hotswitch protect into a file. **Restore backup...** loads it again. Network settings and login are not in the backup. |
+| **Backup** | **Download backup** saves rules, placeholders, the FlexRadio and TCI address and hotswitch protect into a file. **Restore backup...** loads it again. Network settings and login are not in the backup. |
 | **Firmware update** | Install a new firmware file (see Step 1). |
 | **System** | **Reboot**, or **Factory reset** (deletes settings and rules). |
 
 ## Bridges: tell an amplifier the frequency
 
-On the **Connect** tab there are two more cards:
+On the **Connect** tab there are more cards. Each bridge has its own **Source**, for example TCI in and CI-V out, runs next to
+the rules and also works without any rule:
 
 - **CI-V bridge**: sends the frequency and mode of the transmitting slice over CI-V like an Icom radio (TRX model, rig
   address, baud rate, repeat interval).
@@ -227,7 +241,8 @@ amplifiers.
   `tools/flexsim/flexsim.cmd` (or `node tools/flexsim/flexsim.js`); its page opens at `http://127.0.0.1:8099`. In
   Bumblebxx enter your PC's IP address as the FlexRadio address and port `14992` for Flex 1. It also has a "URL sink"
   on port `14990` that answers every URL with HTTP 200 and lists it, so you can see which URLs Bumblebxx calls, and
-  two simulated contest loggers (N1MM, DXLog or OpsLog packets) for the logger source.
+  two simulated contest loggers (N1MM, DXLog or OpsLog packets) for the logger source, and
+  a TCI server (port `50001`) that behaves like Thetis or ExpertSDR3.
   Details: [`tools/flexsim/README.md`](tools/flexsim/README.md).
 
 ## For developers

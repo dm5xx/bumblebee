@@ -2,7 +2,8 @@
 
 Simulates 1-8 FlexRadios on this PC for Bumblebxx (SmartSDR TCP API as far as the firmware uses it: `V`/`H`
 greeting, `info`, `sub slice all`, `sub radio all`, `ping`, slice and interlock status), plus two contest loggers
-that send N1MM-compatible RadioInfo over UDP for the Bumblebxx source "Contest logger". Needs only Node.js.
+that send N1MM-compatible RadioInfo over UDP for the Bumblebxx source "Contest logger", and a TCI server for the
+source "TCI". Needs only Node.js.
 
 ## Start
 
@@ -17,7 +18,7 @@ Flex n listens on `<PC-IP>:14991+n`: Flex 1 = 14992 ... Flex 8 = 14999 (outside 
 test server, 4992 load-test fake Flex, 8089 URL sink, so simulator and load test can run at the same time). Ports are fixed, so a radio's address only
 changes if the PC's IP changes (give the PC a DHCP reservation if it must stay put). In Bumblebxx enter the PC's IP as
 Flex host and the port of the radio. The GUI header lists the PC's IPv4 addresses.
-Windows firewall must allow Node.js inbound on TCP 14990-14999 (14990 = URL sink).
+Windows firewall must allow Node.js inbound on TCP 14990-14999 (14990 = URL sink) and 50001 (TCI).
 
 ## URL sink
 
@@ -34,6 +35,16 @@ Generate ruleset: placeholder `[sim]` = this address, rules `[sim]/<band>/on` an
 - PTT button: manual key, stays on until clicked again; interlock goes PTT_REQUESTED -> TRANSMITTING, and
   UNKEY_REQUESTED -> READY.
 - Shows connected clients; several clients per radio are allowed.
+
+## TCI server (GUI, `tci-server.js`)
+
+WebSocket server on `<PC-IP>:50001` with the greeting, notifications and read answers of TCI 2.x as far as Bumblebxx uses
+them (knowledge base entry `proto/tci.md`). A real Thetis or ExpertSDR3 on the same PC uses the same port: stop it first.
+
+- Program: **Thetis** (Hermes Lite 2; `rx_enable:<n>,false` while transmitting, modes `CWL`/`CWU`) or **ExpertSDR3**
+  (SunSDR2 Pro; receivers stay enabled, lower-case modes). 1-2 receivers, TX receiver, split (TX on VFO B = 5 kHz above A).
+- Random frequency, mode and PTT as for the Flex radios. Commands that would set something are ignored and counted:
+  the counter must stay 0, Bumblebxx only reads.
 
 ## Contest loggers (GUI, `logger-sender.js`)
 

@@ -53,6 +53,7 @@ std::string beaconSourceTag(SourceId source, uint8_t lastOctet) {
   std::string tag = source == SourceId::Civ      ? "civ"
                     : source == SourceId::Cat    ? "ser"
                     : source == SourceId::Logger ? "log"
+                    : source == SourceId::Tci    ? "tci"
                                                  : "flex";
   if (lastOctet != 0) tag += std::to_string(lastOctet);
   return tag;

@@ -7,7 +7,7 @@
 namespace bumblebxx {
 
 void CivBridge::begin() {
-  if (!settings_.enabled || radios_.activeId() == SourceId::Civ) return;
+  if (!settings_.enabled || radios_.enabled(SourceId::Civ)) return;
   engine_.reset(new CivBridgeEngine());
   engine_->setPort(port_);
 }
@@ -19,7 +19,7 @@ void CivBridge::setPort(ICivPort* port) {
 
 const char* CivBridge::blockedReason() const {
   if (!settings_.enabled) return "off";
-  if (radios_.activeId() == SourceId::Civ) return "not available while CI-V is the source";
+  if (radios_.enabled(SourceId::Civ)) return "not available while the CI-V source is on";
   if (!engine_) return "restart pending";
   if (port_ == nullptr) return "no CI-V interface (hardware not configured yet)";
   return "";

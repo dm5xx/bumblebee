@@ -46,7 +46,7 @@ test('saves the serial bridge settings', async ({ app, dev }) => {
   await page.locator('#saveSb').click();
   // Switching the bridge on reboots: the firmware creates the bridge only at boot.
   await expect(page.locator('#sbMsg')).toHaveText('Saved. Bumblebxx reboots to switch the bridge on or off.');
-  expect(dev.lastBody('/api/serial-bridge')).toEqual({ enabled: true, model: 'ft991', baud: 38400, stopBits: 2, intervalS: 5 });
+  expect(dev.lastBody('/api/serial-bridge')).toEqual({ enabled: true, source: 'flex', model: 'ft991', baud: 38400, stopBits: 2, intervalS: 5 });
   // Saved again while on: no reboot, the card reloads.
   await page.locator('#sbInt').fill('6');
   await page.locator('#saveSb').click();
@@ -98,7 +98,7 @@ test.describe('serial CAT source', () => {
     await expect(page.locator('#sbEn')).toBeChecked();
     await page.locator('#saveSb').click();
     await expect(page.locator('#sbMsg')).toHaveText('Saved');
-    expect(dev.serialBridge.reason).toBe('not available while serial CAT is the source');
-    await expect(page.locator('#sbInfo')).toContainText('not available while serial CAT is the source');
+    expect(dev.serialBridge.reason).toBe('not available while the serial CAT source is on');
+    await expect(page.locator('#sbInfo')).toContainText('not available while the serial CAT source is on');
   });
 });

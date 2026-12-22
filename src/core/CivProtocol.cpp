@@ -15,9 +15,10 @@ constexpr ModeEntry kModes[] = {
     {0x05, "FM"},  {0x07, "CW-R"}, {0x08, "RTTY-R"}, {0x17, "DV"}, {0x22, "DD"},
 };
 
-// FlexRadio modes without an Icom name of their own.
+// FlexRadio and TCI modes without an Icom name of their own.
 constexpr ModeEntry kAliases[] = {
     {0x00, "DIGL"}, {0x01, "DIGU"}, {0x02, "SAM"}, {0x05, "NFM"}, {0x05, "DFM"},
+    {0x03, "CWU"},  {0x07, "CWL"},
 };
 
 uint8_t bcd(uint32_t twoDigits) { return static_cast<uint8_t>(((twoDigits / 10) << 4) | (twoDigits % 10)); }

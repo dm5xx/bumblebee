@@ -9,15 +9,14 @@
 
 namespace bumblebxx {
 
-// The radio sources the firmware knows (Flex, CI-V; later Serial, BCD). Exactly one is active: it
-// alone is started and driven from loop() and feeds the rule engine through its bridge. A new
-// source is one SourceId/ChannelBlock entry (core/Channels.h), an IRadioSource implementation and
-// one add() call in main.cpp.
+// The radio sources that are switched on. They run in parallel: each is driven from loop() and feeds its own channels
+// into the rule engine, which switches per source; the URL calls of all sources go through one queue, so the source
+// that moved last also calls last. No source at all is fine (the bridges still take URL commands).
 class RadioHub {
  public:
   explicit RadioHub(RuleEngine& engine) : engine_(engine) {}
 
-  // In setup(), before begin(); a second add() for the same id replaces the first.
+  // In setup(), before begin(), only for sources that are switched on.
   void add(SourceId id, IRadioSource& source) {
     const size_t index = static_cast<size_t>(id);
     sources_[index] = &source;
@@ -25,44 +24,56 @@ class RadioHub {
     source.setListener(bridges_[index].get());
   }
 
-  // In setup(), before begin(). Changing the source at run time goes through a reboot.
-  void setActive(SourceId id) { active_ = id; }
-
   void begin() {
-    if (IRadioSource* source = sources_[static_cast<size_t>(active_)]) source->begin();
+    for (IRadioSource* source : sources_) {
+      if (source != nullptr) source->begin();
+    }
   }
 
   void loop() {
-    if (IRadioSource* source = sources_[static_cast<size_t>(active_)]) source->loop();
+    for (IRadioSource* source : sources_) {
+      if (source != nullptr) source->loop();
+    }
   }
 
-  SourceId activeId() const { return active_; }
-  // The active source; it must have been added.
-  const IRadioSource& active() const { return *sources_[static_cast<size_t>(active_)]; }
-
-  // nullptr when the source is not known.
+  // nullptr when the source is off.
   const IRadioSource* source(SourceId id) const { return sources_[static_cast<size_t>(id)]; }
+  bool enabled(SourceId id) const { return source(id) != nullptr; }
 
-  // Channels a rule may use: those of the active source that it uses now (CivRadioSource: model).
-  size_t ruleChannelCount() const {
-    const ChannelBlock& block = channelsOf(active_);
-    const IRadioSource* source = sources_[static_cast<size_t>(active_)];
-    const size_t count = source != nullptr ? source->channelCount(block.count) : block.count;
-    return count < block.count ? count : block.count;
+  bool anyTransmitting() const {
+    for (const IRadioSource* source : sources_) {
+      if (source != nullptr && source->state().transmitting) return true;
+    }
+    return false;
   }
+
+  // Channels rules of the source may use: its block, or less when the running source has fewer (CivRadioSource: model).
+  size_t ruleChannelCount(SourceId id) const {
+    const size_t block = channelsOf(id).count;
+    const size_t count = enabled(id) ? source(id)->channelCount(block) : block;
+    return count < block ? count : block;
+  }
+  // All sources, also those that are off: their rules stay stored and rest.
   ChannelMask ruleChannels() const {
-    return static_cast<ChannelMask>(((1u << ruleChannelCount()) - 1) << channelsOf(active_).first);
+    ChannelMask mask = 0;
+    for (size_t i = 0; i < kSourceCount; ++i) {
+      const SourceId id = static_cast<SourceId>(i);
+      mask |= ((ChannelMask{1} << ruleChannelCount(id)) - 1) << channelsOf(id).first;
+    }
+    return mask;
   }
 
-  // Channels of the active source when it reports only the band (rules there must be whole bands).
+  // Channels of sources that report only the band (rules there must be whole bands).
   ChannelMask bandOnlyChannels() const {
-    const IRadioSource* source = sources_[static_cast<size_t>(active_)];
-    return source != nullptr && !source->providesExactFrequency() ? channelMaskOf(active_) : 0;
+    ChannelMask mask = 0;
+    for (size_t i = 0; i < kSourceCount; ++i) {
+      if (sources_[i] != nullptr && !sources_[i]->providesExactFrequency()) mask |= channelMaskOf(static_cast<SourceId>(i));
+    }
+    return mask;
   }
 
  private:
   RuleEngine& engine_;
-  SourceId active_ = SourceId::Flex;
   IRadioSource* sources_[kSourceCount] = {};
   std::unique_ptr<RadioRuleBridge> bridges_[kSourceCount];
 };

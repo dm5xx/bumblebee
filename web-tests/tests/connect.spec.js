@@ -1,4 +1,4 @@
-const { test, expect, openTab, withDevice } = require('./fixtures');
+const { test, expect, openTab, withDevice, sourceBox, sourceLink, sourceInfo } = require('./fixtures');
 
 test.describe('connect tab', () => {
   test('loads the radio address and connection info when opened', async ({ app, dev }) => {
@@ -7,10 +7,10 @@ test.describe('connect tab', () => {
     await openTab(page, 'connect');
     await expect(page.locator('#host')).toHaveValue('192.168.0.118');
     await expect(page.locator('#port')).toHaveValue('4992');
-    await expect(page.locator('#connLink')).toHaveText('connected');
-    await expect(page.locator('#connLink')).toHaveClass(/connected/);
-    await expect(page.locator('#srcName')).toHaveText('FlexRadio');
-    const rows = page.locator('#conn tr');
+    await expect(sourceLink(page, 'flex')).toHaveText('connected');
+    await expect(sourceLink(page, 'flex')).toHaveClass(/connected/);
+    await expect(page.locator('#src-flex h3')).toContainText('FlexRadio');
+    const rows = sourceInfo(page, 'flex');
     await expect(rows).toHaveCount(3);
     await expect(rows.nth(0)).toContainText('Radio');
     await expect(rows.nth(0)).toContainText('FLEX-6600');
@@ -18,9 +18,9 @@ test.describe('connect tab', () => {
   });
 
   test('shows a disconnected radio', async ({ app, dev }) => {
-    dev.connection.link = 'disconnected';
+    dev.radio.link = 'disconnected';
     await openTab(app.page, 'connect');
-    await expect(app.page.locator('#connLink')).toHaveClass(/disconnected/);
+    await expect(sourceLink(app.page, 'flex')).toHaveClass(/disconnected/);
   });
 
   test('Save & connect sends host and numeric port', async ({ app, dev }) => {
@@ -33,7 +33,8 @@ test.describe('connect tab', () => {
     await expect(page.locator('#connMsg')).toHaveText('Saved');
     await expect(page.locator('#connMsg')).toHaveClass(/ok/);
     expect(dev.lastBody('/api/connection')).toEqual({
-      source: 'flex', host: '192.168.0.200', port: 5000,
+      sources: { flex: true, civ: false, serial: false, logger: false, tci: false }, host: '192.168.0.200', port: 5000,
+      tci: { host: '', port: 50001 },
       civ: { model: 'generic', rigAddress: 0x94, controllerAddress: 0xE0, baud: 19200, pollMs: 200 },
       serial: { model: 'ftdx10', baud: 9600, stopBits: 2, pollMs: 200, autoInfo: false },
       logger: { port: 12060, stations: ['', ''] },
@@ -81,34 +82,34 @@ test.describe('connect tab', () => {
     await openTab(page, 'connect');
     await expect(page.locator('#host')).toHaveValue('192.168.0.118');
     await expect(page.locator('#srcHint')).toBeHidden();
-    await expect(page.locator('#src option:disabled')).toHaveCount(0);
+    await expect(page.locator('.srcOn:disabled')).toHaveCount(0);
   });
 
   test.describe('without serial interfaces', () => {
     test.use(withDevice(dev => { dev.connection.civ.available = false; dev.connection.serial.available = false; }));
 
-    test('CI-V and serial CAT cannot be chosen and a hint says why', async ({ app }) => {
+    test('CI-V and serial CAT cannot be switched on and a hint says why', async ({ app }) => {
       const { page } = app;
       await openTab(page, 'connect');
       await expect(page.locator('#srcHint')).toBeVisible();
       await expect(page.locator('#srcHint')).toContainText('need a serial interface');
-      await expect(page.locator('#src option[value="civ"]')).toBeDisabled();
-      await expect(page.locator('#src option[value="serial"]')).toBeDisabled();
-      await expect(page.locator('#src option[value="flex"]')).toBeEnabled();
-      await expect(page.locator('#src option[value="logger"]')).toBeEnabled();
+      await expect(sourceBox(page, 'civ')).toBeDisabled();
+      await expect(sourceBox(page, 'serial')).toBeDisabled();
+      await expect(sourceBox(page, 'flex')).toBeEnabled();
+      await expect(sourceBox(page, 'logger')).toBeEnabled();
     });
   });
 
-  test.describe('active source without its interface', () => {
+  test.describe('source that is on without its interface', () => {
     test.use(withDevice(dev => { dev.useSource('civ'); dev.connection.civ.available = false; dev.connection.serial.available = false; }));
 
-    test('the active source stays selectable', async ({ app }) => {
+    test('it can still be switched off', async ({ app }) => {
       const { page } = app;
       await openTab(page, 'connect');
       await expect(page.locator('#srcHint')).toBeVisible();
-      await expect(page.locator('#src')).toHaveValue('civ');
-      await expect(page.locator('#src option[value="civ"]')).toBeEnabled();
-      await expect(page.locator('#src option[value="serial"]')).toBeDisabled();
+      await expect(sourceBox(page, 'civ')).toBeChecked();
+      await expect(sourceBox(page, 'civ')).toBeEnabled();
+      await expect(sourceBox(page, 'serial')).toBeDisabled();
     });
   });
 
@@ -118,7 +119,7 @@ test.describe('connect tab', () => {
     test('the rig model tables are requested once, refreshes go without them', async ({ app, dev }) => {
       const { page } = app;
       await openTab(page, 'connect');
-      await expect(page.locator('#conn tr')).toHaveCount(3);
+      await expect(sourceInfo(page, 'flex')).toHaveCount(3);
       expect(dev.callsTo('/api/connection', 'GET')[0].body).toBeUndefined();
       const before = dev.callsTo('/api/connection', 'GET').length;
       await page.clock.fastForward(5100);
@@ -131,11 +132,11 @@ test.describe('connect tab', () => {
     test('refreshes the info every 5 seconds while the tab is open', async ({ app, dev }) => {
       const { page } = app;
       await openTab(page, 'connect');
-      await expect(page.locator('#conn tr')).toHaveCount(3);
+      await expect(sourceInfo(page, 'flex')).toHaveCount(3);
       const before = dev.callsTo('/api/connection').length;
-      dev.connection.info = [['Radio', 'FLEX-8600']];
+      dev.info.flex = [['Radio', 'FLEX-8600']];
       await page.clock.fastForward(5100);
-      await expect(page.locator('#conn tr')).toHaveCount(1);
+      await expect(sourceInfo(page, 'flex')).toHaveCount(1);
       expect(dev.callsTo('/api/connection').length).toBeGreaterThan(before);
     });
 

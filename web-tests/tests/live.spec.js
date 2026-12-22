@@ -60,7 +60,7 @@ test.describe('live connection', () => {
       let release;
       const held = new Promise(r => { release = r; });
       await page.route('**/api/state', async route => {
-        const stale = { ...dev.state(), radio: { ...dev.radio, slices: [{ ...dev.radio.slices[0], mode: 'STALE' }] } };
+        const stale = { ...dev.state(), radios: [{ ...dev.state().radios[0], slices: [{ ...dev.radio.slices[0], mode: 'STALE' }] }] };
         await held;
         await route.fulfill({ json: stale });
       });

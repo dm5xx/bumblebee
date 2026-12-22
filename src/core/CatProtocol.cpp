@@ -76,7 +76,10 @@ constexpr Alias kAliases[] = {
     {"CW-U", {"CW"}},
     {"DIGU", {"USB-D", "USB-D1", "DATA-U", "DATA-USB"}},
     {"DIGL", {"LSB-D", "LSB-D1", "DATA-L", "DATA-LSB"}},
-    {"NFM", {"FM-N"}},
+    {"NFM", {"FM-N", "FM"}},
+    // TCI names (Thetis): CWU is the normal CW side, CWL the reverse one.
+    {"CWU", {"CW", "CW-U"}},
+    {"CWL", {"CW-R", "CW-L", "CW-REV"}},
     // RTTY without L/U or reverse (user decision 2026-12-04): the model's normal RTTY mode; Elecraft has none.
     {"RTTY", {"FSK", "RTTY-L", "RTTY-LSB"}},
 };

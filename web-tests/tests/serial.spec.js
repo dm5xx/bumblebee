@@ -1,6 +1,6 @@
 // Serial CAT (Yaesu / Kenwood / Elecraft) as the active source: the Connect form (model, baud, data format, poll,
 // auto information, handshake hint), switching to it, rules with VFO A/B and one antenna, and the status view.
-const { test, expect, openTab, ruleRows, withDevice, fw } = require('./fixtures');
+const { test, expect, openTab, ruleRows, withDevice, fw, tickSources, sourceBox } = require('./fixtures');
 
 const modelOf = key => fw.catModels.find(m => m.key === key);
 const options = page => page.locator('#catBaud option').evaluateAll(list => list.map(o => Number(o.value)));
@@ -12,7 +12,7 @@ test.describe('serial CAT settings', () => {
     const { page } = app;
     await openTab(page, 'connect');
     await expect(page.locator('#catForm')).toBeHidden();
-    await page.locator('#src').selectOption('serial');
+    await tickSources(page, 'serial');
     await expect(page.locator('#catForm')).toBeVisible();
     await expect(page.locator('#flexForm')).toBeHidden();
     await expect(page.locator('#civForm')).toBeHidden();
@@ -34,7 +34,7 @@ test.describe('serial CAT settings', () => {
   test('a model limits the baud rates and presets its data format', async ({ app }) => {
     const { page } = app;
     await openTab(page, 'connect');
-    await page.locator('#src').selectOption('serial');
+    await tickSources(page, 'serial');
     await page.locator('#catModel').selectOption('ts480');
     expect(await options(page)).toEqual([4800, 9600, 19200, 38400, 57600, 115200]);
     await expect(page.locator('#catStop')).toHaveValue(String(modelOf('ts480').stopBits));
@@ -51,7 +51,7 @@ test.describe('serial CAT settings', () => {
   test('shows what the model reports and how to set up the handshake', async ({ app }) => {
     const { page } = app;
     await openTab(page, 'connect');
-    await page.locator('#src').selectOption('serial');
+    await tickSources(page, 'serial');
     await page.locator('#catModel').selectOption('ts990s');
     await expect(page.locator('#catCaps')).toHaveText('VFO A and B, antennas ANT1-ANT4, transmit state not readable');
     await expect(page.locator('#catHint')).toContainText('may expect RTS/CTS');
@@ -61,10 +61,10 @@ test.describe('serial CAT settings', () => {
     await expect(page.locator('#catHint')).toContainText(modelOf('ft991').handshakeMenu);
   });
 
-  test('switching to serial sends the serial settings, deletes the rules and reboots', async ({ app, dev }) => {
+  test('switching to serial sends the serial settings and reboots; the rules are kept', async ({ app, dev }) => {
     const { page } = app;
     await openTab(page, 'connect');
-    await page.locator('#src').selectOption('serial');
+    await tickSources(page, 'serial');
     await page.locator('#catModel').selectOption('k4');
     await page.locator('#catBaud').selectOption('38400');
     await page.locator('#catPoll').fill('500');
@@ -72,16 +72,16 @@ test.describe('serial CAT settings', () => {
     let text = '';
     page.once('dialog', d => { text = d.message(); d.accept(); });
     await page.locator('#saveConn').click();
-    await expect(page.locator('#connMsg')).toContainText('reboots with the new source');
-    expect(text).toContain('Yaesu / Kenwood / Elecraft (serial CAT)');
+    await expect(page.locator('#connMsg')).toHaveText('Saved. Bumblebxx reboots to switch the sources.');
+    expect(text).toContain('Switch on: Serial CAT.');
     expect(dev.lastBody('/api/connection')).toMatchObject({
-      source: 'serial', serial: { model: 'k4', baud: 38400, stopBits: modelOf('k4').stopBits, pollMs: 500, autoInfo: true },
+      sources: { flex: false, serial: true }, serial: { model: 'k4', baud: 38400, stopBits: modelOf('k4').stopBits, pollMs: 500, autoInfo: true },
     });
-    expect(dev.rules).toEqual([]);
+    expect(dev.rules).toHaveLength(2);
     dev.push();
     await expect(page.locator('#srcTag')).toHaveText('CAT');
     await openTab(page, 'rules');
-    await expect(page.locator('#thCh')).toHaveText('VFOs');
+    await expect(ruleRows(page).nth(1)).toHaveClass(/rest/);
   });
 
   test('the serial settings are saved with the Flex source too, without reboot', async ({ app, dev }) => {
@@ -96,7 +96,7 @@ test.describe('serial CAT settings', () => {
   test('shows the device error of an invalid poll interval', async ({ app, dev }) => {
     const { page } = app;
     await openTab(page, 'connect');
-    await page.locator('#src').selectOption('serial');
+    await tickSources(page, 'serial');
     await page.locator('#catPoll').fill('10');
     page.once('dialog', d => d.accept());
     await page.locator('#saveConn').click();
@@ -111,11 +111,11 @@ test.describe('serial CAT source', () => {
   test('the connect page shows the saved model and the interface info', async ({ app }) => {
     const { page } = app;
     await openTab(page, 'connect');
-    await expect(page.locator('#src')).toHaveValue('serial');
+    await expect(sourceBox(page, 'serial')).toBeChecked();
     await expect(page.locator('#catForm')).toBeVisible();
     await expect(page.locator('#catModel')).toHaveValue('ftdx101d');
-    await expect(page.locator('#srcName')).toHaveText('Serial CAT');
-    await expect(page.locator('#conn')).toContainText('serial hardware not configured yet');
+    await expect(page.locator('#src-serial h3')).toContainText('serial CAT');
+    await expect(page.locator('#src-serial .inf')).toContainText('serial hardware not configured yet');
   });
 
   test('rules offer VFO A and B and one antenna column', async ({ app, dev }) => {

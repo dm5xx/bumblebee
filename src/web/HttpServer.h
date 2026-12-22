@@ -59,7 +59,7 @@ class HttpServer {
   int openConnections() const { return openConnections_; }
 
  private:
-  static constexpr int kMaxConnections = 8;
+  static constexpr int kMaxConnections = 6;
   // Head and body of one request; Mongoose drops the connection once its receive buffer holds MG_MAX_RECV_SIZE.
   static constexpr size_t kMaxRequestBytes = MG_MAX_RECV_SIZE - 512;
 

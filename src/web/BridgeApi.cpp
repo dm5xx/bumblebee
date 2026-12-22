@@ -24,6 +24,8 @@ void BridgeApi::getBridge(HttpRequest& request) {
   const CivBridge& bridge = deps_.bridge;
   JsonDocument doc;
   doc["enabled"] = settings.enabled;
+  doc["source"] = sourceKey(settings.source);
+  doc["sourceOn"] = deps_.settings.sourceOn(settings.source);
   doc["model"] = civModel(settings.model).key;
   doc["address"] = settings.address;
   doc["baud"] = settings.baud;
@@ -77,6 +79,8 @@ void BridgeApi::getSerialBridge(HttpRequest& request) {
   const CatBridge& bridge = deps_.serialBridge;
   JsonDocument doc;
   doc["enabled"] = settings.enabled;
+  doc["source"] = sourceKey(settings.source);
+  doc["sourceOn"] = deps_.settings.sourceOn(settings.source);
   doc["model"] = catModel(settings.model).key;
   doc["baud"] = settings.baud;
   doc["stopBits"] = settings.stopBits;
@@ -91,6 +95,16 @@ void BridgeApi::getSerialBridge(HttpRequest& request) {
   doc["pollsAnswered"] = bridge.pollsAnswered();
   doc["urlCommand"] = bridge.commandActive();
   request.sendJson(doc);
+}
+
+// The source a bridge follows, applied live. own: the source on the bridge's own port, which can never feed it.
+bool BridgeApi::readSource(HttpRequest& request, JsonVariantConst body, SourceId own, SourceId& source) {
+  if (body["source"].isNull()) return true;
+  if (!parseSourceKey(body["source"].as<const char*>(), source) || source == own) {
+    request.sendError("Unknown source for this bridge");
+    return false;
+  }
+  return true;
 }
 
 void BridgeApi::postSerialBridge(HttpRequest& request, JsonVariantConst body) {
@@ -112,9 +126,12 @@ void BridgeApi::postSerialBridge(HttpRequest& request, JsonVariantConst body) {
     request.sendError(error.c_str());
     return;
   }
+  SourceId source = settings.source;
+  if (!readSource(request, body, SourceId::Cat, source)) return;
   const bool enabled = body["enabled"].as<bool>();
   const bool enabledChanged = enabled != settings.enabled;
   settings.enabled = enabled;
+  settings.source = source;
   settings.model = model->id;
   settings.baud = static_cast<uint32_t>(baud);
   settings.stopBits = static_cast<uint8_t>(stopBits);
@@ -141,9 +158,12 @@ void BridgeApi::postBridge(HttpRequest& request, JsonVariantConst body) {
     return;
   }
   BridgeSettings& settings = deps_.settings.bridge;
+  SourceId source = settings.source;
+  if (!readSource(request, body, SourceId::Civ, source)) return;
   const bool enabled = body["enabled"].as<bool>();
   const bool enabledChanged = enabled != settings.enabled;
   settings.enabled = enabled;
+  settings.source = source;
   settings.model = model->id;
   settings.address = static_cast<uint8_t>(address);
   settings.baud = static_cast<uint32_t>(baud);

@@ -39,16 +39,23 @@ void RestApi::getRules(HttpRequest& request) {
   doc["maxPlaceholders"] = kMaxPlaceholders;
   doc["maxPlaceholderName"] = kMaxPlaceholderName;
   doc["maxPlaceholderValue"] = kMaxPlaceholderValue;
-  doc["frequencyRules"] = deps_.radios.bandOnlyChannels() == 0;
-  const SourceId source = deps_.radios.activeId();
-  doc["source"] = sourceKey(source);
-  writeSourceView(doc.as<JsonObject>(), source);
-  const ChannelBlock& block = channelsOf(source);
-  JsonArray channels = doc["channels"].to<JsonArray>();
-  for (size_t i = 0; i < deps_.radios.ruleChannelCount(); ++i) {
-    JsonObject channel = channels.add<JsonObject>();
-    channel["bit"] = block.first + i;
-    channel["name"] = channelName(block.first + i);
+  // Every source, also those that are off: their rules are kept and rest.
+  JsonArray sources = doc["sources"].to<JsonArray>();
+  for (size_t s = 0; s < kSourceCount; ++s) {
+    const SourceId id = static_cast<SourceId>(s);
+    const ChannelBlock& block = channelsOf(id);
+    JsonObject source = sources.add<JsonObject>();
+    source["key"] = sourceKey(id);
+    source["name"] = sourceName(id);
+    source["enabled"] = deps_.radios.enabled(id);
+    source["frequencyRules"] = (deps_.radios.bandOnlyChannels() & channelMaskOf(id)) == 0;
+    writeSourceView(source, id);
+    JsonArray channels = source["channels"].to<JsonArray>();
+    for (size_t i = 0; i < deps_.radios.ruleChannelCount(id); ++i) {
+      JsonObject channel = channels.add<JsonObject>();
+      channel["bit"] = block.first + i;
+      channel["name"] = channelName(block.first + i);
+    }
   }
   writeBandPlan(doc["bands"].to<JsonArray>());
   writePlaceholders(doc["placeholders"].to<JsonArray>(), deps_.ruleEngine.placeholders());
@@ -107,12 +114,12 @@ void RestApi::postRules(HttpRequest& request, JsonVariantConst body) {
 void RestApi::getBackup(HttpRequest& request) {
   JsonDocument doc;
   doc["type"] = "bumblebxx-backup";
-  doc["version"] = 1;
+  doc["version"] = 2;
   doc["firmware"] = BUMBLEBXX_VERSION;
-  // Rules use the channels of this source.
-  doc["source"] = sourceKey(deps_.radios.activeId());
   doc["flex"]["host"] = deps_.settings.flex.host;
   doc["flex"]["port"] = deps_.settings.flex.port;
+  doc["tci"]["host"] = deps_.settings.tci.host;
+  doc["tci"]["port"] = deps_.settings.tci.port;
   doc["options"]["hotSwitchProtect"] = deps_.settings.hotSwitchProtect;
   writePlaceholders(doc["placeholders"].to<JsonArray>(), deps_.ruleEngine.placeholders());
   writeRules(doc["rules"].to<JsonArray>(), deps_.ruleEngine.rules());
@@ -121,23 +128,12 @@ void RestApi::getBackup(HttpRequest& request) {
 }
 
 void RestApi::postBackup(HttpRequest& request, JsonVariantConst body) {
-  if (body["type"] != "bumblebxx-backup" || body["version"] != 1) {
-    request.sendError("Not a Bumblebxx backup (version 1)");
+  if (body["type"] != "bumblebxx-backup" || (body["version"] != 1 && body["version"] != 2)) {
+    request.sendError("Not a Bumblebxx backup (version 1 or 2)");
     return;
   }
-  // Backups without "source" were made when Flex was the only source.
-  SourceId backupSource = SourceId::Flex;
-  if (!body["source"].isNull() && !parseSourceKey(body["source"].as<const char*>(), backupSource)) {
-    request.sendError("Unknown source in backup");
-    return;
-  }
-  if (backupSource != deps_.radios.activeId()) {
-    const String error = String("The backup is for source ") + sourceKey(backupSource) +
-                         ": choose that source on the Connect page first";
-    request.sendError(error.c_str());
-    return;
-  }
-
+  // Version 1 holds the rules of one source ("source"). Channel numbers never change, so its rules fit as they are;
+  // rules of a source that is off rest until it is switched on.
   RuleList rules;
   PlaceholderList placeholders;
   if (!readRules(request, body, rules, placeholders)) return;
@@ -154,14 +150,26 @@ void RestApi::postBackup(HttpRequest& request, JsonVariantConst body) {
     }
   }
 
+  TciSettings tci = deps_.settings.tci;
+  String tciError;
+  if (!readTciRequest(body["tci"], deps_.settings.tci, tci, tciError)) {
+    request.sendError(tciError.c_str());
+    return;
+  }
+
   deps_.ruleEngine.setPlaceholders(placeholders);
   deps_.ruleEngine.setRules(rules, millis());
   deps_.saver.requestRulesSave();
+  if (body["tci"].is<JsonObjectConst>()) {
+    deps_.settings.tci = tci;
+    deps_.saver.requestSettingsSave();
+    deps_.tciEndpoint.setEndpoint(tci.host.c_str(), tci.port);
+  }
   if (hasFlex) {
     deps_.settings.flex.host = host;
     deps_.settings.flex.port = static_cast<uint16_t>(port);
     deps_.saver.requestSettingsSave();
-    deps_.radioEndpoint.setEndpoint(host.c_str(), static_cast<uint16_t>(port));
+    deps_.flexEndpoint.setEndpoint(host.c_str(), static_cast<uint16_t>(port));
   }
   if (body["options"]["hotSwitchProtect"].is<bool>()) setHotSwitchProtect(body["options"]["hotSwitchProtect"].as<bool>());
   BB_LOG("Backup restored: %u rules, %u placeholders", static_cast<unsigned>(rules.size()),

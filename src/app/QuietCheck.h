@@ -18,7 +18,7 @@ class QuietCheck : public IQuietCheck {
       : radios_(radios), rules_(rules), fires_(fires), persistence_(persistence), upload_(upload) {}
 
   bool quiet() const override {
-    return !radios_.active().state().transmitting && !rules_.settling() && !fires_.busy() && !persistence_.pending() &&
+    return !radios_.anyTransmitting() && !rules_.settling() && !fires_.busy() && !persistence_.pending() &&
            !upload_.busy();
   }
 

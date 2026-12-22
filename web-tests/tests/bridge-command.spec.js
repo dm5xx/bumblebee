@@ -119,7 +119,7 @@ test.describe('both bridges running', () => {
   });
 
   test('only the serial bridge runs: it alone takes the command', ({ dev }) => {
-    Object.assign(dev.bridge, { running: false, reason: 'not available while CI-V is the source' });
+    Object.assign(dev.bridge, { running: false, reason: 'not available while the CI-V source is on' });
     const r = dev.respond('/api/bridge/set', 'GET', { band: '20m', mode: 'CW' });
     expect(r.json.bridges).toEqual(['serial']);
     expect(dev.serialBridge.mode).toBe('CW-U');

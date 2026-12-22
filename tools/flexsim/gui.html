@@ -58,7 +58,7 @@ button.d.on{background:var(--red);border-color:var(--red);color:var(--text)}
 .hits>div{padding:4px 0;border-bottom:1px solid var(--line);font-size:13px;display:flex;gap:12px}
 .hits>div:last-child{border-bottom:0}
 .hits .u{word-break:break-all}
-#loggerHead{margin:24px 0 12px}
+#loggerHead,.sec{margin:24px 0 12px}
 .run{color:var(--blue)}
 </style>
 </head>
@@ -82,6 +82,8 @@ button.d.on{background:var(--red);border-color:var(--red);color:var(--text)}
     <div class="hits" data-sink="hits"></div>
   </div>
   <div id="radios"></div>
+  <h2 class="sec">TCI server <span class="l">Thetis (Hermes Lite 2) or ExpertSDR3 (SunSDR2 Pro) over WebSocket, for the Bumblebxx source "TCI"</span></h2>
+  <div id="tci"></div>
   <h2 id="loggerHead">Contest loggers <span class="l">N1MM / DXLog / OpsLog RadioInfo over UDP, for the Bumblebxx source "Contest logger"</span></h2>
   <div id="loggers"></div>
 </main>
@@ -183,11 +185,11 @@ function buildCard(i) {
 
 function updateLive(card, { config, live }) {
   const ip = state.addresses[0] ? state.addresses[0].address : '<PC-IP>';
-  const transmitting = live.listening && live.interlock !== 'READY';
+  const transmitting = live.listening && ('interlock' in live ? live.interlock !== 'READY' : live.transmitting);
   card.classList.toggle('off', !config.enabled);
   card.classList.toggle('tx', transmitting);
   $('[data-live=ptt]', card).classList.toggle('on', transmitting);
-  $('[data-live=ptt]', card).title = live.listening ? live.interlock : '';
+  $('[data-live=ptt]', card).title = live.listening ? live.interlock || (live.transmitting ? 'TRX on' : 'TRX off') : '';
   $('[data-live=addr]', card).textContent = `${ip}:${live.port}`;
   const status = $('[data-live=status]', card);
   status.className = 'b ' + (live.error ? 'err' : !live.listening ? 'disconnected' : live.clients.length ? 'connected' : 'connecting');
@@ -204,6 +206,67 @@ function updateLive(card, { config, live }) {
   const ptt = $('[data-ptt]', card);
   ptt.classList.toggle('on', live.manualPtt);
   ptt.disabled = !live.listening;
+}
+
+// TCI card (tci-server.js): profile, 1-2 receivers with VFO A (VFO B = 5 kHz above), split, random activity.
+let renderedTci = '';
+function tciCardHtml({ config }) {
+  const rows = config.slices.map((s, k) => `<tr data-slice="${k}"><td>RX${k + 1}</td>
+      <td><select data-band="${k}">${options(state.bands.map(b => [b.name, b.name]), s.band)}</select></td>
+      <td class="mono" data-live="hz">-</td><td><span class="tag mode" data-live="mode"></span></td><td data-live="tx"></td></tr>`).join('');
+  const num = (key, label, min) =>
+    `<label class="l">${label}<input type="number" min="${min}" max="3600" data-key="${key}" value="${config[key]}"></label>`;
+  return `<h2><span class="ptt" data-live="ptt"></span>
+      <label class="chk"><input type="checkbox" data-key="enabled"${config.enabled ? ' checked' : ''}>TCI</label>
+      <span class="l" data-live="addr"></span><span class="b" data-live="status"></span></h2>
+    <div class="l" data-live="clients"></div>
+    <div class="row">
+      <label class="l">Program <select data-key="profile">${options(state.tciProfiles.map(p => [p, p === 'thetis' ? 'Thetis (HL2)' : 'ExpertSDR3 (SunSDR2)']), config.profile)}</select></label>
+      <label class="l">Receivers <select data-key="count">${options([1, 2].map(c => [c, c]), config.slices.length)}</select></label>
+      <label class="l">TX on <select data-key="txSlice">${options(config.slices.map((_, k) => [k, 'RX' + (k + 1)]), config.txSlice)}</select></label>
+      <label class="chk"><input type="checkbox" data-key="split"${config.split ? ' checked' : ''}>Split (TX on VFO B)</label>
+      <button class="x d" data-ptt>PTT</button>
+    </div>
+    <table><thead><tr><th>Receiver</th><th>Band</th><th>VFO A MHz</th><th>Mode</th><th></th></tr></thead><tbody>${rows}</tbody></table>
+    <div class="grid">
+      ${num('freqMaxS', 'Frequency max s', 0)}${num('modeMaxS', 'Mode max s', 0)}
+      ${num('pttMaxS', 'PTT every max s', 0)}${num('pttHoldMaxS', 'PTT hold max s', 1)}
+    </div>
+    <div class="modes">${state.tciModes.map(m =>
+      `<label class="chk"><input type="checkbox" data-mode="${m}"${config.modes.includes(m) ? ' checked' : ''}>${m}</label>`).join('')}</div>
+    <div class="hint" style="margin-top:8px">Thetis reports its receivers as off while transmitting, ExpertSDR3 does not. Commands other than reads are ignored: <span data-live="writes">0</span>.</div>`;
+}
+
+async function submitTci(body, path = '') {
+  try {
+    state = await api('POST', `/api/tci${path}`, body);
+    showError('');
+    render(true);
+  } catch (e) {
+    showError(`TCI: ${e.message}`);
+  }
+}
+
+function renderTci(force) {
+  const root = $('#tci');
+  let card = root.children[0];
+  if (!card) {
+    card = root.appendChild(document.createElement('section'));
+    card.className = 'card';
+    card.addEventListener('change', e => {
+      if (e.target.matches('[data-mode]') && !card.querySelector('[data-mode]:checked')) { e.target.checked = true; return; }
+      submitTci({ ...readConfig(card, state.tci.config), profile: $('[data-key=profile]', card).value, split: $('[data-key=split]', card).checked });
+    });
+    card.addEventListener('click', e => { if (e.target.matches('[data-ptt]')) submitTci({ on: !state.tci.live.manualPtt }, '/ptt'); });
+  }
+  const json = JSON.stringify(state.tci.config);
+  const editing = card.contains(document.activeElement) && document.activeElement.matches('input[type=number]');
+  if (renderedTci !== json && (force || !editing)) {
+    card.innerHTML = tciCardHtml(state.tci);
+    renderedTci = json;
+  }
+  updateLive(card, state.tci);
+  $('[data-live=writes]', card).textContent = state.tci.live.writes;
 }
 
 // Contest logger cards (logger-sender.js): station, target, radios, TX radio, Run/S&P, role, random activity.
@@ -322,6 +385,7 @@ function renderSink() {
 
 function render(force) {
   renderSink();
+  renderTci(force);
   renderLoggers(force);
   const root = $('#radios');
   $('#addresses').textContent = state.addresses.length

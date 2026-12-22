@@ -45,10 +45,18 @@ async function waitFor(what, predicate, timeoutMs) {
   throw new Error(`timeout waiting for ${what}`);
 }
 
-// Switches the active source (firmware clears rules and reboots) and waits for the device.
-async function switchSource(client, source, connection) {
-  log(`switching source to ${source} (device clears rules and reboots)`);
-  const reply = await client.post('/api/connection', { source, host: connection.host, port: connection.port, civ: connection.civ });
+// GET /api/connection "sources" as POST wants them: {flex: true, civ: false, ...}.
+const enabledSources = connection => Object.fromEntries(connection.sources.map(s => [s.key, s.enabled]));
+const sourceNames = connection => connection.sources.filter(s => s.enabled).map(s => s.key).join('+') || 'none';
+const onlySource = (connection, source) => Object.fromEntries(connection.sources.map(s => [s.key, s.key === source]));
+const isOnly = (connection, source) => sourceNames(connection) === source;
+// The live state of one source; undefined while it is off.
+const radioOf = (state, source) => state.radios.find(r => r.key === source);
+
+// Switches the sources that are on (the device reboots when one changes, rules stay) and waits for the device.
+async function switchSources(client, sources, connection) {
+  log(`switching sources: ${Object.keys(sources).filter(k => sources[k]).join('+') || 'none'} (the device reboots on a change)`);
+  const reply = await client.post('/api/connection', { sources, host: connection.host, port: connection.port, civ: connection.civ });
   if (reply.reboot) {
     await sleep(4000);
     await client.waitReachable(90000);
@@ -58,11 +66,7 @@ async function switchSource(client, source, connection) {
 async function restoreDevice(client, source, before) {
   if (source === 'civ') await client.post('/api/sim', { enabled: false }).catch(() => {});
   const c = before.connection;
-  if (c.source !== source) {
-    await switchSource(client, c.source, c);
-  } else {
-    await client.post('/api/connection', { source: c.source, host: c.host, port: c.port, civ: c.civ });
-  }
+  await switchSources(client, enabledSources(c), c);
   // Rules, placeholders, Flex address and hotswitch protect come back with the backup.
   await client.post('/api/backup', before.backup);
 }
@@ -77,4 +81,4 @@ async function readDevice(client) {
   };
 }
 
-module.exports = { parseArgs, parseDuration, localAddressFor, sleep, log, waitFor, switchSource, restoreDevice, readDevice };
+module.exports = { parseArgs, parseDuration, localAddressFor, sleep, log, waitFor, enabledSources, sourceNames, onlySource, isOnly, radioOf, switchSources, restoreDevice, readDevice };

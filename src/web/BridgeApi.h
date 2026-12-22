@@ -35,6 +35,7 @@ class BridgeApi {
   void getSerialBridge(HttpRequest& request);
   void postSerialBridge(HttpRequest& request, JsonVariantConst body);
   // Saves; reboots when enabled changed (the engine is only created at boot).
+  bool readSource(HttpRequest& request, JsonVariantConst body, SourceId own, SourceId& source);
   void saveAndAnswer(HttpRequest& request, bool enabledChanged);
 
   JsonRoutes routes_;

@@ -42,6 +42,8 @@ function fullDevice() {
 }
 const get = (dev, p) => { const r = dev.respond(p, 'GET'); expect(r, p).not.toBeNull(); expect(r.status).toBe(200); return r.json; };
 
+const rulesSource = (dev, key) => get(dev, '/api/rules').sources.find(x => x.key === key);
+
 test.describe('responses: mock vs firmware JSON', () => {
   test('GET /api/state (also the WebSocket message)', () => {
     sameFields(fields(get(fullDevice(), '/api/state')), fw.response.state, 'state');
@@ -140,7 +142,7 @@ test.describe('responses: mock vs firmware JSON', () => {
     sameFields(fields(get(dev, '/api/state')), fw.response.state, 'state (serial)');
     sameFields(fields(get(dev, '/api/rules')), fw.response.rules, 'rules (serial)');
     sameFields(fields(get(dev, '/api/connection')), fw.response.connection, 'connection (serial)');
-    expect(get(dev, '/api/rules')).toMatchObject({ source: 'serial', ...fw.view.serial, channels: fw.channels.serial });
+    expect(rulesSource(dev, 'serial')).toMatchObject({ enabled: true, ...fw.view.serial, channels: fw.channels.serial });
   });
 
   test('logger source: state with stations, rules and connection carry the firmware fields', () => {
@@ -149,21 +151,83 @@ test.describe('responses: mock vs firmware JSON', () => {
     sameFields(fields(get(dev, '/api/state')), fw.response.stateLogger, 'state (logger)');
     sameFields(fields(get(dev, '/api/rules')), fw.response.rules, 'rules (logger)');
     sameFields(fields(get(dev, '/api/connection')), fw.response.connection, 'connection (logger)');
-    expect(get(dev, '/api/rules')).toMatchObject({ source: 'logger', ...fw.view.logger, channels: fw.channels.logger });
+    expect(rulesSource(dev, 'logger')).toMatchObject({ enabled: true, ...fw.view.logger, channels: fw.channels.logger });
     expect(fw.channels.logger.map(c => c.name)).toEqual(['1-R1', '1-R2', '1-TX', '2-R1', '2-R2', '2-TX']);
     expect(fw.view.logger).toEqual({ channelWord: 'Radio', antennaMode: 'single', tagConditions: true });
     const st = get(dev, '/api/state');
-    for (const sl of st.radio.slices) expect(fw.channels.logger.map(c => c.name)).toContain(sl.name);
-    for (const sl of st.radio.slices) {
+    for (const sl of st.radios[0].slices) expect(fw.channels.logger.map(c => c.name)).toContain(sl.name);
+    for (const sl of st.radios[0].slices) {
       expect(['', 'run', 'sp']).toContain(sl.run);
       expect(['', 'R', 'M', 'R1', 'R2', 'R+']).toContain(sl.role);
     }
-    for (const s of st.radio.stations) {
+    for (const s of st.radios[0].stations) {
       expect([0, 1, 2]).toContain(s.slot);
       expect(s.ageS === null || Number.isInteger(s.ageS)).toBe(true);
       expect(typeof s.refused).toBe('boolean');
     }
-    expect(get(makeDevice(), '/api/state').radio.stations).toBeUndefined();
+    expect(get(makeDevice(), '/api/state').radios[0].stations).toBeUndefined();
+  });
+
+  test('TCI source: state, rules and connection carry the firmware fields, no antenna', () => {
+    const dev = fullDevice();
+    dev.useSource('tci');
+    sameFields(fields(get(dev, '/api/state')), fw.response.state, 'state (tci)');
+    sameFields(fields(get(dev, '/api/connection')), fw.response.connection, 'connection (tci)');
+    expect(rulesSource(dev, 'tci')).toMatchObject({ enabled: true, ...fw.view.tci, channels: fw.channels.tci });
+    expect(fw.view.tci).toEqual({ channelWord: 'VFO', antennaMode: 'none', tagConditions: false });
+    expect(fw.channels.tci.map(c => c.name)).toEqual(['1-A', '1-B', '2-A', '2-B']);
+    for (const sl of get(dev, '/api/state').radios[0].slices) expect(sl.name).toBe(fw.channels.tci[sl.index].name);
+  });
+
+  test('sources: every one is listed, only those that are on have a live state; all may be off', () => {
+    const dev = fullDevice();
+    dev.useSources(['flex', 'logger', 'tci']);
+    expect(get(dev, '/api/state').radios.map(x => x.key)).toEqual(['flex', 'logger', 'tci']);
+    const listed = get(dev, '/api/connection').sources;
+    expect(listed.map(({ key, name }) => ({ key, name }))).toEqual(fw.sources);
+    expect(listed.filter(x => x.enabled).map(x => x.key)).toEqual(['flex', 'logger', 'tci']);
+    expect(listed.find(x => x.key === 'civ')).toMatchObject({ link: 'off', info: [] });
+    // Channel numbers are fixed and unique over all sources.
+    const bits = get(dev, '/api/rules').sources.flatMap(x => x.channels.map(c => c.bit));
+    expect(bits).toEqual(bits.map((_, i) => i));
+    dev.useSources([]);
+    expect(get(dev, '/api/state').radios).toEqual([]);
+  });
+
+  test('switching sources: partial, reboots only on a change, keeps the rules', () => {
+    const dev = fullDevice();
+    const post = body => dev.respond('/api/connection', 'POST', { host: '', port: 4992, ...body });
+    expect(post({ sources: { tci: true }, tci: { host: '192.168.1.60', port: 50001 } }).json).toEqual({ ok: true, reboot: true });
+    expect(Object.keys(dev.radios)).toEqual(['flex', 'tci']);
+    expect(post({ sources: { tci: true } }).json.reboot).toBe(false);
+    expect(post({ sources: { tci: 'yes' } }).json.error).toBe('Expected "sources":{"flex":true or false, ...}');
+    expect(post({ tci: { port: 0 } }).json.error).toBe('TCI: Port must be 1-65535');
+    expect(dev.rules).toHaveLength(2);
+    const rule = { minHz: 14000000, maxHz: 14350000, url: 'http://x/1', offUrl: '', rxAnt: '', txAnt: '' };
+    const rules = o => dev.respond('/api/rules', 'POST', { rules: [{ ...rule, ...o }] }).json;
+    const tci = 1 << fw.channels.tci[0].bit;
+    expect(rules({ sliceMask: tci | 1 }).error).toBe('Rule 1: slices or VFOs of different sources');
+    expect(rules({ sliceMask: tci, rxAnt: 'ANT1' }).error).toBe('Rule 1: TCI reports no antenna');
+    expect(rules({ sliceMask: 1 << 18 }).error).toBe('Rule 1: slice or VFO not available');
+    expect(rules({ sliceMask: 1 << fw.channels.serial[0].bit }).ok).toBe(true);  // off: stored, rests
+    const src = ['src/core/RuleValidator.cpp', 'src/web/ConnectionApi.cpp', 'src/web/BridgeApi.cpp', 'src/config/SettingsRequests.cpp', 'src/config/SettingsValidator.cpp', 'src/app/CivBridge.cpp', 'src/app/CatBridge.cpp']
+      .map(f => fs.readFileSync(path.join(root, f), 'utf8')).join('\n');
+    for (const text of ['slices or VFOs of different sources', 'TCI reports no antenna', 'slice or VFO not available', 'Expected \\"sources\\":{\\"flex\\":true or false, ...}',
+      '"TCI: "', 'Port must be 1-65535', 'Unknown source for this bridge', 'not available while the CI-V source is on', 'not available while the serial CAT source is on']) {
+      expect(src, text).toContain(text);
+    }
+  });
+
+  test('a bridge follows any source but the one on its own port', () => {
+    const dev = fullDevice();
+    const civ = source => dev.respond('/api/bridge', 'POST', { enabled: false, source, model: 'generic', address: 0x94, baud: 19200, intervalS: 1 });
+    const cat = source => dev.respond('/api/serial-bridge', 'POST', { enabled: false, source, model: 'ftdx10', baud: 9600, stopBits: 2, intervalS: 1 });
+    expect(civ('tci').status).toBe(200);
+    expect(get(dev, '/api/bridge')).toMatchObject({ source: 'tci', sourceOn: false });
+    expect(civ('civ').json.error).toBe('Unknown source for this bridge');
+    expect(civ('x').json.error).toBe('Unknown source for this bridge');
+    expect(cat('civ').status).toBe(200);
+    expect(cat('serial').json.error).toBe('Unknown source for this bridge');
   });
 
   test('logger settings and rule conditions are checked like the firmware', () => {
@@ -187,7 +251,7 @@ test.describe('responses: mock vs firmware JSON', () => {
     const src = ['src/core/RuleValidator.cpp', 'src/config/SettingsValidator.cpp', 'src/config/SettingsRequests.cpp', 'src/web/ConnectionApi.cpp']
       .map(f => fs.readFileSync(path.join(root, f), 'utf8')).join('\n');
     for (const text of ['invalid role (R, M, R1, R2 or R+)', 'Run/S&P and role need the logger source', 'Logger port must be 1-65535',
-      'logger.stations must be a list of 2 station ids', ' printable characters', 'Source must be \\"flex\\", \\"civ\\", \\"serial\\" or \\"logger\\"']) {
+      'logger.stations must be a list of 2 station ids', ' printable characters']) {
       expect(src, text).toContain(text);
     }
   });
@@ -212,7 +276,6 @@ test.describe('responses: mock vs firmware JSON', () => {
     expect(post({ model: 'k3', baud: 115200 }).json.error).toBe('Elecraft K3 supports up to 38400 baud');
     expect(post({ stopBits: 3 }).json.error).toBe('Stop bits must be 1 or 2');
     expect(post({ pollMs: 10 }).json.error).toBe('Poll interval must be 50-5000 ms');
-    expect(dev.respond('/api/connection', 'POST', { source: 'x' }).json.error).toBe('Source must be "flex", "civ", "serial" or "logger"');
     expect(post({ model: 'ts480', baud: 115200, stopBits: 1, pollMs: 100, autoInfo: true }).status).toBe(200);
     expect(get(dev, '/api/connection').serial).toEqual({ model: 'ts480', baud: 115200, stopBits: 1, pollMs: 100, autoInfo: true, available: true });
   });
@@ -245,15 +308,15 @@ test.describe('responses: mock vs firmware JSON', () => {
   test('field types of the live state match what the page reads', () => {
     const s = get(fullDevice(), '/api/state');
     expect(typeof s.uptimeS).toBe('number');
-    expect(typeof s.radio.ptt).toBe('boolean');
-    expect(typeof s.radio.rxAntennas).toBe('string');
+    expect(typeof s.radios[0].ptt).toBe('boolean');
+    expect(typeof s.radios[0].rxAntennas).toBe('string');
     for (const [source, names] of [['flex', fw.channels.flex], ['civ', fw.channels.civ]]) {
       const dev = makeDevice();
       dev.useSource(source);
       const st = get(dev, '/api/state');
-      expect(st.radio.channelWord).toBe(fw.view[source].channelWord);
-      expect(st.radio.antennaMode).toBe(fw.view[source].antennaMode);
-      for (const sl of st.radio.slices) {
+      expect(st.radios[0].channelWord).toBe(fw.view[source].channelWord);
+      expect(st.radios[0].antennaMode).toBe(fw.view[source].antennaMode);
+      for (const sl of st.radios[0].slices) {
         expect(names.map(c => c.name), source + ' channel name').toContain(sl.name);
         expect(typeof sl.frequencyHz).toBe('number');
         expect(Number.isInteger(sl.activeRule)).toBe(true);
@@ -339,7 +402,8 @@ test.describe('routes, limits and constants', () => {
     expect(rules.maxPlaceholders).toBe(fw.limits.maxPlaceholders);
     expect(rules.maxPlaceholderName).toBe(fw.limits.maxPlaceholderName);
     expect(rules.maxPlaceholderValue).toBe(fw.limits.maxPlaceholderValue);
-    expect(rules.channels).toEqual(fw.channels.flex);
+    expect(rules.sources.map(x => x.key)).toEqual(fw.sources.map(x => x.key));
+    expect(rules.sources[0].channels).toEqual(fw.channels.flex);
     expect(fw.channels.flex).toHaveLength(fw.limits.sliceCount);
     expect(fw.channels.civ.map(c => c.name)).toEqual(['Main', 'Sub']);
     expect(fw.channels.serial.map(c => c.name)).toEqual(['A', 'B']);
@@ -347,9 +411,9 @@ test.describe('routes, limits and constants', () => {
     const civ = makeDevice();
     civ.useSource('civ');
     expect(get(civ, '/api/connection').civ.model).toBe('generic');
-    expect(get(civ, '/api/rules').channels).toEqual(fw.channels.civ.slice(0, 1));
+    expect(rulesSource(civ, 'civ').channels).toEqual(fw.channels.civ.slice(0, 1));
     civ.useSource('civ', 'ic7610');
-    expect(get(civ, '/api/rules').channels).toEqual(fw.channels.civ);
+    expect(rulesSource(civ, 'civ').channels).toEqual(fw.channels.civ);
     expect(rules.bands).toEqual(fw.bands);
   });
 
@@ -396,14 +460,16 @@ test.describe('backup', () => {
     expect(dev.respond('/api/backup', 'POST', { type: fw.backup.type, version: fw.backup.version + 1, rules: [] }).status).toBe(400);
   });
 
-  test('a backup of another source is refused; old backups without source count as Flex', () => {
-    const flexFile = get(fullDevice(), '/api/backup');
+  test('old backups (version 1, one source) restore; rules of a source that is off rest', () => {
+    expect(fw.backup.versions).toEqual([1, 2]);
+    const { tci, ...file } = get(fullDevice(), '/api/backup');
+    expect(tci).toEqual({ host: '', port: 50001 });
     const civ = makeDevice();
     civ.useSource('civ');
-    expect(civ.respond('/api/backup', 'POST', flexFile).status).toBe(400);
-    const { source, ...old } = flexFile;
-    expect(source).toBe('flex');
-    expect(makeDevice().respond('/api/backup', 'POST', old).status).toBe(200);
+    civ.rules = [];
+    expect(civ.respond('/api/backup', 'POST', { ...file, version: 1, source: 'flex' }).status).toBe(200);
+    expect(civ.rules).toHaveLength(2);
+    expect(Object.keys(civ.radios)).toEqual(['civ']);
   });
 });
 
@@ -433,7 +499,9 @@ test.describe('requests: what the UI sends vs what the firmware reads', () => {
     await page.locator('#saveConn').click();
     await expect(page.locator('#connMsg')).toHaveText('Saved');
     const body = dev.lastBody('/api/connection');
-    sameFields(fields(body), fw.request.connection, 'connection request');
+    // "sources" holds one entry per source key (data, not field names).
+    expect(keysOf(body.sources)).toEqual(fw.sources.map(x => x.key).sort());
+    sameFields(fields({ ...body, sources: {} }), fw.request.connection, 'connection request');
     expect(typeof body.port).toBe('number');
     expect(typeof body.civ.rigAddress).toBe('number');
     expect(body.civ.model).toBe('generic');

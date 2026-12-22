@@ -33,10 +33,10 @@ void writeFireHistory(JsonObject out, const FireHistory& history, const RuleEngi
 
 // How the UI labels the channels and antennas of a source: Flex "Slice A" with RX and TX antenna,
 // CI-V "VFO Main" with one antenna, logger "Radio 1-R1" with one antenna number and Run/S&P + role conditions
-// (tagConditions).
+// (tagConditions), TCI "VFO 1-A" without antenna.
 void writeSourceView(JsonObject out, SourceId source);
 
-// Live state shown in the web UI: radio (the active source), band, active rule, last fired URL.
+// Live state shown in the web UI: radios (every source that is on), band, active rule, last fired URL.
 // fireSeq changes with every rule call; the UI then fetches /api/fires.
 class StateJsonBuilder {
  public:
@@ -52,10 +52,12 @@ class StateJsonBuilder {
         saves_(saves) {}
 
   void write(JsonObject out) const;
-  // The logger source's stations (radio.stations in the state); nullptr for other sources.
+  // The logger source's stations (stations of its entry in radios); nullptr while it is off.
   void setLoggerStations(const LoggerStations* stations) { loggerStations_ = stations; }
 
  private:
+  void writeRadio(JsonObject out, SourceId id, const IRadioSource& source) const;
+
   const RadioHub& radios_;
   const RuleEngine& rules_;
   const IFireLog& fireLog_;

@@ -70,6 +70,16 @@ const loggerRadio = () => ({
     { slot: 0, id: 'STN3', ip: '192.168.1.23', app: 'DXLog', ageS: 9, activeRadio: 0, radios: [], refused: true },
   ],
 });
+// TCI (radio/TciRadioSource, core/TciRigState): receiver 1 and 2 with VFO A and B, no antenna. Thetis with split off:
+// VFO B of both receivers is closed.
+const tciRadio = () => ({
+  source: 'TCI', tag: 'TCI', ...fw.view.tci, link: 'connected', rxAntennas: '', txAntennas: '', ptt: false,
+  slices: [
+    { index: 0, name: fw.channels.tci[0].name, tx: true, hasFrequency: true, frequencyHz: 14074000, mode: 'DIGU', rxAnt: '', txAnt: '', band: '20m', activeRule: -1 },
+    { index: 2, name: fw.channels.tci[2].name, tx: false, hasFrequency: true, frequencyHz: 7074000, mode: 'LSB', rxAnt: '', txAnt: '', band: '40m', activeRule: -1 },
+  ],
+});
+const SOURCES = fw.sources.map(s => s.key);
 const RUNS = ['', 'run', 'sp'], ROLES = ['', 'R', 'M', 'R1', 'R2', 'R+'];
 const BAUDS = [4800, 9600, 19200, 38400, 57600, 115200];
 const SCENARIOS = [{ id: 'bands', name: 'Band change (next band every 3 s)' }, { id: 'tune', name: 'Tuning (5 kHz steps every 0.5 s)' }];
@@ -78,7 +88,9 @@ const SCENARIOS = [{ id: 'bands', name: 'Band change (next band every 3 s)' }, {
 function makeDevice(options = {}) {
   const dev = {
     simBuild: !!options.simulation,
-    source: 'flex',
+    // Sources that are on (key -> live state of /api/state "radios"); a source that is off does not exist here.
+    // dev.source / dev.radio are the first one, dev.useSource(key) switches to a single one, dev.useSources([...]) to several.
+    radios: { flex: flexRadio() },
     calls: [],          // every API call: {path, method, body}
     fail: {},           // '/api/x' or 'POST /api/x' -> error text (answers HTTP 400 {ok:false,error})
     sockets: [],
@@ -107,7 +119,6 @@ function makeDevice(options = {}) {
 
     // /api/state
     network: { state: 'connected', ip: '192.168.1.50' },
-    radio: flexRadio(),
     hotSwitch: { enabled: true, holding: false },
 
     // /api/fires
@@ -115,7 +126,8 @@ function makeDevice(options = {}) {
 
     // /api/connection
     connection: {
-      name: 'FlexRadio', host: '192.168.0.118', port: 4992, link: 'connected',
+      host: '192.168.0.118', port: 4992,
+      tci: { host: '', port: 50001 },
       // available: the device has the serial interface of that source (or simulates the rig); tests of the normal
       // firmware without interface set it to false.
       civ: { model: 'generic', rigAddress: 0x94, controllerAddress: 0xE0, baud: 19200, pollMs: 200, available: true },
@@ -125,18 +137,19 @@ function makeDevice(options = {}) {
       serialModels: fw.catModels,
       // Firmware defaults (config/Settings.h LoggerSettings): N1MM port, both slots free (learnt from the first packets).
       logger: { port: 12060, stations: ['', ''] },
-      info: [['Radio', 'FLEX-6600'], ['Firmware', 'v3.5.9'], ['Slices', '2']],
     },
+    // Connection details per source ("info" of /api/connection "sources").
+    info: { flex: [['Radio', 'FLEX-6600'], ['Firmware', 'v3.5.9'], ['Slices', '2']] },
 
     // /api/bridge
     bridge: {
-      enabled: false, model: 'generic', address: 0x94, baud: 19200, intervalS: 1, running: false, reason: 'off', interface: '',
+      enabled: false, source: 'flex', model: 'generic', address: 0x94, baud: 19200, intervalS: 1, running: false, reason: 'off', interface: '',
       hasFrequency: false, frequencyHz: 0, mode: '', framesSent: 0, pollsAnswered: 0, urlCommand: false,
     },
 
     // /api/serial-bridge (defaults: config/Settings.h SerialBridgeSettings)
     serialBridge: {
-      enabled: false, model: 'ftdx10', baud: 9600, stopBits: 2, intervalS: 1, running: false, reason: 'off', interface: '',
+      enabled: false, source: 'flex', model: 'ftdx10', baud: 9600, stopBits: 2, intervalS: 1, running: false, reason: 'off', interface: '',
       hasFrequency: false, frequencyHz: 0, mode: '', messagesSent: 0, pollsAnswered: 0, urlCommand: false,
     },
 
@@ -178,31 +191,37 @@ function makeDevice(options = {}) {
   dev.callsTo = (path, method) => dev.calls.filter(c => c.path === path && (!method || c.method === method));
   dev.lastBody = (path, method = 'POST') => { const c = dev.callsTo(path, method); return c.length ? c[c.length - 1].body : undefined; };
 
-  // Switch the device to a source, as after the reboot that follows switching on the Connect page.
-  // model: rig model key of that source (CI-V or serial CAT; default: keep the configured one).
+  const on = key => key in dev.radios;
+  const makeRadio = key => ({ civ: () => civRadio(dev.connection.civ.model), serial: () => catRadio(dev.connection.serial.model),
+    logger: loggerRadio, tci: tciRadio, flex: flexRadio }[key]());
+  const makeInfo = key => ({
+    civ: () => [['Interface', dev.sim.enabled ? 'simulated Icom rig' : 'none (CI-V hardware not configured yet)'], ['Rig address', '94']],
+    serial: () => [['Interface', dev.sim.enabled ? 'simulated CAT rig' : 'none (serial hardware not configured yet)'], ['Model', catModel(dev.connection.serial.model).name]],
+    logger: () => [['UDP port', dev.connection.logger.port + ' (listening)'], ['Packets received', '42'], ['Other datagrams', '0']],
+    tci: () => [['Status', 'Connected'], ['Host', dev.connection.tci.host || '-'], ['Port', String(dev.connection.tci.port)], ['Device', 'Thetis'], ['Protocol', 'ExpertSDR3 1.8'], ['Receivers', '2']],
+    flex: () => [['Radio', 'FLEX-6600'], ['Firmware', 'v3.5.9'], ['Slices', '2']],
+  }[key]());
+  // The sources that are on, as after the reboot that follows switching on the Connect page. Rules are kept.
+  dev.useSources = keys => {
+    dev.radios = {}; dev.info = {};
+    for (const key of SOURCES.filter(k => keys.includes(k))) { dev.radios[key] = makeRadio(key); dev.info[key] = makeInfo(key); }
+  };
+  // Only this source. model: rig model key of that source (CI-V or serial CAT; default: keep the configured one).
   dev.useSource = (source, model) => {
-    dev.source = source;
     if (model && source === 'civ') dev.connection.civ.model = model;
     if (model && source === 'serial') dev.connection.serial.model = model;
-    dev.radio = source === 'civ' ? civRadio(dev.connection.civ.model) : source === 'serial' ? catRadio(dev.connection.serial.model)
-      : source === 'logger' ? loggerRadio() : flexRadio();
-    dev.connection.name = dev.radio.source;
-    dev.connection.info = source === 'civ'
-      ? [['Interface', dev.sim.enabled ? 'simulated Icom rig' : 'none (CI-V hardware not configured yet)'], ['Rig address', '94']]
-      : source === 'serial'
-        ? [['Interface', dev.sim.enabled ? 'simulated CAT rig' : 'none (serial hardware not configured yet)'], ['Model', catModel(dev.connection.serial.model).name]]
-        : source === 'logger'
-          ? [['UDP port', dev.connection.logger.port + ' (listening)'], ['Packets received', '42'], ['Other datagrams', '0']]
-          : [['Radio', 'FLEX-6600'], ['Firmware', 'v3.5.9'], ['Slices', '2']];
+    dev.useSources([source]);
   };
+  Object.defineProperty(dev, 'source', { get: () => Object.keys(dev.radios)[0] });
+  Object.defineProperty(dev, 'radio', { get: () => Object.values(dev.radios)[0] });
 
   dev.state = () => ({
     uptimeS: dev.uptimeS, lowMemoryRestart: dev.lowMemoryRestart, saveFailed: dev.saveFailed, network: dev.network, hotSwitch: dev.hotSwitch,
     switchFault: dev.switchFault ? { active: true, ...dev.switchFault } : { active: false },
     // Every slice carries run/role (empty outside the logger source); "stations" only with the logger source.
-    radio: (({ stations, ...radio }) => ({
-      ...radio, slices: radio.slices.map(sl => ({ run: '', role: '', ...sl })), ...dev.source === 'logger' ? { stations: stations || [] } : {},
-    }))(dev.radio),
+    radios: Object.entries(dev.radios).map(([key, { stations, ...radio }]) => ({
+      key, holding: false, ...radio, slices: radio.slices.map(sl => ({ run: '', role: '', ...sl })), ...key === 'logger' ? { stations: stations || [] } : {},
+    })),
     beacon: { enabled: dev.beacon.enabled, sent: dev.beaconSent },
     lastFire: { ...dev.makeFire(), busy: false }, fireSeq: dev.fireSeq,
   });
@@ -211,12 +230,13 @@ function makeDevice(options = {}) {
 
   // A fire record as the device reports it.
   dev.makeFire = (o = {}) => ({
-    seq: 1, url: RELAY + '/set1/0/1', manual: false, off: false, rule: 0, slice: 'A', ok: true, code: 200, error: '',
+    seq: 1, url: RELAY + '/set1/0/1', manual: false, off: false, rule: 0, slice: 'A', source: 'flex', ok: true, code: 200, error: '',
     atUptimeS: 970, ms: 35, tries: 1, ...o,
   });
 
-  const channels = () => (dev.source === 'civ' ? civChannels(dev.connection.civ.model) : dev.source === 'serial' ? fw.channels.serial
-    : dev.source === 'logger' ? fw.channels.logger : fw.channels.flex);
+  // Channels a rule may use, also while the source is off (RadioHub::ruleChannelCount).
+  const channelsOf = key => (key === 'civ' && on('civ') ? civChannels(dev.connection.civ.model) : fw.channels[key]);
+  const maskOf = list => list.reduce((m, c) => m | (1 << c.bit), 0);
   const withBand = r => ({ run: '', role: '', ...r, band: bandName(r.minHz) });
   // RuleValidator: role from the DXLog list, Run/S&P and role only on logger channels.
   const tagError = rules => {
@@ -228,6 +248,18 @@ function makeDevice(options = {}) {
     }
     return '';
   };
+  // RuleValidator: known channels of exactly one source, no antenna on TCI rules.
+  const channelError = rules => {
+    const allowed = SOURCES.reduce((m, key) => m | maskOf(channelsOf(key)), 0);
+    for (const [i, r] of rules.entries()) {
+      if (r.sliceMask & ~allowed) return 'Rule ' + (i + 1) + ': slice or VFO not available';
+      if (SOURCES.filter(key => r.sliceMask & maskOf(fw.channels[key])).length > 1) return 'Rule ' + (i + 1) + ': slices or VFOs of different sources';
+      if ((r.sliceMask & maskOf(fw.channels.tci)) && (r.rxAnt || r.txAnt)) return 'Rule ' + (i + 1) + ': TCI reports no antenna';
+    }
+    return '';
+  };
+  // web/BridgeApi readSource: any source but the one on the bridge's own port.
+  const bridgeSource = (body, own) => body.source === undefined || (SOURCES.includes(body.source) && body.source !== own);
   const ok = (rebooting = false) => ({ ok: true, reboot: rebooting });
   const fail = message => ({ __error: message });
 
@@ -237,15 +269,14 @@ function makeDevice(options = {}) {
     'GET /api/state': () => dev.state(),
     'GET /api/fires': () => ({ ...dev.fires }),
     'GET /api/rules': () => ({
-      maxRules: dev.maxRules, maxUrlLength: dev.maxUrlLength, ...dev.limits, frequencyRules: dev.frequencyRules,
-      source: dev.source, ...fw.view[dev.source], channels: channels(),
+      maxRules: dev.maxRules, maxUrlLength: dev.maxUrlLength, ...dev.limits,
+      // dev.frequencyRules = false: the Flex reports bands only.
+      sources: fw.sources.map(({ key, name }) => ({ key, name, enabled: on(key), frequencyRules: key !== 'flex' || dev.frequencyRules, ...fw.view[key], channels: channelsOf(key) })),
       bands: dev.bands, placeholders: dev.placeholders, rules: dev.rules.map(withBand),
     }),
     'POST /api/rules': body => {
       if (!Array.isArray(body.rules)) return fail('Expected "rules":[...]');
-      const allowed = channels().reduce((m, c) => m | (1 << c.bit), 0);
-      const bad = body.rules.findIndex(r => (r.sliceMask & ~allowed) !== 0);
-      if (bad >= 0) return fail('Rule ' + (bad + 1) + ': slice or VFO not available for the active source');
+      if (channelError(body.rules)) return fail(channelError(body.rules));
       if (tagError(body.rules)) return fail(tagError(body.rules));
       dev.rules = body.rules; dev.placeholders = body.placeholders || [];
       return ok();
@@ -254,10 +285,19 @@ function makeDevice(options = {}) {
     // ?models=0: without the rig model tables (the page has them after its first request).
     'GET /api/connection': q => {
       const { civModels, serialModels, ...rest } = dev.connection;
-      return { source: dev.source, ...q.models === '0' ? rest : dev.connection };
+      const sources = fw.sources.map(({ key, name }) => ({ key, name, enabled: on(key), link: on(key) ? dev.radios[key].link : 'off', info: dev.info[key] || [] }));
+      return { sources, ...q.models === '0' ? rest : dev.connection };
     },
     'POST /api/connection': body => {
-      if (body.source !== undefined && !['flex', 'civ', 'serial', 'logger'].includes(body.source)) return fail('Source must be "flex", "civ", "serial" or "logger"');
+      const wanted = Object.fromEntries(SOURCES.map(key => [key, on(key)]));
+      for (const key of SOURCES) {
+        const value = (body.sources || {})[key];
+        if (value !== undefined && typeof value !== 'boolean') return fail('Expected "sources":{"flex":true or false, ...}');
+        if (value !== undefined) wanted[key] = value;
+      }
+      const tci = { ...dev.connection.tci, ...body.tci || {} };
+      tci.host = tci.host.trim();
+      if (!(Number.isInteger(tci.port) && tci.port >= 1 && tci.port <= 65535)) return fail('TCI: Port must be 1-65535');
       const key = (body.civ && body.civ.model) || dev.connection.civ.model;
       const model = fw.civModels.find(m => m.key === key);
       if (!model) return fail('Unknown rig model');
@@ -282,7 +322,7 @@ function makeDevice(options = {}) {
       const badStation = logStations.findIndex(id => id.length > 31 || /[\x00-\x1f\x7f]/.test(id));
       if (badStation >= 0) return fail('Station ' + (badStation + 1) + ': at most 31 printable characters');
       // A rig without sub receiver: rules on Sub would be left without a channel (RestApi::postConnection).
-      if (body.source === 'civ' && dev.source === 'civ' && !model.mainSub) {
+      if (wanted.civ && !model.mainSub) {
         const sub = 1 << fw.channels.civ[1].bit, onSub = dev.rules.filter(r => r.sliceMask & sub).length;
         if (onSub) return fail(onSub + (onSub === 1 ? ' rule uses' : ' rules use') + ' Sub, which the ' + model.name + ' does not have. Remove Sub from the rules first.');
       }
@@ -290,29 +330,29 @@ function makeDevice(options = {}) {
       if (body.civ) dev.connection.civ = { ...dev.connection.civ, ...body.civ, model: key };
       dev.connection.serial = serial;
       dev.connection.logger = { port: logPort, stations: logStations };
-      if (body.source === undefined || body.source === dev.source) {
-        if (dev.source === 'civ') dev.radio = civRadio(key);
-        if (dev.source === 'serial') dev.radio = catRadio(serial.model);
+      dev.connection.tci = tci;
+      if (SOURCES.every(k => wanted[k] === on(k))) {
+        for (const k of ['civ', 'serial']) if (on(k)) dev.radios[k] = makeRadio(k);
         return ok();
       }
-      dev.rules = [];
-      dev.useSource(body.source);
+      dev.useSources(SOURCES.filter(k => wanted[k]));
       return ok(true);
     },
-    'GET /api/bridge': () => ({ ...dev.bridge }),
+    'GET /api/bridge': () => ({ ...dev.bridge, sourceOn: on(dev.bridge.source) }),
     'POST /api/bridge': body => {
       if (typeof body.enabled !== 'boolean') return fail('Expected "enabled": true or false');
       if (!(body.address >= 1 && body.address <= 0xEF)) return fail('CI-V address must be 01-EF (hex)');
       if (!(body.intervalS >= 1 && body.intervalS <= 60)) return fail('Repeat interval must be 1-60 s');
       const model = body.model === undefined ? dev.bridge.model : body.model;
       if (!fw.civModels.some(m => m.key === model)) return fail('Unknown rig model');
+      if (!bridgeSource(body, 'civ')) return fail('Unknown source for this bridge');
       // Firmware (web/BridgeApi.cpp): switching the bridge on or off saves and reboots (engine created at boot only).
       const reboot = body.enabled !== dev.bridge.enabled;
-      Object.assign(dev.bridge, { enabled: body.enabled, model, address: body.address, baud: body.baud, intervalS: body.intervalS });
-      dev.bridge.reason = !body.enabled ? 'off' : dev.source === 'civ' ? 'not available while CI-V is the source' : dev.bridge.reason;
+      Object.assign(dev.bridge, { enabled: body.enabled, source: body.source || dev.bridge.source, model, address: body.address, baud: body.baud, intervalS: body.intervalS });
+      dev.bridge.reason = !body.enabled ? 'off' : on('civ') ? 'not available while the CI-V source is on' : dev.bridge.reason;
       return ok(reboot);
     },
-    'GET /api/serial-bridge': () => ({ ...dev.serialBridge }),
+    'GET /api/serial-bridge': () => ({ ...dev.serialBridge, sourceOn: on(dev.serialBridge.source) }),
     'POST /api/serial-bridge': body => {
       if (typeof body.enabled !== 'boolean') return fail('Expected "enabled": true or false');
       const model = fw.catModels.find(m => m.key === (body.model === undefined ? dev.serialBridge.model : body.model));
@@ -321,9 +361,10 @@ function makeDevice(options = {}) {
       if (body.baud > model.maxBaud) return fail(model.name + ' supports up to ' + model.maxBaud + ' baud');
       if (body.stopBits !== 1 && body.stopBits !== 2) return fail('Stop bits must be 1 or 2');
       if (!(body.intervalS >= 1 && body.intervalS <= 60)) return fail('Repeat interval must be 1-60 s');
+      if (!bridgeSource(body, 'serial')) return fail('Unknown source for this bridge');
       const reboot = body.enabled !== dev.serialBridge.enabled;
-      Object.assign(dev.serialBridge, { enabled: body.enabled, model: model.key, baud: body.baud, stopBits: body.stopBits, intervalS: body.intervalS });
-      dev.serialBridge.reason = !body.enabled ? 'off' : dev.source === 'serial' ? 'not available while serial CAT is the source' : dev.serialBridge.reason;
+      Object.assign(dev.serialBridge, { enabled: body.enabled, source: body.source || dev.serialBridge.source, model: model.key, baud: body.baud, stopBits: body.stopBits, intervalS: body.intervalS });
+      dev.serialBridge.reason = !body.enabled ? 'off' : on('serial') ? 'not available while the serial CAT source is on' : dev.serialBridge.reason;
       return ok(reboot);
     },
     // URL command for both bridges, as core/BridgeCommand.cpp parses it (no login on the device).
@@ -423,8 +464,8 @@ function makeDevice(options = {}) {
     'POST /api/reboot': () => ok(true),
     'POST /api/factory-reset': body => (body.confirm === fw.factoryResetWord ? ok(true) : fail('Confirmation missing')),
     'GET /api/backup': () => ({
-      type: fw.backup.type, version: fw.backup.version, firmware: dev.settings.version, source: dev.source,
-      flex: { host: dev.connection.host, port: dev.connection.port },
+      type: fw.backup.type, version: fw.backup.version, firmware: dev.settings.version,
+      flex: { host: dev.connection.host, port: dev.connection.port }, tci: { ...dev.connection.tci },
       options: { hotSwitchProtect: dev.settings.hotSwitchProtect },
       placeholders: dev.placeholders, rules: dev.rules.map(withBand),
     }),
@@ -465,12 +506,13 @@ function makeDevice(options = {}) {
       return { ok: true, received: u.received };
     },
     'POST /api/backup': body => {
-      if (body.type !== fw.backup.type || body.version !== fw.backup.version) return fail('Not a Bumblebxx backup (version ' + fw.backup.version + ')');
-      if ((body.source || 'flex') !== dev.source) return fail('The backup is for source ' + (body.source || 'flex') + ': choose that source on the Connect page first');
+      if (body.type !== fw.backup.type || !fw.backup.versions.includes(body.version)) return fail(fw.backup.error);
       if (!Array.isArray(body.rules)) return fail('Expected "rules":[...]');
+      if (channelError(body.rules)) return fail(channelError(body.rules));
       if (tagError(body.rules)) return fail(tagError(body.rules));
       dev.rules = body.rules; dev.placeholders = body.placeholders || [];
       if (body.flex) { dev.connection.host = body.flex.host; dev.connection.port = body.flex.port; }
+      if (body.tci) dev.connection.tci = { ...dev.connection.tci, ...body.tci };
       if (body.options && typeof body.options.hotSwitchProtect === 'boolean') dev.settings.hotSwitchProtect = dev.hotSwitch.enabled = body.options.hotSwitchProtect;
       return ok();
     },
@@ -483,17 +525,15 @@ function makeDevice(options = {}) {
       dev.sim.enabled = body.enabled;
       if (!body.enabled || body.scenario !== undefined) dev.sim.scenario = body.enabled ? body.scenario : '';
       // Simulation::setEnabled swaps both ports: sources and bridges get the simulated rigs/PAs (or the hardware back).
-      const iface = dev.connection.info.find(e => e[0] === 'Interface');
-      if (iface && dev.source === 'civ') iface[1] = body.enabled ? 'simulated Icom rig' : 'none (CI-V hardware not configured yet)';
-      if (iface && dev.source === 'serial') iface[1] = body.enabled ? 'simulated CAT rig' : 'none (serial hardware not configured yet)';
+      for (const key of ['civ', 'serial']) if (on(key)) dev.info[key] = makeInfo(key);
       const port = (bridge, blockedBy, blockedText, pa, none) => {
         bridge.interface = body.enabled ? pa : '';
         if (!bridge.enabled) return;
-        bridge.reason = dev.source === blockedBy ? blockedText : body.enabled ? '' : none;
+        bridge.reason = on(blockedBy) ? blockedText : body.enabled ? '' : none;
         bridge.running = bridge.reason === '';
       };
-      port(dev.bridge, 'civ', 'not available while CI-V is the source', 'simulated PA', 'no CI-V interface (hardware not configured yet)');
-      port(dev.serialBridge, 'serial', 'not available while serial CAT is the source', 'simulated PA (serial)', 'no serial interface (hardware not configured yet)');
+      port(dev.bridge, 'civ', 'not available while the CI-V source is on', 'simulated PA', 'no CI-V interface (hardware not configured yet)');
+      port(dev.serialBridge, 'serial', 'not available while the serial CAT source is on', 'simulated PA (serial)', 'no serial interface (hardware not configured yet)');
       return ok();
     };
     // Planned low-memory restart (core/HeapGuard forced critical): the device restarts a few seconds later.

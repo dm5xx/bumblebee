@@ -17,7 +17,7 @@ bool isValidStationRole(const std::string& role);
 // two ranges of the same channel overlap, whatever their antennas, unless their Run/S&P or role conditions exclude
 // each other (Rule::excludes). Run/S&P and role are allowed on logger channels only. placeholders must be valid.
 // A rule using any of bandOnlyChannels (sources that only report the band, e.g. BCD) must match
-// a band of the band plan exactly. Rules may only use allowedChannels (those of the active source).
+// a band of the band plan exactly. Rules may only use allowedChannels and only channels of one source each.
 bool validateRules(const RuleList& rules, std::string& error, ChannelMask bandOnlyChannels = 0,
                    const PlaceholderList& placeholders = PlaceholderList(),
                    ChannelMask allowedChannels = kAllChannelsMask);

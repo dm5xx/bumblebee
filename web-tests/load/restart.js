@@ -15,7 +15,7 @@ const path = require('path');
 const net = require('net');
 
 const { DeviceClient } = require('./device-client');
-const { parseArgs, localAddressFor, sleep, log, waitFor, switchSource, restoreDevice, readDevice } = require('./common');
+const { parseArgs, localAddressFor, sleep, log, waitFor, isOnly, onlySource, radioOf, sourceNames, switchSources, restoreDevice, readDevice } = require('./common');
 const { FakeFlex } = require('./fake-flex');
 const { Sink } = require('./sink');
 const { persisted, diff } = require('./snapshot');
@@ -103,7 +103,7 @@ async function main() {
     fs.writeFileSync(path.join(outDir, `before-${name}.json`), JSON.stringify(data, null, 2));
   }
   const hasSim = (await client.request('GET', '/api/sim')).status === 200;
-  log(`firmware ${before.settings.version}${hasSim ? ' (simulation build)' : ''}, source ${before.connection.source}`);
+  log(`firmware ${before.settings.version}${hasSim ? ' (simulation build)' : ''}, sources ${sourceNames(before.connection)}`);
 
   // The fake FlexRadio reports slice A on every (re)connect, like a real radio after the subscription.
   let seenConnections = 0;
@@ -115,7 +115,7 @@ async function main() {
   }, 100);
   const tune = hz => { sliceHz = hz; flex.slice(0, { hz }); };
   const arrivals = from => sink.paths.slice(from);
-  const sourceUp = () => waitFor('the FlexRadio link', async () => (await client.get('/api/state')).radio.link === 'connected', 60000);
+  const sourceUp = () => waitFor('the FlexRadio link', async () => (radioOf(await client.get('/api/state'), 'flex') || {}).link === 'connected', 60000);
   const comparePersisted = async (label, reference) => {
     const now = persisted(await readDevice(client));
     const changes = diff(reference, now);
@@ -128,10 +128,10 @@ async function main() {
 
     // ---- Setup ----
     restoreNeeded = true;
-    if (before.connection.source !== 'flex') await switchSource(client, 'flex', before.connection);
+    if (!isOnly(before.connection, 'flex')) await switchSources(client, onlySource(before.connection, 'flex'), before.connection);
     await client.post('/api/options', { hotSwitchProtect: false });
     await client.post('/api/rules', testRules(`http://${hostIp}:${sinkPort}`));
-    await client.post('/api/connection', { source: 'flex', host: hostIp, port: flexPort, civ: before.connection.civ });
+    await client.post('/api/connection', { host: hostIp, port: flexPort, civ: before.connection.civ });
     await waitFor('the device to connect to the fake FlexRadio (firewall? see README)', async () => flex.connected, 30000);
     await sourceUp();
     await waitFor('rule 20m to fire ON', async () => sink.paths.includes('/ok/r20/on'), 15000);
@@ -154,7 +154,7 @@ async function main() {
       await sourceUp();
       await sleep(SETTLE_MS);
       const state = await client.get('/api/state');
-      const slice = state.radio.slices.find(s => s.index === 0);
+      const slice = radioOf(state, 'flex').slices.find(s => s.index === 0);
       checks.add('rule 20m active again', slice && slice.activeRule === 0, `activeRule ${slice && slice.activeRule}`);
       const refired = arrivals(mark).filter(p => p === '/ok/r20/on').length;
       checks.add('rule 20m did not fire again', refired === 0, `${refired} ON calls after the restart`);

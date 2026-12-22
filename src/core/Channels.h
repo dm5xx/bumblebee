@@ -8,13 +8,13 @@
 
 namespace bumblebxx {
 
-// Radio sources. One of them is active at a time (chosen on the Connect page). Each owns a fixed
+// Radio sources. Any number of them runs in parallel, each switched on or off on the Connect page. Each owns a fixed
 // block of rule channels: a channel is one thing that reports a frequency (a Flex slice, the
 // main or sub receiver of a CI-V rig, the band lines of a BCD interface). Rules address channels
 // with a bit mask that is stored in rules.json, so a block must never move: add new sources at
 // the end of both lists.
-enum class SourceId : uint8_t { Flex, Civ, Cat, Logger };
-constexpr size_t kSourceCount = 4;
+enum class SourceId : uint8_t { Flex, Civ, Cat, Logger, Tci };
+constexpr size_t kSourceCount = 5;
 
 inline constexpr const char* kCivChannelNames[] = {"Main", "Sub"};
 // Serial CAT: VFO A / VFO B (Main / Sub band on TS-990S and FTDX101, read with FA/FB as well).
@@ -23,6 +23,10 @@ inline constexpr const char* kCatChannelNames[] = {"A", "B"};
 inline constexpr size_t kLoggerStations = 2;
 inline constexpr size_t kLoggerChannelsPerStation = 3;
 inline constexpr const char* kLoggerChannelNames[] = {"1-R1", "1-R2", "1-TX", "2-R1", "2-R2", "2-TX"};
+// TCI (ExpertSDR3, Thetis, AetherSDR): receiver 1 and 2, each VFO A and B.
+inline constexpr size_t kTciReceivers = 2;
+inline constexpr size_t kTciVfos = 2;
+inline constexpr const char* kTciChannelNames[] = {"1-A", "1-B", "2-A", "2-B"};
 
 struct ChannelBlock {
   uint8_t first;
@@ -39,12 +43,15 @@ inline constexpr ChannelBlock kChannelBlocks[kSourceCount] = {
     {kSliceCount + 2, 2, "CAT", kCatChannelNames},  // SourceId::Cat, VFO A and B
     {kSliceCount + 4, kLoggerStations * kLoggerChannelsPerStation, "LOG",
      kLoggerChannelNames},  // SourceId::Logger, stations 1-2 x R1, R2, TX
+    {kSliceCount + 4 + kLoggerStations * kLoggerChannelsPerStation, kTciReceivers * kTciVfos, "TCI",
+     kTciChannelNames},  // SourceId::Tci, receivers 1-2 x VFO A, B
 };
 
 // Sum of all blocks; checked below.
-constexpr size_t kChannelCount = kSliceCount + 4 + kLoggerStations * kLoggerChannelsPerStation;
+constexpr size_t kChannelCount =
+    kSliceCount + 4 + kLoggerStations * kLoggerChannelsPerStation + kTciReceivers * kTciVfos;
 
-using ChannelMask = uint16_t;
+using ChannelMask = uint32_t;
 
 constexpr ChannelMask channelBit(size_t channel) { return static_cast<ChannelMask>(1u << channel); }
 constexpr ChannelMask kAllChannelsMask = static_cast<ChannelMask>((1u << kChannelCount) - 1);
@@ -80,14 +87,27 @@ inline std::string sliceName(const ChannelBlock& block, size_t i, char letter) {
   return letter != 0 && block.channelNames == nullptr ? std::string(1, letter) : channelName(block.first + i);
 }
 
-// "flex" / "civ" / "serial" / "logger": the source as stored in settings.json and used by the REST API.
+// "flex" / "civ" / "serial" / "logger" / "tci": the source as stored in settings.json and used by the REST API.
 inline const char* sourceKey(SourceId source) {
   switch (source) {
     case SourceId::Civ: return "civ";
     case SourceId::Cat: return "serial";
     case SourceId::Logger: return "logger";
+    case SourceId::Tci: return "tci";
     case SourceId::Flex:
     default: return "flex";
+  }
+}
+
+// What the UI calls the source.
+inline const char* sourceName(SourceId source) {
+  switch (source) {
+    case SourceId::Civ: return "Icom CI-V";
+    case SourceId::Cat: return "Serial CAT";
+    case SourceId::Logger: return "Contest logger";
+    case SourceId::Tci: return "TCI";
+    case SourceId::Flex:
+    default: return "FlexRadio";
   }
 }
 
@@ -98,6 +118,7 @@ inline bool parseSourceKey(const char* text, SourceId& out) {
   else if (key == "civ") out = SourceId::Civ;
   else if (key == "serial") out = SourceId::Cat;
   else if (key == "logger") out = SourceId::Logger;
+  else if (key == "tci") out = SourceId::Tci;
   else return false;
   return true;
 }

@@ -73,9 +73,9 @@ test.describe('simulation firmware', () => {
     await openTab(page, 'settings');
     await page.locator('#simEn').check();
     await expect(page.locator('#simMsg')).toHaveText('Simulation on');
-    expect(dev.serialBridge).toMatchObject({ running: false, reason: 'not available while serial CAT is the source' });
+    expect(dev.serialBridge).toMatchObject({ running: false, reason: 'not available while the serial CAT source is on' });
     await openTab(page, 'connect');
-    await expect(page.locator('#conn')).toContainText('simulated CAT rig');
+    await expect(page.locator('#src-serial .inf')).toContainText('simulated CAT rig');
   });
 
   test('shows device errors', async ({ app, dev }) => {

@@ -46,6 +46,20 @@ bool readFlexRequest(JsonVariantConst request, FlexSettings& out, String& error)
   return true;
 }
 
+bool readTciRequest(JsonVariantConst request, const TciSettings& current, TciSettings& out, String& error) {
+  String host = request["host"] | current.host.c_str();
+  host.trim();
+  const long port = request["port"] | static_cast<long>(current.port);
+  if (!validateFlexEndpoint(host, port, error)) {
+    error = "TCI: " + error;
+    return false;
+  }
+
+  out.host = host;
+  out.port = static_cast<uint16_t>(port);
+  return true;
+}
+
 bool readCivRequest(JsonVariantConst request, const CivSettings& current, CivSettings& out, String& error) {
   const long rigAddress = request["rigAddress"] | static_cast<long>(current.rigAddress);
   const long controllerAddress = request["controllerAddress"] | static_cast<long>(current.controllerAddress);

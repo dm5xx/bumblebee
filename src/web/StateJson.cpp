@@ -66,10 +66,12 @@ void writeBandPlan(JsonArray out) {
 
 void writeSourceView(JsonObject out, SourceId source) {
   // CI-V and serial CAT rigs: VFOs with one antenna (stored as rxAnt = txAnt); Flex: slices with RX and TX antenna.
+  // TCI has no antenna command.
   const bool rig = source == SourceId::Civ || source == SourceId::Cat;
   const bool logger = source == SourceId::Logger;
-  out["channelWord"] = logger ? "Radio" : rig ? "VFO" : "Slice";
-  out["antennaMode"] = rig || logger ? "single" : "rxtx";
+  const bool tci = source == SourceId::Tci;
+  out["channelWord"] = logger ? "Radio" : rig || tci ? "VFO" : "Slice";
+  out["antennaMode"] = tci ? "none" : rig || logger ? "single" : "rxtx";
   out["tagConditions"] = logger;
 }
 
@@ -125,36 +127,19 @@ void writeLoggerStations(JsonArray out, const LoggerStations& stations, uint32_t
   }
 }
 
-void StateJsonBuilder::write(JsonObject out) const {
-  out["uptimeS"] = uptimeSeconds();
-  // The page shows once that the device restarted by itself because its memory ran low.
-  out["lowMemoryRestart"] = health_.lowMemoryRestart();
-  // Settings or rules could not be written to flash: the page warns that they are lost at the next restart.
-  out["saveFailed"] = saves_.saveFailed();
-
-  JsonObject net = out["network"].to<JsonObject>();
-  net["state"] = networkStateName(network_.state());
-  net["ip"] = network_.ipAddress();
-
-  const IRadioSource& source = radios_.active();
+void StateJsonBuilder::writeRadio(JsonObject radio, SourceId id, const IRadioSource& source) const {
   const RadioState& state = source.state();
-  JsonObject radio = out["radio"].to<JsonObject>();
+  radio["key"] = sourceKey(id);
   radio["source"] = source.name();
   radio["tag"] = source.tag();
-  writeSourceView(radio, radios_.activeId());
+  writeSourceView(radio, id);
   radio["link"] = radioLinkName(state.link);
   radio["rxAntennas"] = state.rxAntennaList.c_str();
   radio["txAntennas"] = state.txAntennaList.c_str();
   radio["ptt"] = state.transmitting;
-  JsonObject hotSwitch = out["hotSwitch"].to<JsonObject>();
-  hotSwitch["enabled"] = rules_.hotSwitchProtect();
-  hotSwitch["holding"] = rules_.holding();
-  // UDP beacon: the header indicator flashes when "sent" grows.
-  JsonObject beacon = out["beacon"].to<JsonObject>();
-  beacon["enabled"] = beacon_.beaconEnabled();
-  beacon["sent"] = beacon_.beaconSent();
+  radio["holding"] = rules_.holding(id);
   JsonArray slices = radio["slices"].to<JsonArray>();
-  const ChannelBlock& channels = channelsOf(radios_.activeId());
+  const ChannelBlock& channels = channelsOf(id);
   for (size_t i = 0; i < channels.count && i < kStateChannels; ++i) {
     const SliceState& slice = state.slices[i];
     if (!slice.open) continue;
@@ -175,8 +160,32 @@ void StateJsonBuilder::write(JsonObject out) const {
     item["activeRule"] = rules_.activeRule(channels.first + i);
   }
 
-  if (loggerStations_ != nullptr) writeLoggerStations(radio["stations"].to<JsonArray>(), *loggerStations_, millis());
+  if (id == SourceId::Logger && loggerStations_ != nullptr) writeLoggerStations(radio["stations"].to<JsonArray>(), *loggerStations_, millis());
+}
 
+void StateJsonBuilder::write(JsonObject out) const {
+  out["uptimeS"] = uptimeSeconds();
+  // The page shows once that the device restarted by itself because its memory ran low.
+  out["lowMemoryRestart"] = health_.lowMemoryRestart();
+  // Settings or rules could not be written to flash: the page warns that they are lost at the next restart.
+  out["saveFailed"] = saves_.saveFailed();
+
+  JsonObject net = out["network"].to<JsonObject>();
+  net["state"] = networkStateName(network_.state());
+  net["ip"] = network_.ipAddress();
+
+  JsonArray radios = out["radios"].to<JsonArray>();
+  for (size_t i = 0; i < kSourceCount; ++i) {
+    const SourceId id = static_cast<SourceId>(i);
+    if (const IRadioSource* source = radios_.source(id)) writeRadio(radios.add<JsonObject>(), id, *source);
+  }
+  JsonObject hotSwitch = out["hotSwitch"].to<JsonObject>();
+  hotSwitch["enabled"] = rules_.hotSwitchProtect();
+  hotSwitch["holding"] = rules_.holding();
+  // UDP beacon: the header indicator flashes when "sent" grows.
+  JsonObject beacon = out["beacon"].to<JsonObject>();
+  beacon["enabled"] = beacon_.beaconEnabled();
+  beacon["sent"] = beacon_.beaconSent();
   JsonObject last = out["lastFire"].to<JsonObject>();
   writeFireResult(last, fireLog_.lastResult());
   last["busy"] = fireLog_.busy();
@@ -195,6 +204,8 @@ void writeFireResult(JsonObject out, const FireResult& fire) {
   out["off"] = fire.origin.off;
   out["rule"] = fire.origin.rule;
   out["slice"] = fire.origin.channel >= 0 ? channelName(static_cast<size_t>(fire.origin.channel)) : "";
+  // Channel names repeat between sources (Flex slice A, CAT VFO A).
+  out["source"] = fire.origin.channel >= 0 ? sourceKey(sourceOfChannel(static_cast<size_t>(fire.origin.channel))) : "";
   out["ok"] = fire.ok();
   out["code"] = fire.httpCode;
   out["error"] = fire.error;

@@ -35,6 +35,8 @@
 #include "core/RuleEngine.h"
 #include "core/RuleValidator.h"
 #include "core/SwitchSequencer.h"
+#include "core/TciProtocol.h"
+#include "core/TciRigState.h"
 #include "radio/FlexProtocol.h"
 #include "sim/VirtualCatRig.h"
 
@@ -237,8 +239,10 @@ void test_channels() {
   TEST_ASSERT_EQUAL_HEX16(0x0030, channelMaskOf(SourceId::Civ));
   TEST_ASSERT_EQUAL_HEX16(0x00C0, channelMaskOf(SourceId::Cat));
   TEST_ASSERT_EQUAL_HEX16(0x3F00, channelMaskOf(SourceId::Logger));
-  TEST_ASSERT_EQUAL_HEX16(kAllChannelsMask, channelMaskOf(SourceId::Flex) | channelMaskOf(SourceId::Civ) |
-                                                channelMaskOf(SourceId::Cat) | channelMaskOf(SourceId::Logger));
+  TEST_ASSERT_EQUAL_HEX32(0x3C000, channelMaskOf(SourceId::Tci));
+  TEST_ASSERT_EQUAL_HEX32(kAllChannelsMask, channelMaskOf(SourceId::Flex) | channelMaskOf(SourceId::Civ) |
+                                                channelMaskOf(SourceId::Cat) | channelMaskOf(SourceId::Logger) |
+                                                channelMaskOf(SourceId::Tci));
   TEST_ASSERT_TRUE(sourceOfChannel(8) == SourceId::Logger);
   TEST_ASSERT_TRUE(sourceOfChannel(13) == SourceId::Logger);
   TEST_ASSERT_EQUAL_STRING("1-R1", channelName(8).c_str());
@@ -2317,6 +2321,270 @@ void test_rules_with_run_and_role_conditions() {
   TEST_ASSERT_EQUAL(1, engine.activeRule(r1));
 }
 
+// --- TCI and parallel sources ---
+
+void tciFeed(TciRigState& rig, std::string_view text, uint32_t nowMs) {
+  tci::Command command;
+  while (tci::nextCommand(text, command)) rig.apply(command, nowMs);
+}
+
+RadioState tciState(const TciRigState& rig) {
+  RadioState state;
+  state.link = RadioLink::Connected;
+  rig.write(state);
+  return state;
+}
+
+// What app/RadioRuleBridge does with a new state.
+void feedEngine(RuleEngine& engine, SourceId source, const RadioState& state, uint32_t nowMs) {
+  engine.setTransmitting(source, state.transmitting);
+  const ChannelBlock& block = channelsOf(source);
+  for (size_t i = 0; i < block.count; ++i) {
+    const SliceState& slice = state.slices[i];
+    if (!slice.open) engine.onChannelLost(block.first + i);
+    else if (slice.hasFrequency) engine.onFrequency(block.first + i, slice.frequencyHz, nowMs);
+  }
+}
+
+// Greeting of Thetis (mi0bot, Hermes Lite 2), shortened: RX2 is off.
+constexpr const char* kThetisGreeting =
+    "protocol:ExpertSDR3,2.0;device:HERMESLITE;receive_only:false;trx_count:2;channels_count:2;"
+    "vfo_limits:0,61440000;modulations_list:AM,SAM,DSB,LSB,USB,NFM,FM,DIGL,DIGU,CWL,CWU;dds:0,14100000;"
+    "if:0,0,-26000;vfo:0,0,14074000;vfo:0,1,7074000;vfo:1,0,7074000;vfo:1,1,7074000;tx_frequency:14074000;"
+    "tx_frequency_ex:14074000,b20m,false,false;modulation:0,DIGU;modulation:1,LSB;rx_enable:0,true;"
+    "rx_enable:1,false;split_enable:0,false;split_enable:1,false;trx:0,false;trx:1,false;ready;";
+
+void test_tci_protocol() {
+  std::string_view text = " VFO:0,1,7100000;;ready;TRX:0,True,tci;vfo:0,0,-5;vfo:0,0,10489550000;vfo:0,,7;half:1";
+  tci::Command c;
+  uint32_t hz = 0;
+  size_t index = 9;
+  bool on = false;
+  TEST_ASSERT_TRUE(tci::nextCommand(text, c));
+  TEST_ASSERT_TRUE(c.is("vfo"));
+  TEST_ASSERT_EQUAL(3, c.argCount);
+  TEST_ASSERT_TRUE(c.index(1, 2, index));
+  TEST_ASSERT_EQUAL(1, index);
+  TEST_ASSERT_FALSE(c.index(1, 1, index));
+  TEST_ASSERT_TRUE(c.frequency(2, hz));
+  TEST_ASSERT_EQUAL_UINT32(7100000, hz);
+  TEST_ASSERT_TRUE(tci::nextCommand(text, c));
+  TEST_ASSERT_TRUE(c.is("ready"));
+  TEST_ASSERT_EQUAL(0, c.argCount);
+  TEST_ASSERT_FALSE(c.flag(0, on));
+  TEST_ASSERT_TRUE(tci::nextCommand(text, c));
+  TEST_ASSERT_TRUE(c.flag(1, on) && on);
+  TEST_ASSERT_TRUE(tci::nextCommand(text, c));
+  TEST_ASSERT_FALSE(c.frequency(2, hz));  // negative
+  TEST_ASSERT_TRUE(tci::nextCommand(text, c));
+  TEST_ASSERT_FALSE(c.frequency(2, hz));  // 10 GHz does not fit
+  TEST_ASSERT_TRUE(tci::nextCommand(text, c));
+  TEST_ASSERT_FALSE(c.index(1, 2, index));  // empty argument
+  TEST_ASSERT_FALSE(tci::nextCommand(text, c));  // no ';'
+}
+
+void test_tci_state_thetis() {
+  TciRigState rig;
+  tciFeed(rig, kThetisGreeting, 0);
+  TEST_ASSERT_TRUE(rig.ready());
+  TEST_ASSERT_EQUAL_STRING("HERMESLITE", rig.device());
+  rig.tick(5000);
+  RadioState s = tciState(rig);
+  TEST_ASSERT_TRUE(s.slices[0].open && s.slices[0].tx);
+  TEST_ASSERT_EQUAL_UINT32(14074000, s.slices[0].frequencyHz);
+  TEST_ASSERT_EQUAL_STRING("DIGU", s.slices[0].mode.c_str());
+  TEST_ASSERT_FALSE(s.slices[1].open);  // VFO B unused
+  TEST_ASSERT_FALSE(s.slices[2].open);  // RX2 off
+  // The greeting left out only the state of the B channels: only reads are sent, never a value.
+  TEST_ASSERT_EQUAL_STRING("rx_channel_enable:0,1;rx_channel_enable:1,1;", rig.readRequests().c_str());
+
+  // Split: transmits on VFO B.
+  tciFeed(rig, "split_enable:0,true;tx_frequency:7074000;", 6000);
+  s = tciState(rig);
+  TEST_ASSERT_TRUE(s.slices[1].open && s.slices[1].tx && !s.slices[0].tx);
+  TEST_ASSERT_EQUAL_UINT32(7074000, txSliceValue(s).hz);
+}
+
+void test_tci_state_expertsdr3() {
+  TciRigState rig;
+  tciFeed(rig, "VFO_LIMITS:10000,160000000;TRX_COUNT:2;CHANNELS_COUNT:2;DEVICE:SunSDR2PRO;PROTOCOL:ExpertSDR3,2.1;", 0);
+  tciFeed(rig, "vfo:0,0,14025000;vfo:0,1,14030000;vfo:1,0,21025000;vfo:1,1,21030000;modulation:0,cw;modulation:1,cw;", 0);
+  tciFeed(rig, "rx_enable:0,true;rx_enable:1,true;rx_channel_enable:0,1,true;rx_channel_enable:1,1,false;ready;", 0);
+  RadioState s = tciState(rig);
+  TEST_ASSERT_TRUE(s.slices[0].open && s.slices[1].open && s.slices[2].open && !s.slices[3].open);
+  TEST_ASSERT_EQUAL_STRING("CW", s.slices[2].mode.c_str());
+  TEST_ASSERT_TRUE(s.slices[0].tx);
+  // Keyed on the second receiver: it stays the transmitting one, exactly one channel carries TX.
+  tciFeed(rig, "trx:1,true;", 100);
+  s = tciState(rig);
+  TEST_ASSERT_TRUE(s.transmitting && s.slices[2].tx && !s.slices[0].tx && !s.slices[1].tx);
+  tciFeed(rig, "trx:1,false;", 200);
+  s = tciState(rig);
+  TEST_ASSERT_TRUE(!s.transmitting && s.slices[2].tx);
+  // Receiver 2 switched off: closed after the delay.
+  tciFeed(rig, "rx_enable:1,false;", 1000);
+  TEST_ASSERT_FALSE(rig.tick(1900));
+  TEST_ASSERT_TRUE(rig.tick(2000));
+  TEST_ASSERT_FALSE(tciState(rig).slices[2].open);
+}
+
+void test_tci_state_incomplete_greeting() {
+  TciRigState rig;
+  tciFeed(rig, "trx_count:1;ready;", 0);
+  TEST_ASSERT_EQUAL_STRING(
+      "vfo:0,0;vfo:0,1;modulation:0;split_enable:0;rx_channel_enable:0,1;rx_enable:0;trx:0;", rig.readRequests().c_str());
+  TEST_ASSERT_FALSE(tciState(rig).slices[0].hasFrequency);
+  TEST_ASSERT_FALSE(txSliceValue(tciState(rig)).hasFrequency);
+  // An old server without rx_enable: receiver 2 opens after the delay.
+  rig.reset();
+  tciFeed(rig, "trx_count:2;vfo:1,0,7000000;ready;", 0);
+  rig.tick(500);
+  TEST_ASSERT_FALSE(tciState(rig).slices[2].open);
+  rig.tick(1000);
+  TEST_ASSERT_TRUE(tciState(rig).slices[2].open);
+}
+
+// Thetis disables its receivers while it transmits: no rule may fire again after an over.
+void test_tci_over_does_not_refire() {
+  RecordingTrigger trigger;
+  RuleEngine engine(trigger, 500);
+  Rule rule;
+  rule.minHz = 14000000;
+  rule.maxHz = 14350000;
+  rule.url = "http://x/20";
+  rule.channelMask = channelMaskOf(SourceId::Tci);
+  engine.setRules({rule}, 0);
+  TciRigState rig;
+  tciFeed(rig, kThetisGreeting, 0);
+  tciFeed(rig, "vfo:1,0,14200000;rx_enable:1,true;", 0);
+  feedEngine(engine, SourceId::Tci, tciState(rig), 0);
+  engine.tick(600);
+  const size_t fired = trigger.fired.size();
+  TEST_ASSERT_TRUE(fired >= 1);
+  tciFeed(rig, "rx_enable:0,false;rx_enable:1,false;trx:0,true;", 1000);
+  for (uint32_t t = 1000; t < 20000; t += 100) {
+    rig.tick(t);
+    feedEngine(engine, SourceId::Tci, tciState(rig), t);
+    engine.tick(t);
+  }
+  TEST_ASSERT_TRUE(tciState(rig).slices[2].open);
+  tciFeed(rig, "trx:0,false;rx_enable:0,true;rx_enable:1,true;", 20000);
+  for (uint32_t t = 20000; t < 25000; t += 100) {
+    rig.tick(t);
+    feedEngine(engine, SourceId::Tci, tciState(rig), t);
+    engine.tick(t);
+  }
+  TEST_ASSERT_EQUAL(fired, trigger.fired.size());
+}
+
+// User decision 2026-12-22: every source switches only its own rules, one call after the other; the last one wins.
+void test_parallel_sources_switch_separately() {
+  RecordingTrigger trigger;
+  RuleEngine engine(trigger, 500);
+  const auto make = [](uint32_t from, uint32_t to, const char* url, const char* off, SourceId source) {
+    Rule r;
+    r.minHz = from;
+    r.maxHz = to;
+    r.url = url;
+    r.offUrl = off;
+    r.channelMask = channelMaskOf(source);
+    return r;
+  };
+  const RuleList rules = {make(7000000, 7200000, "http://f/40/on", "http://f/40/off", SourceId::Flex),
+                          make(14000000, 14350000, "http://f/20/on", "http://f/20/off", SourceId::Flex),
+                          make(14000000, 14350000, "http://l/20/on", "http://l/20/off", SourceId::Logger)};
+  std::string error;
+  TEST_ASSERT_TRUE_MESSAGE(validateRules(rules, error, 0, {}, kAllChannelsMask), error.c_str());
+  engine.setRules(rules, 0);
+  const size_t flex = channelsOf(SourceId::Flex).first, logger = channelsOf(SourceId::Logger).first;
+
+  SwitchSequencer sequencer;
+  std::vector<std::string> calls;
+  size_t done = 0;
+  const auto run = [&]() {
+    for (; done < trigger.jobs.size(); ++done) {
+      for (SwitchSequencer::Step step = sequencer.begin(trigger.jobs[done]); step.valid; step = sequencer.finished(true)) {
+        calls.push_back(step.url);
+      }
+    }
+  };
+  engine.onFrequency(flex, 7050000, 0);
+  engine.tick(500);
+  engine.onFrequency(logger, 14050000, 1000);
+  engine.tick(1500);
+  run();
+  TEST_ASSERT_EQUAL(2, calls.size());  // no OFF of the Flex rule
+  TEST_ASSERT_EQUAL_STRING("http://f/40/on", calls[0].c_str());
+  TEST_ASSERT_EQUAL_STRING("http://l/20/on", calls[1].c_str());
+  // The Flex follows to 20 m: its own OFF, then its own ON as the last call.
+  engine.onFrequency(flex, 14050000, 2000);
+  engine.tick(2500);
+  run();
+  TEST_ASSERT_EQUAL(4, calls.size());
+  TEST_ASSERT_EQUAL_STRING("http://f/40/off", calls[2].c_str());
+  TEST_ASSERT_EQUAL_STRING("http://f/20/on", calls[3].c_str());
+
+  // PTT of one source holds back only its own rules.
+  engine.setTransmitting(SourceId::Flex, true);
+  engine.onFrequency(flex, 7050000, 3000);
+  engine.tick(3500);
+  TEST_ASSERT_TRUE(engine.holding(SourceId::Flex));
+  TEST_ASSERT_FALSE(engine.holding(SourceId::Logger));
+  engine.onSourceLost(SourceId::Logger);
+  engine.onFrequency(logger, 14050000, 4000);
+  engine.tick(4500);
+  run();
+  // The same rule fires again: only its ON, switching its own device off first would just toggle it.
+  TEST_ASSERT_EQUAL(5, calls.size());
+  TEST_ASSERT_EQUAL_STRING("http://l/20/on", calls[4].c_str());
+}
+
+void test_validator_rule_belongs_to_one_source() {
+  Rule rule;
+  rule.minHz = 14000000;
+  rule.maxHz = 14350000;
+  rule.url = "http://x/on";
+  std::string error;
+  rule.channelMask = channelBit(0) | channelBit(channelsOf(SourceId::Tci).first);
+  TEST_ASSERT_FALSE(validateRules({rule}, error));
+  rule.channelMask = channelMaskOf(SourceId::Tci);
+  TEST_ASSERT_TRUE(validateRules({rule}, error));
+  rule.rxAntenna = "ANT1";
+  TEST_ASSERT_FALSE(validateRules({rule}, error));
+  // Stored rules address channels by bit: these positions must never move.
+  TEST_ASSERT_EQUAL_UINT32(0x0000F, channelMaskOf(SourceId::Flex));
+  TEST_ASSERT_EQUAL_UINT32(0x00030, channelMaskOf(SourceId::Civ));
+  TEST_ASSERT_EQUAL_UINT32(0x000C0, channelMaskOf(SourceId::Cat));
+  TEST_ASSERT_EQUAL_UINT32(0x03F00, channelMaskOf(SourceId::Logger));
+  TEST_ASSERT_EQUAL_UINT32(0x3C000, channelMaskOf(SourceId::Tci));
+}
+
+// The bridge gets its value straight from the source, without any rule.
+void test_tci_to_civ_bridge_value() {
+  TciRigState rig;
+  tciFeed(rig, kThetisGreeting, 0);
+  tciFeed(rig, "modulation:0,CWL;", 0);
+  const RigValue value = txSliceValue(tciState(rig));
+  TEST_ASSERT_TRUE(value.hasFrequency);
+  uint8_t code = 0xFF;
+  TEST_ASSERT_TRUE(civ::modeCode(value.mode, code));
+  TEST_ASSERT_EQUAL_HEX8(0x07, code);
+
+  CivRigEmulator emulator;
+  emulator.setAddress(0x94);
+  emulator.setFrequency(value.hz);
+  uint8_t out[32];
+  const size_t length = emulator.announce(out, sizeof(out));
+  const uint8_t expected[] = {0xFE, 0xFE, 0x00, 0x94, 0x00, 0x00, 0x40, 0x07, 0x14, 0x00, 0xFD};
+  TEST_ASSERT_TRUE(length >= sizeof(expected));
+  TEST_ASSERT_EQUAL_HEX8_ARRAY(expected, out, sizeof(expected));
+  char cat = 0;
+  for (const char* mode : {"USB", "LSB", "CW", "CWU", "CWL", "NFM", "DIGU", "DIGL"}) {
+    TEST_ASSERT_TRUE_MESSAGE(civ::modeCode(mode, code), mode);
+    TEST_ASSERT_TRUE_MESSAGE(cat::modeCode(catModel(CatModelId::Ftdx10).modes, mode, cat), mode);
+  }
+}
+
 int main(int, char**) {
   UNITY_BEGIN();
   RUN_TEST(test_band_plan);
@@ -2402,5 +2670,13 @@ int main(int, char**) {
   RUN_TEST(test_logger_stations_learn_and_channels);
   RUN_TEST(test_logger_stations_without_name_and_radio_numbers);
   RUN_TEST(test_rules_with_run_and_role_conditions);
+  RUN_TEST(test_tci_protocol);
+  RUN_TEST(test_tci_state_thetis);
+  RUN_TEST(test_tci_state_expertsdr3);
+  RUN_TEST(test_tci_state_incomplete_greeting);
+  RUN_TEST(test_tci_over_does_not_refire);
+  RUN_TEST(test_parallel_sources_switch_separately);
+  RUN_TEST(test_validator_rule_belongs_to_one_source);
+  RUN_TEST(test_tci_to_civ_bridge_value);
   return UNITY_END();
 }

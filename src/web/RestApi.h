@@ -21,10 +21,11 @@ struct RestApiDependencies {
   Settings& settings;
   ISaveScheduler& saver;
   RuleEngine& ruleEngine;
-  // Channels of the active source for the rules.
+  // Channels of the sources for the rules.
   const RadioHub& radios;
-  // FlexRadio address from a restored backup, applied without reboot.
-  INetworkEndpoint& radioEndpoint;
+  // FlexRadio and TCI address from a restored backup, applied without reboot.
+  INetworkEndpoint& flexEndpoint;
+  INetworkEndpoint& tciEndpoint;
   IUrlTrigger& urlTrigger;
   const IFireLog& fireLog;
   const INetworkStatus& network;
