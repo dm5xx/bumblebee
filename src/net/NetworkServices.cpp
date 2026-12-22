@@ -41,10 +41,12 @@ void NetworkServices::onConnected() {
   }
 
   if (!mdnsStarted_) {
-    // Mongoose keeps the pointer; settings_ lives for the whole runtime.
-    mdnsStarted_ = mg_mdns_listen(&manager_, nullptr, const_cast<char*>(settings_.hostname.c_str())) != nullptr;
+    // Mongoose keeps the pointer, and saving a new hostname reallocates the one in the settings: use a copy. The
+    // new name is announced after the reboot that follows.
+    mdnsName_ = settings_.hostname.c_str();
+    mdnsStarted_ = mg_mdns_listen(&manager_, nullptr, &mdnsName_[0]) != nullptr;
     if (mdnsStarted_) {
-      BB_LOG("mDNS: http://%s.local/", settings_.hostname.c_str());
+      BB_LOG("mDNS: http://%s.local/", mdnsName_.c_str());
     } else {
       BB_LOG("mDNS start failed");
     }

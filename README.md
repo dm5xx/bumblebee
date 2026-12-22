@@ -52,8 +52,9 @@ addresses and frequencies in them are **example values**.
 | `14.000` | `14.350` | A | `[relay]/set1/0/1` | `[relay]/set1/0/0` |
 
 When slice A stays inside 14.000-14.350 MHz, Bumblebxx calls `http://192.168.0.104:59/set1/0/1`. When you later
-move into another rule, it first calls the OFF URL of this rule, then the ON URL of the new rule. If the OFF call
-fails, the ON call is not made.
+move into another rule, it first calls the OFF URL of this rule, then the ON URL of the new rule. A call that fails
+is repeated once after a second. If the OFF call fails again, the ON call is not made. The Status page then shows a
+red **Switching failed** box with the rule and the reason, until the next switch works.
 
 **Example 2: different antenna for receive and transmit.** A FlexRadio rule can also require an RX antenna and a TX
 antenna (for example "RX ANT2"). The rule only switches when slice, frequency and antennas all match. "Any" matches
@@ -63,7 +64,7 @@ every antenna.
 of the band plan (160 m, 80 m, 60 m, 40 m, 30 m, 20 m, 17 m, 15 m, 12 m, 10 m, 6 m). You only fill in the URLs.
 
 **Example 4: never switch while transmitting.** With **Hotswitch protect** on, a rule that would switch while PTT is
-pressed is dropped, so your relays never switch under power.
+pressed is held back and called as soon as you stop transmitting, so your relays never switch under power.
 
 **Example 5: tell an amplifier the frequency.** The **CI-V bridge** and **Serial bridge** send the transmit frequency
 out the way an Icom, Yaesu, Kenwood or Elecraft radio would, for example to an OM Power OM4000A amplifier. See
@@ -166,9 +167,10 @@ Open the **Rules** tab.
 
 Good to know:
 
-- Ranges of rules that share a slice must not overlap. The page shows a hint in the row if something is wrong.
+- Ranges of rules that share a slice must not overlap, unless the rules name different antennas (for example 20 m
+  with ANT1 and 20 m with ANT2). The page shows a hint in the row if something is wrong.
 - The **ON** and **OFF** buttons at the end of a row call that URL once, so you can test your relay right away.
-- **Save ruleset** downloads all rules and placeholders as a file, **Load ruleset...** loads such a file into the editor
+- **Export file** downloads all rules and placeholders as a file, **Import file...** loads such a file into the editor
   (then click **Save rules**).
 - Up to 32 rules.
 
@@ -196,7 +198,7 @@ away.
 | **Network** | Hostname, DHCP on/off, fixed IP address, subnet mask, gateway, DNS. **Save & reboot**. |
 | **Hotswitch protect** | Never switch while transmitting (see Example 4). |
 | **UDP beacon** | Send the status as JSON over UDP. Off by default. Default address `255.255.255.255`, port `14555`. |
-| **Web login** | User name and new password. |
+| **Web login** | User name and new password. Letters, digits and signs only (no umlauts), no `:` in the user name. |
 | **Backup** | **Download backup** saves rules, placeholders, the radio address and hotswitch protect into a file. **Restore backup...** loads it again. Network settings and login are not in the backup. |
 | **Firmware update** | Install a new firmware file (see Step 1). |
 | **System** | **Reboot**, or **Factory reset** (deletes settings and rules). |

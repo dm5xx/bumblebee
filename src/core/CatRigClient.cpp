@@ -83,13 +83,10 @@ void CatRigClient::reset(uint32_t nowMs) {
   transmitting_ = false;
   dirty_ = true;
   parser_ = cat::MessageParser{};
-  for (size_t i = 0; i < kQueryCount; ++i) {
-    supported_[i] = wanted(static_cast<Query>(i));
-    misses_[i] = 0;
-  }
-  pending_ = false;
-  nextQuery_ = FreqA;
-  lastPollMs_ = nowMs - pollInterval();
+  // The query that carries the transmit state: IF on Kenwood/Elecraft, TX on Yaesu (the TS-990S has none).
+  const int transmitQuery = wanted(Info) ? Info : wanted(TxState) ? TxState : PollCycle<kQueryCount>::kNoPriority;
+  poll_.reset(nowMs, pollInterval(), [this](size_t query) { return wanted(static_cast<Query>(query)); },
+              transmitQuery);
   heard_ = false;
   vfo_[0] = vfo_[1] = Vfo();
   rxVfo_ = txVfo_ = 0;
@@ -119,34 +116,10 @@ bool CatRigClient::loop(uint32_t nowMs) {
   if (heard_ && nowMs - lastHeardMs_ > kSilenceTimeoutMs) reset(nowMs);
 
   const uint32_t interval = pollInterval();
-  if (pending_ && nowMs - lastPollMs_ >= interval) {
-    pending_ = false;
-    // Count misses only while the rig answers at all; a silent rig is a lost link instead.
-    if (heard_ && ++misses_[pendingQuery_] >= kMaxMisses) markUnsupported(pendingQuery_);
-  }
-  if (!pending_ && nowMs - lastPollMs_ >= interval) {
-    for (size_t tries = 0; tries < kQueryCount; ++tries) {
-      const Query query = nextQuery_;
-      nextQuery_ = static_cast<Query>((nextQuery_ + 1) % kQueryCount);
-      if (supported_[query]) {
-        sendQuery(query, nowMs);
-        break;
-      }
-    }
-  }
+  if (poll_.timedOut(nowMs, interval, heard_)) poll_.drop(poll_.pendingQuery());
+  const int query = poll_.next(nowMs, interval);
+  if (query >= 0) send(queryText(static_cast<Query>(query)));
   return dirty_ && refresh();
-}
-
-void CatRigClient::sendQuery(Query query, uint32_t nowMs) {
-  send(queryText(query));
-  pending_ = true;
-  pendingQuery_ = query;
-  lastPollMs_ = nowMs;
-}
-
-void CatRigClient::markUnsupported(Query query) {
-  supported_[query] = false;
-  misses_[query] = 0;
 }
 
 void CatRigClient::handle(std::string_view message, uint32_t nowMs) {
@@ -159,19 +132,15 @@ void CatRigClient::handle(std::string_view message, uint32_t nowMs) {
     if (config_.autoInfo) send(model_->dialect == CatDialect::Ts990 ? "AI2;" : "AI1;");
   }
   // The answer starts with the query without its ';' ("FA;" -> "FA...", "AN0;" -> "AN0...").
-  const std::string_view query = queryText(pendingQuery_);
-  const bool answersPending = pending_ && startsWith(message, query.substr(0, query.size() - 1));
+  const std::string_view query = queryText(static_cast<Query>(poll_.pendingQuery()));
+  const bool answersPending = poll_.pending() && startsWith(message, query.substr(0, query.size() - 1));
   if (isError(message)) {
-    if (pending_) {
-      pending_ = false;
-      markUnsupported(pendingQuery_);
-    }
+    // One refusal proves nothing: "?" also means "not now" and E/O are transmission errors. Only a query refused
+    // kMaxMisses times in a row is given up.
+    if (poll_.refused()) poll_.drop(poll_.pendingQuery());
     return;
   }
-  if (answersPending) {
-    pending_ = false;
-    misses_[pendingQuery_] = 0;
-  }
+  if (answersPending) poll_.answered();
   if (decode(message)) dirty_ = true;
 }
 

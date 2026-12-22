@@ -27,6 +27,14 @@ SwitchSequencer::Step SwitchSequencer::finished(bool ok) {
   return Step();
 }
 
+void SwitchSequencer::renumber(const std::vector<int>& newIndex) {
+  const auto move = [&newIndex](int& rule) {
+    rule = rule >= 0 && static_cast<size_t>(rule) < newIndex.size() ? newIndex[static_cast<size_t>(rule)] : -1;
+  };
+  for (OnState& state : on_) move(state.job.rule);
+  move(job_.rule);
+}
+
 SwitchSequencer::Step SwitchSequencer::onStep() {
   phase_ = Phase::On;
   // The ON call may fail half way, so the rule counts as on and gets its OFF next time.

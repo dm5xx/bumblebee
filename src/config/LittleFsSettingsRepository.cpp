@@ -3,6 +3,8 @@
 #include <ArduinoJson.h>
 
 #include "config/JsonFile.h"
+#include "config/SettingsValidator.h"
+#include "util/Log.h"
 
 namespace bumblebxx {
 
@@ -121,6 +123,8 @@ bool LittleFsSettingsRepository::load(Settings& settings) {
   const Settings defaults;
   Reader reader{doc};
   visitSettings(reader, settings, defaults);
+  const unsigned reset = sanitizeSettings(settings);
+  if (reset > 0) BB_LOG("Stored settings: %u groups out of range, defaults used for them", reset);
   return true;
 }
 

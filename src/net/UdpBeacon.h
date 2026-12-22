@@ -32,6 +32,7 @@ class UdpBeacon : public IBeaconStatus {
  private:
   static constexpr uint32_t kRetryMs = 5000;
   static constexpr uint32_t kSendRetryMs = 1000;
+  static constexpr uint32_t kCheckIntervalMs = 100;
   static constexpr size_t kMaxPacket = 768;
 
   BeaconFields fields() const;
@@ -52,6 +53,8 @@ class UdpBeacon : public IBeaconStatus {
   std::string target_;
   uint32_t nextOpenMs_ = 0;
   uint32_t nextSendMs_ = 0;  // after a failed send
+  uint32_t lastCheckMs_ = 0;
+  bool checked_ = false;
   uint32_t sent_ = 0;
 };
 

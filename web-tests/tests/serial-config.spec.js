@@ -234,6 +234,24 @@ test.describe('commands', () => {
     await expect(page.locator('#authMsg')).toHaveText('cannot reboot');
   });
 
+  test('a second command waits for the reply to the first', async ({ page }) => {
+    await open(page);
+    await connect(page);
+    await page.evaluate(() => { window.__serial.noReply = true; });
+    await page.locator('#saveFlex').click();
+    await page.locator('#saveAuth').click();
+    await expect.poll(async () => (await sent(page)).filter(c => c.cmd === 'setFlex').length).toBe(1);
+    expect((await sent(page)).filter(c => c.cmd === 'setAuth')).toHaveLength(0);
+    // The reply to the first command belongs to it alone; the second one is sent only then.
+    await page.evaluate(() => {
+      window.__serial.noReply = false;
+      window.__serial.emit(JSON.stringify({ type: 'error', message: 'bad host' }) + '\n');
+    });
+    await expect(page.locator('#flexMsg')).toHaveText('bad host');
+    await expect(page.locator('#authMsg')).toHaveText('Login saved.');
+    expect((await sent(page)).filter(c => c.cmd === 'setAuth')).toHaveLength(1);
+  });
+
   test('a missing reply times out after 4 seconds', async ({ page }) => {
     await open(page, { clock: true });
     await connect(page);

@@ -51,11 +51,14 @@ struct Rule {
     return contains(hz) && (rxAntenna.empty() || rxAntenna == rx) && (txAntenna.empty() || txAntenna == tx) &&
            matchesTags(tags);
   }
-  // No channel state can match both rules: Run against S&P, or two different roles.
+  // No channel state can match both rules: Run against S&P, two different roles, or two different RX (or TX)
+  // antennas. "Any antenna" excludes nothing.
   bool excludes(const Rule& other) const {
     const bool runs = run != RunCondition::Any && other.run != RunCondition::Any && run != other.run;
     const bool roles = !role.empty() && !other.role.empty() && role != other.role;
-    return runs || roles;
+    const bool rx = !rxAntenna.empty() && !other.rxAntenna.empty() && rxAntenna != other.rxAntenna;
+    const bool tx = !txAntenna.empty() && !other.txAntenna.empty() && txAntenna != other.txAntenna;
+    return runs || roles || rx || tx;
   }
   bool sameTarget(const Rule& other) const {
     return minHz == other.minHz && maxHz == other.maxHz && rxAntenna == other.rxAntenna &&

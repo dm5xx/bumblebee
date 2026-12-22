@@ -100,7 +100,8 @@ bool validateRules(const RuleList& rules, std::string& error, ChannelMask bandOn
     }
   }
 
-  // Ranges may overlap only for rules that share no channel or whose Run/S&P or role conditions exclude each other.
+  // Ranges may overlap only for rules that share no channel or whose antennas, Run/S&P or role conditions exclude
+  // each other.
   std::vector<size_t> order(rules.size());
   for (size_t i = 0; i < order.size(); ++i) order[i] = i;
   std::sort(order.begin(), order.end(), [&rules](size_t a, size_t b) { return rules[a].minHz < rules[b].minHz; });
@@ -112,7 +113,7 @@ bool validateRules(const RuleList& rules, std::string& error, ChannelMask bandOn
       if ((previous.channelMask & current.channelMask) == 0 || previous.excludes(current)) continue;
       error = "Rule " + std::to_string(order[i] + 1) + " (" + formatMHz(previous.minHz) + " - " +
               formatMHz(previous.maxHz) + ") overlaps rule " + std::to_string(order[j] + 1) + " (" +
-              formatMHz(current.minHz) + " - " + formatMHz(current.maxHz) + ") for the same slice";
+              formatMHz(current.minHz) + " - " + formatMHz(current.maxHz) + ") for the same slice and antenna";
       return false;
     }
   }

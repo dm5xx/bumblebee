@@ -1,6 +1,7 @@
 #pragma once
 
 #include <string>
+#include <vector>
 
 #include "core/IUrlTrigger.h"
 
@@ -26,11 +27,14 @@ class SwitchSequencer {
   // Rule switched on for the source, -1 if none; assumeOn() sets it without a call (after a restart).
   int onRule(SourceId source) const { return on(source).valid ? on(source).job.rule : -1; }
   void assumeOn(const SwitchJob& job) { on(job.source) = OnState{true, job}; }
+  // The rule list changed: newIndex[old] is the rule's index now, -1 if it is gone. A rule that is on keeps its
+  // URLs, so its OFF URL is still called even when the rule was removed.
+  void renumber(const std::vector<int>& newIndex);
 
   // The job ended without its ON call because OFF failed.
   bool onSkipped() const { return skipped_; }
   const SwitchJob& job() const { return job_; }
-  // The rule whose OFF URL failed (when onSkipped()).
+  // The rule whose OFF URL failed (when onSkipped()); -1 if it was removed since.
   int offRule() const { return on(job_.source).job.rule; }
 
  private:

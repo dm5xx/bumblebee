@@ -106,5 +106,18 @@ test.describe('live connection', () => {
       await page.clock.fastForward(5100);
       await expect(page.locator('#live')).not.toHaveText('live');
     });
+
+    test('a silent socket is left at once: the page polls and reconnects', async ({ app }) => {
+      const { page, dev } = app;
+      await expect(page.locator('#live')).toHaveText('live');
+      const polls = dev.callsTo('/api/state').length;
+      await page.clock.fastForward(5100);
+      await expect(page.locator('#live')).toHaveText(/^(reconnecting|polling)$/);
+      await page.clock.fastForward(1100);
+      await expect(page.locator('#live')).toHaveText('polling');
+      expect(dev.callsTo('/api/state').length).toBeGreaterThan(polls);
+      await page.clock.fastForward(4000);
+      await expect(page.locator('#live')).toHaveText('live');
+    });
   });
 });

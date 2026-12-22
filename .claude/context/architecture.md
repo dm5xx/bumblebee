@@ -16,6 +16,18 @@ RadioRuleBridge(source): slice i -> channel block.first+i
 RuleEngine (debounce 500 ms, per channel) -> IUrlTrigger::switchTo(SwitchJob{.., source})  core/
 HttpUrlTrigger + SwitchSequencer: OFF url of the rule that is on, then ON url              net/ + core/
   -> FireHistory (RAM, last results per URL), IFireLog
+```
+Switching model (review 2026-12-22, user decisions): the engine keeps per source the rule it asked for last
+(`SourceTracking::on`) and stays silent only while that rule is on already (`alreadyOn`); a second channel entering
+it does not fire, coming back to it from another rule fires. Two slices on different bands: the slice that moved
+last wins, also when that calls the OFF of the band the other slice is still on. A failed call of a switch job is
+repeated ONCE after 1 s (`HttpUrlTrigger::kRetryDelayMs`, `FireResult::attempts`); if it fails again the step counts
+as failed (ON skipped after a failed OFF) and `IFireLog::switchFault()` stays set until the next switch job succeeds
+(state `switchFault`, red card in the UI). Queued calls wait while Ethernet is down instead of failing. After
+`setRules` the engine maps the rules that are on to their new index (`movedTo`: same target + shared channel) and
+passes the table to the trigger (`IUrlTrigger::renumberRules` -> `SwitchSequencer::renumber`, queued jobs too), so
+a saved rule list does not re-fire or lose its OFF.
+```
 CivBridge (app/, thin: blocked reason + RadioHub value) -> core/CivBridgeEngine (port, CivRigEmulator, RigOverride,
   BridgeSchedule, counters; native tests) -> ICivPort: transceive 00/01 on change
   and every intervalS, answers 03/04 polls to its address. Blocked while CI-V is the source (one CI-V port).
@@ -77,7 +89,12 @@ IP_SOF_BROADCAST=0, so no SO_BROADCAST is needed. Sockets: +1 (about 15 of 16 at
   have only channel Main (`IRadioSource::channelCount` -> `RadioHub::ruleChannelCount`). POST /api/connection refuses
   a model without Sub while rules use Sub; the UI reloads the rules after a model change.
 - CI-V: `CivRigClient` polls 03, 04, [07 D2, 25 01, 26 01 if mainSub], [12 if antennas], 1C 00 round robin (pollMs) and takes transceive frames; a
-  query answered NG or missed 3x while the rig answers others is dropped until the link is lost (3 s silence).
+  query answered NG or missed 3x IN A ROW while the rig answers others is dropped until the link is lost (3 s
+  silence); one answer resets the count. `core/PollCycle.h` is that round-robin skeleton, shared with CatRigClient
+  ("?" / E / O replies count like NG). The query that carries the transmit state has priority (user decision
+  2026-12-22): it takes every second slot (CI-V 1C 00; CAT `IF;` on Kenwood/Elecraft, `TX;` on Yaesu), so PTT is
+  seen within 2 x pollMs (400 ms at the default 200 ms, below the 500 ms debounce of the rule engine) and the other
+  values come about half as often.
   It rebuilds its `RadioState` only after a frame, timeout or reset (`dirty_`), so idle `loop()` passes stay cheap.
   TX is always Main (split on Main/Sub rigs not handled; 1C 03 unused). Model facts: ~/knowledge/proto/civ.md.
 - CI-V hardware: none yet (`civHardware = nullptr` in main.cpp, link stays disconnected). Planned UART with
@@ -138,8 +155,18 @@ IP_SOF_BROADCAST=0, so no SO_BROADCAST is needed. Sockets: +1 (about 15 of 16 at
 UI side: `HttpServer` (port 80, Basic auth on every route except `onPublic` ones = only GET /api/bridge/set, checked
 by contract test; serves gzipped UI on `/`) + `RestApi` (state, rules, fires, backup, device settings),
 `ConnectionApi` (/api/connection), `BridgeApi` (/api/bridge, /api/serial-bridge, /api/bridge/set); all register through
-`web/JsonRoutes` (POST body limit 20 KB + JSON parse) +
-`LiveStatePublisher` (WebSocket `/ws`, pushes `StateJsonBuilder` JSON on change, check every 200 ms).
+`web/JsonRoutes` (POST body limit `kMaxJsonBody` 15 KB + JSON parse) +
+`LiveStatePublisher` (WebSocket `/ws`, pushes `StateJsonBuilder` JSON on change, check every 200 ms; compares an
+FNV-1a hash of the message, keeps no copy).
+Request guards in HttpServer, before any handler: head + body over `kMaxRequestBytes` (Mongoose `MG_MAX_RECV_SIZE`
+16 KB - 512) -> 413 at `MG_EV_HTTP_HDRS` and close (Mongoose would otherwise drop the connection without an answer;
+`kMaxJsonBody` and `FirmwareUpload::kMaxChunk` must stay below it, contract test); authenticated POST without
+Content-Type `application/json` or `application/octet-stream` -> 415 (CSRF: a foreign page can only send form types
+with the browser's stored Basic login). Every client of the API must send a JSON content type, also with `{}`.
+Request bodies for network, login, Flex, CI-V, serial CAT and logger settings are read and validated once in
+`config/SettingsRequests` (REST, USB serial and /api/connection share it). `GET /api/connection?models=0` leaves
+out the rig model tables (the page asks for them once); `civ.available` / `serial.available` = the serial interface
+of that source exists (or the sim build provides a virtual rig), the page does not offer a source without it.
 Connection hygiene (`core/ConnectionPolicy`, applied in HttpServer on MG_EV_POLL, last traffic time in
 `mg_connection::data`): HTTP idle 30 s -> closed; any connection whose peer takes no data for 15 s -> closed
 (dead browsers would otherwise hold the 8 connection slots / 3 live slots until reboot). The UI reconnects.
@@ -188,17 +215,26 @@ set with the network settings in the web UI / USB page, saved value wins, reboot
 pollMs, autoInfo}, serialBridge {enabled, model, baud, stopBits, intervalS}, logger {port, station1, station2}, hotSwitchProtect; one field list
 `visitSettings()` in LittleFsSettingsRepository drives load and save: a new field = one line, keys never renamed) and
 `/rules.json` (rules + placeholders, format in `config/RuleJson.cpp`). Validation: `SettingsValidator`,
-`RuleValidator`, `Placeholder`. `readJsonFile` refuses files > 32 KB (`kMaxJsonFileSize`), rules.json with
+`RuleValidator`, `Placeholder`. Login: user without ':' (Basic auth splits there), user and password printable
+ASCII only. On load `sanitizeSettings` puts groups with out-of-range values back to their defaults and a bad static
+network to DHCP (a damaged or hand-edited file must not lock the device out); stored logins are kept as they are.
+`writeJsonFile` compares the bytes written with `measureJson` (full flash = failed save); `ISaveStatus::saveFailed`
+-> state `saveFailed` -> warning card in the UI until a save works again. `readJsonFile` refuses files > 32 KB (`kMaxJsonFileSize`), rules.json with
 more than kMaxRules entries is ignored before parsing the rules. Factory reset deletes them (`PersistenceService`). Default login admin/bumblebxx.
 
 ## Domain rules worth knowing
 
 - Rule = frequency range + channel mask (bit 0 = Flex slice A, bit 4 = CI-V Main, bit 8 = logger 1-R1) + optional rx/tx
   antenna + optional run/role (logger) + ON url + OFF url.
-  Ranges of rules sharing a channel must not overlap, unless their run/role conditions exclude each other. Max sizes: see `constexpr k*` in code-index.md.
+  Ranges of rules sharing a channel must not overlap, unless `Rule::excludes`: run/role conditions that exclude each
+  other, or two different named RX (or two different named TX) antennas (20 m + ANT1 and 20 m + ANT2, user decision
+  2026-12-22); "Any" antenna excludes nothing. Max sizes: see `constexpr k*` in code-index.md.
 - URLs may contain `[name]` placeholders (case-insensitive), expanded by `RuleEngine::expandUrl` and mirrored in the UI.
-- Hotswitch protect: while a source transmits, a rule that settles on its channels becomes active without firing
-  (and is not fired later).
+- Hotswitch protect: while a source transmits, a rule that settles on its channels becomes active without firing;
+  it is held (`SourceTracking::heldChannel`, state `hotSwitch.holding`) and fired when the transmission ends or the
+  protection is switched off (user decision 2026-12-22; before: dropped).
+- Uptime in seconds comes from `util/Uptime.h` (`esp_timer_get_time`), not `millis()/1000`, which wraps after 49.7
+  days and would break fire ages and the low-memory memo.
 - `IRadioSource::providesExactFrequency() == false` (e.g. BCD sources) -> rules on its channels are band + URL only.
   Flex, CI-V, Serial CAT and Contest logger exist; BCD (older Yaesu) is open.
 - Band plan: `core/BandPlan.cpp`.
@@ -207,12 +243,13 @@ more than kMaxRules entries is ignored before parsing the rules. Factory reset d
 
 `tools/build_web.py` runs before every PlatformIO build: minifies `web/index.html`, gzips it into the generated
 `src/web/IndexHtml.h` (never edit or read that file). Its JS minifier only strips indentation and whole-line comments.
-Ruleset (user term) = rules + placeholders. Rules card: "Save ruleset" downloads the editor state (only without
+Ruleset (user term) = rules + placeholders. Rules card: "Export file" downloads the editor state (only without
 errors, unsaved edits included) as `bumblebxx-ruleset-<source>-<date>.json` = `{format:"bumblebxx-ruleset", version:1,
-source, savedAt, placeholders, rules}` (rule fields as POST /api/rules); "Load ruleset" fills the editor only (Save
+source, savedAt, placeholders, rules}` (rule fields as POST /api/rules); "Import file..." fills the editor only (Save
 rules applies it); a ruleset of another source keeps frequencies/URLs, clears channels and antennas. Pure UI, no endpoint.
 UI talks to the firmware via the endpoints in `src/web/{RestApi,ConnectionApi,BridgeApi}.cpp` and the `/ws` socket; the page falls back to polling
-`/api/state` when the socket is down. Tests: see workflows.md.
+`/api/state` when the socket is down; a socket silent for 5 s is left at once (handlers removed, polling starts,
+new socket after 5 s) because a browser can take minutes to report a dead connection closed. Tests: see workflows.md.
 
 ## Hardware (WT32-ETH01)
 

@@ -44,6 +44,9 @@ const restApi = ['RestApi', 'ConnectionApi', 'BridgeApi', 'BeaconApi', 'JsonRout
 const ruleJson = read('src/config/RuleJson.cpp');
 const httpServer = read('src/web/HttpServer.cpp');
 const serialSvc = read('src/serial/SerialConfigService.cpp');
+// Request readers shared by the REST API and the USB setup protocol.
+const settingsRequests = read('src/config/SettingsRequests.cpp');
+const settingsValidator = read('src/config/SettingsValidator.cpp');
 // Compiled only into the simulation firmware (BUMBLEBXX_SIMULATION).
 const simApi = read('src/sim/SimulationApi.cpp');
 const channelsH = read('src/core/Channels.h');
@@ -72,6 +75,7 @@ const fn = {
   getBackup: body(restApi, /void \w+Api::getBackup\(/),
   getConnection: body(restApi, /void \w+Api::getConnection\(/),
   catModels: body(restApi, /void writeCatModels\(/),
+  civModels: body(restApi, /void writeCivModels\(/),
   getSettings: body(restApi, /void \w+Api::getSettings\(/),
   sendOk: body(httpServer, /void HttpRequest::sendOk\(/),
   sendInfo: body(serialSvc, /void SerialConfigService::sendInfo\(/),
@@ -89,6 +93,37 @@ if (!civModes.names.length || !civModes.aliases.length) throw new Error('CI-V mo
 
 const post = name => keys(body(restApi, new RegExp('void \\w+Api::' + name + '\\(')));
 const serial = name => keys(body(serialSvc, new RegExp('void SerialConfigService::' + name + '\\(')));
+// A reader in config/SettingsRequests.cpp; the handler that calls it must really call it.
+const reader = (name, handler) => {
+  if (!handler.includes(name + '(')) throw new Error('firmware handler does not call ' + name);
+  return body(settingsRequests, new RegExp('bool ' + name + '\\('));
+};
+const handlerOf = (src, pattern) => body(src, new RegExp(pattern));
+const postNetwork = handlerOf(restApi, 'void \\w+Api::postNetwork\\('), postAuth = handlerOf(restApi, 'void \\w+Api::postAuth\\(');
+const postConnection = handlerOf(restApi, 'void \\w+Api::postConnection\\(');
+const setNetwork = handlerOf(serialSvc, 'void SerialConfigService::setNetwork\\('), setFlex = handlerOf(serialSvc, 'void SerialConfigService::setFlex\\(');
+const setAuth = handlerOf(serialSvc, 'void SerialConfigService::setAuth\\(');
+
+// Limits of a request (web/HttpServer, web/JsonRoutes, lib/mongoose mongoose_config.h) and the POST content types.
+const recvSize = (read('lib/mongoose/src/mongoose_config.h').match(/MG_MAX_RECV_SIZE \((\d+)UL \* (\d+)UL\)/) || []).slice(1).map(Number);
+const requestLimits = {
+  maxRequest: recvSize[0] * recvSize[1] - Number((read('src/web/HttpServer.h').match(/kMaxRequestBytes = MG_MAX_RECV_SIZE - (\d+)/) || [])[1]),
+  maxJsonBody: (m => (m ? Number(m[1]) * Number(m[2]) : NaN))(read('src/web/JsonRoutes.cpp').match(/kMaxJsonBody = (\d+) \* (\d+)/)),
+  tooLarge: (read('src/web/JsonRoutes.cpp').match(/sendError\("([^"]+)", 413\)/) || [])[1],
+  postTypes: [...((httpServer.match(/const char\* allowed : \{([^}]*)\}/) || [])[1] || '').matchAll(/"([\w\/-]+)"/g)].map(m => m[1]),
+  postTypeError: (httpServer.match(/sendError\("([^"]+)", 415\)/) || [])[1],
+};
+if (!requestLimits.maxRequest || !requestLimits.maxJsonBody || !requestLimits.tooLarge || requestLimits.postTypes.length !== 2 || !requestLimits.postTypeError) {
+  throw new Error('firmware request limits not found');
+}
+if (requestLimits.maxJsonBody >= requestLimits.maxRequest) throw new Error('firmware: kMaxJsonBody must stay below kMaxRequestBytes');
+if (!httpServer.includes('"{\\"ok\\":false,\\"error\\":\\"' + requestLimits.tooLarge + '\\"}"')) throw new Error('firmware: early 413 reply not found');
+
+// Web login (config/SettingsValidator.cpp validateAuth).
+const authBody = body(settingsValidator, /bool validateAuth\(/);
+const authErrors = [...authBody.matchAll(/error = F\("([^"]+)"\)/g)].map(m => m[1]);
+if (authErrors.length !== 4) throw new Error('firmware validateAuth messages not found');
+const auth = { userLength: authErrors[0], colon: authErrors[1], passwordLength: authErrors[2], characters: authErrors[3] };
 
 // constexpr size_t kName = 123;
 const constants = {};
@@ -201,6 +236,8 @@ module.exports = {
   bridgeModeName,
   shedding,
   update,
+  requestLimits,
+  auth,
   limits: {
     maxRules: need('kMaxRules'),
     maxUrlLength: need('kMaxRuleUrlLength'),
@@ -234,7 +271,7 @@ module.exports = {
     stateLogger: keys(fn.stateWrite, fn.sourceView, fn.fireResult, fn.loggerStations),
     rules: keys(fn.getRules, fn.sourceView, fn.bandPlan, fn.writePlaceholders, fn.writeRules),
     fires: keys(fn.fireHistory, fn.fireResult),
-    connection: keys(fn.getConnection, fn.catModels),
+    connection: keys(fn.getConnection, fn.catModels, fn.civModels),
     bridge: keys(fn.getBridge),
     beacon: keys(fn.getBeacon),
     serialBridge: keys(fn.getSerialBridge),
@@ -252,21 +289,22 @@ module.exports = {
   request: {
     rule: keys(fn.readRule),
     placeholder: keys(fn.readPlaceholders),
-    network: post('postNetwork'),
-    connection: post('postConnection'),
+    network: keys(postNetwork, reader('applyNetworkRequest', postNetwork)),
+    connection: keys(postConnection, reader('readFlexRequest', postConnection), reader('readCivRequest', postConnection),
+      reader('readCatRequest', postConnection), reader('readLoggerRequest', postConnection)),
     bridge: post('postBridge'),
     beacon: post('postBeacon'),
     serialBridge: post('postSerialBridge'),
     // Query parameters of GET /api/bridge/set.
     bridgeSet: [...fn.getBridgeSet.matchAll(/param\("(\w+)"/g)].map(m => m[1]).sort(),
     sim: keys(body(simApi, /void SimulationApi::postSim\(/)),
-    auth: post('postAuth'),
+    auth: keys(postAuth, reader('applyAuthRequest', postAuth)),
     options: post('postOptions'),
     fire: post('postFire'),
     factoryReset: post('postFactoryReset'),
-    serialNetwork: serial('setNetwork'),
-    serialFlex: serial('setFlex'),
-    serialAuth: serial('setAuth'),
+    serialNetwork: keys(setNetwork, reader('applyNetworkRequest', setNetwork)),
+    serialFlex: keys(setFlex, reader('readFlexRequest', setFlex)),
+    serialAuth: keys(setAuth, reader('applyAuthRequest', setAuth)),
     // Query parameters of POST /api/update (the body is the raw chunk).
     update: [...fn.postUpdate.matchAll(/number\(request, "(\w+)"/g)].map(m => m[1]).sort(),
   },

@@ -30,6 +30,7 @@
 #include "core/HttpUrl.h"
 #include "core/LoggerPacket.h"
 #include "core/LoggerStations.h"
+#include "core/PollCycle.h"
 #include "core/UdpBeacon.h"
 #include "core/RuleEngine.h"
 #include "core/RuleValidator.h"
@@ -59,6 +60,8 @@ class RecordingTrigger : public IUrlTrigger {
     return assumed.source == source ? assumed.rule : -1;
   }
   void assumeOn(const SwitchJob& job) override { assumed = job; }
+  void renumberRules(const std::vector<int>& newIndex) override { renumbered = newIndex; }
+  std::vector<int> renumbered;
   std::vector<std::string> fired;
   std::vector<FireOrigin> origins;
   std::vector<SwitchJob> jobs;
@@ -116,6 +119,12 @@ static void test_switch_sequencer() {
   step = sequencer.finished(true);
   TEST_ASSERT_EQUAL_STRING("http://h/on2", step.url.c_str());
   TEST_ASSERT_FALSE(sequencer.finished(false).valid);
+
+  // Renumbered rules: the rule that is on keeps its OFF URL under its new number, also when it was removed.
+  sequencer.renumber({3, 4, 5});
+  TEST_ASSERT_EQUAL(4, sequencer.onRule(SourceId::Flex));
+  sequencer.renumber({0, 1, 2, 0, 1});
+  TEST_ASSERT_EQUAL(1, sequencer.onRule(SourceId::Flex));
 
   // The rule that is on has no OFF URL: ON only, even after its ON failed.
   step = sequencer.begin(third);
@@ -362,14 +371,79 @@ void test_civ_rig_client() {
   TEST_ASSERT_FALSE(client.state().slices[0].open);
 }
 
+void test_poll_cycle() {
+  PollCycle<3> poll;
+  poll.reset(1000, 100, [](size_t query) { return query != 1; });
+  TEST_ASSERT_EQUAL(0, poll.next(1000, 100));  // the first poll is due at once
+  TEST_ASSERT_TRUE(poll.pending());
+  TEST_ASSERT_EQUAL(-1, poll.next(1050, 100));  // waits for the answer
+  poll.answered();
+  TEST_ASSERT_EQUAL(-1, poll.next(1050, 100));  // and for the interval
+  TEST_ASSERT_EQUAL(2, poll.next(1100, 100));   // 1 is not supported
+
+  // Refused: only the third time in a row counts; an answer in between starts the count again.
+  TEST_ASSERT_FALSE(poll.refused());
+  TEST_ASSERT_FALSE(poll.refused());  // nothing pending: ignored
+  TEST_ASSERT_EQUAL(0, poll.next(1200, 100));
+  poll.answered();
+  TEST_ASSERT_EQUAL(2, poll.next(1300, 100));
+  TEST_ASSERT_FALSE(poll.refused());
+  TEST_ASSERT_EQUAL(0, poll.next(1400, 100));
+  poll.settle();
+  TEST_ASSERT_EQUAL(2, poll.next(1500, 100));
+  poll.answered();
+  uint32_t now = 1600;
+  for (int round = 0; round < 3; ++round, now += 200) {
+    TEST_ASSERT_EQUAL(0, poll.next(now, 100));
+    poll.answered();
+    TEST_ASSERT_EQUAL(2, poll.next(now + 100, 100));
+    TEST_ASSERT_EQUAL(round == 2, poll.refused());
+  }
+  TEST_ASSERT_EQUAL(2, poll.pendingQuery());
+  poll.drop(2);
+  TEST_ASSERT_FALSE(poll.supported(2));
+  TEST_ASSERT_EQUAL(0, poll.next(now, 100));
+
+  // A priority query takes every second slot; the others share the rest. The round starts with the first query.
+  PollCycle<4> urgent;
+  urgent.reset(0, 100, [](size_t query) { return query != 1; }, 3);
+  const int order[] = {0, 3, 2, 3, 0, 3};
+  uint32_t at = 0;
+  for (int expected : order) {
+    TEST_ASSERT_EQUAL(expected, urgent.next(at, 100));
+    urgent.answered();
+    at += 100;
+  }
+  urgent.drop(3);  // refused by the rig: plain round robin again
+  TEST_ASSERT_EQUAL(2, urgent.next(at, 100));
+  urgent.answered();
+  TEST_ASSERT_EQUAL(0, urgent.next(at + 100, 100));
+  urgent.answered();
+  PollCycle<2> only;
+  only.reset(0, 100, [](size_t query) { return query == 1; }, 1);
+  TEST_ASSERT_EQUAL(1, only.next(0, 100));
+  only.answered();
+  TEST_ASSERT_EQUAL(1, only.next(100, 100));
+
+  // No answer within the interval: a miss while the rig is heard, nothing while it is silent.
+  TEST_ASSERT_FALSE(poll.timedOut(now + 50, 100, true));
+  TEST_ASSERT_FALSE(poll.timedOut(now + 100, 100, false));
+  for (int miss = 1; miss <= 3; ++miss) {
+    now += 100;
+    TEST_ASSERT_EQUAL(0, poll.next(now, 100));
+    TEST_ASSERT_EQUAL(miss == 3, poll.timedOut(now + 100, 100, true));
+  }
+}
+
 void test_civ_rig_client_ng_drops_query() {
   FakeCivPort port;
   CivRigClient client;
   client.configure(CivLinkConfig{0x94, 0xE0, 100}, 0);
   client.setPort(&port, 0);
   uint32_t now = 0;
-  // Answer frequency and mode; reply NG to everything else (sub, antenna, transmit).
-  for (int i = 0; i < 12; ++i, now += 100) {
+  // Answer frequency and mode; reply NG to everything else (sub, antenna, transmit) until each was refused
+  // three times in a row.
+  for (int i = 0; i < 24; ++i, now += 100) {
     port.written.clear();
     client.loop(now);
     if (port.written.size() < 5) continue;
@@ -417,8 +491,8 @@ void test_civ_models() {
   }
 }
 
-// Commands (command byte, sub command) one full poll round sends with the given capabilities.
-static std::vector<std::pair<uint8_t, uint8_t>> civPollRound(bool mainSub, uint8_t antennas) {
+// Commands (command byte, sub command) of the first polls with the given capabilities.
+static std::vector<std::pair<uint8_t, uint8_t>> civPolls(bool mainSub, uint8_t antennas, size_t count) {
   FakeCivPort port;
   CivRigClient client;
   CivLinkConfig config{0x98, 0xE0, 100};
@@ -427,12 +501,11 @@ static std::vector<std::pair<uint8_t, uint8_t>> civPollRound(bool mainSub, uint8
   client.configure(config, 0);
   client.setPort(&port, 0);
   std::vector<std::pair<uint8_t, uint8_t>> sent;
-  for (uint32_t now = 0; now < 1000; now += 100) {
+  for (uint32_t now = 0; sent.size() < count && now < 5000; now += 100) {
     port.written.clear();
     client.loop(now);
     if (port.written.size() < 6) continue;
     const std::pair<uint8_t, uint8_t> cmd{port.written[4], port.written.size() > 6 ? port.written[5] : 0};
-    if (std::find(sent.begin(), sent.end(), cmd) != sent.end()) break;
     sent.push_back(cmd);
     port.receive({0xFE, 0xFE, 0xE0, 0x98, 0xFB, 0xFD});  // OK keeps every query
   }
@@ -441,10 +514,13 @@ static std::vector<std::pair<uint8_t, uint8_t>> civPollRound(bool mainSub, uint8
 
 void test_civ_rig_client_polls_by_model() {
   using P = std::pair<uint8_t, uint8_t>;
-  const std::vector<P> generic = {{0x03, 0}, {0x04, 0}, {0x1C, 0x00}};
-  TEST_ASSERT_TRUE(civPollRound(false, 0) == generic);
-  const std::vector<P> ic7610 = {{0x03, 0}, {0x04, 0}, {0x07, 0xD2}, {0x25, 0x01}, {0x26, 0x01}, {0x12, 0}, {0x1C, 0x00}};
-  TEST_ASSERT_TRUE(civPollRound(true, 2) == ic7610);
+  // The transmit state (1C 00) is asked in every second slot: hotswitch protect needs it fresh.
+  const P tx{0x1C, 0x00};
+  const std::vector<P> generic = {{0x03, 0}, tx, {0x04, 0}, tx, {0x03, 0}, tx};
+  TEST_ASSERT_TRUE(civPolls(false, 0, 6) == generic);
+  const std::vector<P> ic7610 = {{0x03, 0}, tx, {0x04, 0}, tx, {0x07, 0xD2}, tx, {0x25, 0x01}, tx,
+                                 {0x26, 0x01}, tx, {0x12, 0}, tx, {0x03, 0}, tx};
+  TEST_ASSERT_TRUE(civPolls(true, 2, 14) == ic7610);
 }
 
 void test_civ_rig_client_main_sub_follow_selection() {
@@ -1007,14 +1083,76 @@ void test_engine_shared_rule_fires_once() {
   engine.tick(600);
   TEST_ASSERT_EQUAL(1, trigger.fired.size());
 
-  // B leaves and comes back while A stays: no call.
+  // B leaves: its rule switches on (the channel moved last wins, although A is still on 20 m).
   engine.onFrequency(1, 7074000, 700);
   engine.tick(1300);
   TEST_ASSERT_EQUAL(2, trigger.fired.size());
+  // B comes back: the device is on 40 m, so 20 m must switch on again although A never left it.
   engine.onFrequency(1, 14100000, 1400);
   engine.tick(2000);
-  TEST_ASSERT_EQUAL(2, trigger.fired.size());
+  TEST_ASSERT_EQUAL(3, trigger.fired.size());
+  TEST_ASSERT_EQUAL_STRING("http://x/20m", trigger.fired[2].c_str());
   TEST_ASSERT_EQUAL(0, engine.activeRule(1));
+  // A moves inside 20 m and B follows a second time into the rule that is on: no call.
+  engine.onFrequency(0, 14250000, 2100);
+  engine.onFrequency(1, 10100000, 2100);  // outside all ranges
+  engine.tick(2700);
+  engine.onFrequency(1, 14300000, 2800);
+  engine.tick(3400);
+  TEST_ASSERT_EQUAL(3, trigger.fired.size());
+}
+
+void test_engine_two_sources_share_a_rule() {
+  RecordingTrigger trigger;
+  RuleEngine engine(trigger, 500);
+  const size_t civ = channelsOf(SourceId::Civ).first;
+  RuleList rules = bandRules();
+  for (Rule& rule : rules) rule.channelMask = channelBit(0) | channelBit(civ);
+  engine.setRules(rules, 0);
+
+  engine.onFrequency(0, 14074000, 0);
+  engine.tick(600);
+  TEST_ASSERT_EQUAL(1, trigger.fired.size());
+  // The other source arrives in the rule that is on: no call.
+  engine.onFrequency(civ, 14200000, 700);
+  engine.tick(1300);
+  TEST_ASSERT_EQUAL(1, trigger.fired.size());
+  // It leaves and comes back: both times its own switch.
+  engine.onFrequency(civ, 7074000, 1400);
+  engine.tick(2000);
+  engine.onFrequency(civ, 14200000, 2100);
+  engine.tick(2700);
+  TEST_ASSERT_EQUAL(3, trigger.fired.size());
+  TEST_ASSERT_TRUE(trigger.jobs[2].source == SourceId::Civ);
+  TEST_ASSERT_EQUAL_STRING("http://x/20m", trigger.fired[2].c_str());
+}
+
+void test_engine_renumbers_switched_on_rule() {
+  RecordingTrigger trigger;
+  RuleEngine engine(trigger, 500);
+  RuleList rules = bandRules();
+  for (Rule& rule : rules) rule.channelMask = channelBit(0) | channelBit(1);
+  engine.setRules(rules, 0);
+  engine.onFrequency(0, 14074000, 0);
+  engine.onFrequency(1, 14200000, 0);
+  engine.tick(600);
+  TEST_ASSERT_EQUAL(1, trigger.fired.size());
+
+  // Reordered: the trigger learns the new numbers, and the rule that is on stays known as on.
+  engine.setRules({rules[1], rules[0]}, 700);
+  TEST_ASSERT_EQUAL(2, trigger.renumbered.size());
+  TEST_ASSERT_EQUAL(1, trigger.renumbered[0]);
+  TEST_ASSERT_EQUAL(0, trigger.renumbered[1]);
+  engine.onFrequency(1, 10100000, 800);
+  engine.tick(1400);
+  engine.onFrequency(1, 14100000, 1500);
+  engine.tick(2100);
+  TEST_ASSERT_EQUAL(1, trigger.fired.size());
+
+  // 20 m (now the second rule) removed: -1.
+  engine.setRules({rules[1]}, 2200);
+  TEST_ASSERT_EQUAL(0, trigger.renumbered[0]);
+  TEST_ASSERT_EQUAL(-1, trigger.renumbered[1]);
 }
 
 void test_engine_reopened_slice_fires_again() {
@@ -1037,9 +1175,22 @@ void test_validator_antennas() {
   TEST_ASSERT_TRUE(validateRules(rules, error));
   rules[0].rxAntenna = "ANT 2";
   TEST_ASSERT_FALSE(validateRules(rules, error));
-  // Different antennas do not make overlapping ranges of the same slice valid.
+  // Ranges of the same slice may overlap when the rules name different antennas: only one of them can match.
   RuleList overlap = {{14000000, 14350000, "http://a", channelBit(0), "", "ANT1", ""},
                       {14000000, 14350000, "http://b", channelBit(0), "", "ANT2", ""}};
+  TEST_ASSERT_TRUE_MESSAGE(validateRules(overlap, error), error.c_str());
+  overlap[0].rxAntenna = "";
+  overlap[0].txAntenna = "ANT1";
+  overlap[1].rxAntenna = "";
+  overlap[1].txAntenna = "ANT2";
+  TEST_ASSERT_TRUE_MESSAGE(validateRules(overlap, error), error.c_str());
+  // "Any antenna" matches together with a named one, and so do the same antenna or RX against TX.
+  overlap[1].txAntenna = "";
+  TEST_ASSERT_FALSE(validateRules(overlap, error));
+  overlap[1].txAntenna = "ANT1";
+  TEST_ASSERT_FALSE(validateRules(overlap, error));
+  overlap[1].txAntenna = "";
+  overlap[1].rxAntenna = "ANT2";
   TEST_ASSERT_FALSE(validateRules(overlap, error));
 }
 
@@ -1058,10 +1209,12 @@ void test_engine_antenna_change_fires() {
   TEST_ASSERT_EQUAL(0, engine.activeRule(0));
 }
 
-void test_engine_hotswitch_protect_drops_rule() {
+void test_engine_hotswitch_protect_holds_rule_until_tx_ends() {
   RecordingTrigger trigger;
   RuleEngine engine(trigger, 500);
-  engine.setRules(bandRules(), 0);
+  RuleList rules = bandRules();
+  rules.push_back({3500000, 3800000, "http://x/80m"});
+  engine.setRules(rules, 0);
 
   engine.setTransmitting(SourceId::Flex, true);
   engine.onFrequency(0, 14074000, 0);
@@ -1070,16 +1223,55 @@ void test_engine_hotswitch_protect_drops_rule() {
   TEST_ASSERT_TRUE(engine.holding());
   TEST_ASSERT_EQUAL(0, engine.activeRule(0));
 
+  // The transmission ends: the held rule fires at once, and only once.
   engine.setTransmitting(SourceId::Flex, false);
   TEST_ASSERT_FALSE(engine.holding());
+  TEST_ASSERT_EQUAL(1, trigger.fired.size());
+  TEST_ASSERT_EQUAL_STRING("http://x/20m", trigger.fired[0].c_str());
+  engine.setTransmitting(SourceId::Flex, false);
   engine.tick(1200);
-  TEST_ASSERT_EQUAL(0, trigger.fired.size());
+  TEST_ASSERT_EQUAL(1, trigger.fired.size());
 
-  engine.setHotSwitchProtect(false);
+  // Two changes while transmitting: only the last one fires afterwards.
   engine.setTransmitting(SourceId::Flex, true);
   engine.onFrequency(0, 7074000, 1300);
   engine.tick(1900);
+  engine.onFrequency(0, 3600000, 2000);
+  engine.tick(2600);
   TEST_ASSERT_EQUAL(1, trigger.fired.size());
+  engine.setTransmitting(SourceId::Flex, false);
+  TEST_ASSERT_EQUAL(2, trigger.fired.size());
+  TEST_ASSERT_EQUAL_STRING("http://x/80m", trigger.fired[1].c_str());
+
+  // Away and back into the rule that is on while transmitting: nothing to make up for.
+  engine.setTransmitting(SourceId::Flex, true);
+  engine.onFrequency(0, 7074000, 2700);
+  engine.tick(3300);
+  TEST_ASSERT_TRUE(engine.holding());
+  engine.onFrequency(0, 3650000, 3400);
+  engine.tick(4000);
+  engine.setTransmitting(SourceId::Flex, false);
+  TEST_ASSERT_EQUAL(2, trigger.fired.size());
+
+  // The channel closes while its rule is held: nothing fires.
+  engine.setTransmitting(SourceId::Flex, true);
+  engine.onFrequency(0, 7074000, 4100);
+  engine.tick(4700);
+  engine.onChannelLost(0);
+  engine.setTransmitting(SourceId::Flex, false);
+  TEST_ASSERT_EQUAL(2, trigger.fired.size());
+
+  // Switching the protection off releases a held rule and lets rules fire while transmitting.
+  engine.setTransmitting(SourceId::Flex, true);
+  engine.onFrequency(0, 14074000, 4800);
+  engine.tick(5400);
+  TEST_ASSERT_EQUAL(2, trigger.fired.size());
+  engine.setHotSwitchProtect(false);
+  TEST_ASSERT_FALSE(engine.holding());
+  TEST_ASSERT_EQUAL(3, trigger.fired.size());
+  engine.onFrequency(0, 7074000, 5500);
+  engine.tick(6100);
+  TEST_ASSERT_EQUAL(4, trigger.fired.size());
 }
 
 void test_flex_interlock_status() {
@@ -1401,23 +1593,26 @@ void test_cat_client_kenwood() {
   CatRigClient client = catClient(port, CatModelId::Ts590sg);
   TEST_ASSERT_TRUE(client.state().link == RadioLink::Connecting);
   TEST_ASSERT_EQUAL_STRING("FA;", catStep(client, port, 0).c_str());
-  TEST_ASSERT_EQUAL_STRING("FB;", catStep(client, port, 100, "FA00014074000;").c_str());
+  // IF carries the transmit state: it is asked in every second slot.
+  TEST_ASSERT_EQUAL_STRING("IF;", catStep(client, port, 100, "FA00014074000;").c_str());
   TEST_ASSERT_TRUE(client.state().connected());
   TEST_ASSERT_EQUAL_UINT32(14074000, client.state().slices[0].frequencyHz);
-  TEST_ASSERT_EQUAL_STRING("IF;", catStep(client, port, 200, "FB00007100000;").c_str());
-  TEST_ASSERT_EQUAL_UINT32(7100000, client.state().slices[1].frequencyHz);
   // IF: receive, USB, VFO A, simplex.
-  TEST_ASSERT_EQUAL_STRING("AN;", catStep(client, port, 300, "IF00014074000     +0000000000200000000;").c_str());
+  const char* receiving = "IF00014074000     +0000000000200000000;";
+  TEST_ASSERT_EQUAL_STRING("FB;", catStep(client, port, 200, receiving).c_str());
   TEST_ASSERT_EQUAL_STRING("USB", client.state().slices[0].mode.c_str());
   TEST_ASSERT_TRUE(client.state().slices[0].tx);
   TEST_ASSERT_FALSE(client.state().slices[1].tx);
   TEST_ASSERT_FALSE(client.state().transmitting);
+  TEST_ASSERT_EQUAL_STRING("IF;", catStep(client, port, 300, "FB00007100000;").c_str());
+  TEST_ASSERT_EQUAL_UINT32(7100000, client.state().slices[1].frequencyHz);
+  TEST_ASSERT_EQUAL_STRING("AN;", catStep(client, port, 400, receiving).c_str());
   // Antenna: TS-590 answer "AN" P1 P2 P3 with P1 0 = ANT1, 1 = ANT2 (TS-590S/SG reference).
-  TEST_ASSERT_EQUAL_STRING("FA;", catStep(client, port, 400, "AN100;").c_str());
+  TEST_ASSERT_EQUAL_STRING("IF;", catStep(client, port, 500, "AN100;").c_str());
   TEST_ASSERT_EQUAL_STRING("ANT2", client.state().slices[0].rxAntenna.c_str());
   TEST_ASSERT_EQUAL_STRING("ANT1,ANT2", client.state().rxAntennaList.c_str());
   // Transmitting in split: TX VFO is B.
-  catStep(client, port, 500, "IF00014074000     +0000000001300101000;");
+  TEST_ASSERT_EQUAL_STRING("FA;", catStep(client, port, 600, "IF00014074000     +0000000001300101000;").c_str());
   TEST_ASSERT_TRUE(client.state().transmitting);
   TEST_ASSERT_FALSE(client.state().slices[0].tx);
   TEST_ASSERT_TRUE(client.state().slices[1].tx);
@@ -1428,10 +1623,11 @@ void test_cat_client_yaesu() {
   FakeCatPort port;
   CatRigClient client = catClient(port, CatModelId::Ftdx10);
   std::string sent;
-  const char* replies[] = {"FA014250000;", "FB007074000;", "MD02;", "MD1C;", "TX2;", "FT1;"};
-  for (uint32_t i = 0; i < 6; ++i) sent += catStep(client, port, i * 100, i > 0 ? replies[i - 1] : "");
-  TEST_ASSERT_EQUAL_STRING("FA;FB;MD0;MD1;TX;FT;", sent.c_str());
-  catStep(client, port, 600, replies[5]);
+  // TX (transmit state) is asked in every second slot.
+  const char* replies[] = {"FA014250000;", "TX0;", "FB007074000;", "TX0;", "MD02;", "TX0;", "MD1C;", "TX2;", "FT1;"};
+  for (uint32_t i = 0; i < 9; ++i) sent += catStep(client, port, i * 100, i > 0 ? replies[i - 1] : "");
+  TEST_ASSERT_EQUAL_STRING("FA;TX;FB;TX;MD0;TX;MD1;TX;FT;", sent.c_str());
+  catStep(client, port, 900, replies[8]);
   const RadioState& s = client.state();
   TEST_ASSERT_EQUAL_UINT32(14250000, s.slices[0].frequencyHz);
   TEST_ASSERT_EQUAL_UINT32(7074000, s.slices[1].frequencyHz);
@@ -1441,22 +1637,41 @@ void test_cat_client_yaesu() {
   TEST_ASSERT_TRUE(s.slices[1].tx);
   TEST_ASSERT_TRUE(s.rxAntennaList.empty());  // FTDX10: no antenna query
   // IF (auto information) also carries VFO A and the mode.
-  catStep(client, port, 650, "IF000014100000+000000300000;");
+  catStep(client, port, 950, "IF000014100000+000000300000;");
   TEST_ASSERT_EQUAL_UINT32(14100000, client.state().slices[0].frequencyHz);
   TEST_ASSERT_EQUAL_STRING("CW-U", client.state().slices[0].mode.c_str());
 }
 
+static size_t countOf(const std::string& text, const char* part) {
+  size_t count = 0;
+  for (size_t at = text.find(part); at != std::string::npos; at = text.find(part, at + 1)) ++count;
+  return count;
+}
+
 void test_cat_client_drops_refused_query() {
+  const auto lastWas = [](const std::string& sent, const char* query) {
+    return sent.size() >= 3 && sent.substr(sent.size() - 3) == query;
+  };
+  // FT refused every time: given up after the third refusal in a row.
   FakeCatPort port;
   CatRigClient client = catClient(port, CatModelId::Ftdx10);
   std::string sent;
-  for (uint32_t t = 0; t <= 1200; t += 100) {
-    // Answer every query with a frequency, refuse FT.
-    sent += catStep(client, port, t, sent.size() >= 3 && sent.substr(sent.size() - 3) == "FT;" ? "?;" : "FA014250000;");
+  for (uint32_t t = 0; t <= 6000; t += 100) {
+    sent += catStep(client, port, t, lastWas(sent, "FT;") ? "?;" : "FA014250000;");
   }
-  const size_t first = sent.find("FT;");
-  TEST_ASSERT_TRUE(first != std::string::npos);
-  TEST_ASSERT_TRUE(sent.find("FT;", first + 1) == std::string::npos);
+  TEST_ASSERT_EQUAL(CatRigClient::kMaxMisses, countOf(sent, "FT;"));
+
+  // Refused twice, then answered ("?" also means "not now"): FT stays polled.
+  FakeCatPort busyPort;
+  CatRigClient busy = catClient(busyPort, CatModelId::Ftdx10);
+  std::string asked;
+  size_t answers = 0;
+  for (uint32_t t = 0; t <= 6000; t += 100) {
+    std::string reply = "FA014250000;";
+    if (lastWas(asked, "FT;")) reply = ++answers % 3 == 0 ? "FT0;" : "?;";
+    asked += catStep(busy, busyPort, t, reply);
+  }
+  TEST_ASSERT_TRUE(countOf(asked, "FT;") > 2 * CatRigClient::kMaxMisses);
 }
 
 void test_cat_client_link_loss_and_auto_info() {
@@ -1466,7 +1681,7 @@ void test_cat_client_link_loss_and_auto_info() {
   // First answer: auto information is switched on; polling slows to 1 s.
   TEST_ASSERT_EQUAL_STRING("AI1;", catStep(client, port, 100, "FA00014074000;").c_str());
   TEST_ASSERT_EQUAL_STRING("", catStep(client, port, 500).c_str());
-  TEST_ASSERT_EQUAL_STRING("FB;", catStep(client, port, 1000).c_str());
+  TEST_ASSERT_EQUAL_STRING("IF;", catStep(client, port, 1000).c_str());
   // Unsolicited IF (K3 auto info): transmit.
   catStep(client, port, 1100, "IF00014074000     +000000 0012000001 ;");
   TEST_ASSERT_TRUE(client.state().transmitting);
@@ -2118,6 +2333,7 @@ int main(int, char**) {
   RUN_TEST(test_civ_frame_parser);
   RUN_TEST(test_civ_modes);
   RUN_TEST(test_civ_rig_client);
+  RUN_TEST(test_poll_cycle);
   RUN_TEST(test_civ_rig_client_ng_drops_query);
   RUN_TEST(test_civ_models);
   RUN_TEST(test_civ_rig_client_polls_by_model);
@@ -2149,7 +2365,9 @@ int main(int, char**) {
   RUN_TEST(test_engine_reopened_slice_fires_again);
   RUN_TEST(test_validator_antennas);
   RUN_TEST(test_engine_antenna_change_fires);
-  RUN_TEST(test_engine_hotswitch_protect_drops_rule);
+  RUN_TEST(test_engine_hotswitch_protect_holds_rule_until_tx_ends);
+  RUN_TEST(test_engine_two_sources_share_a_rule);
+  RUN_TEST(test_engine_renumbers_switched_on_rule);
   RUN_TEST(test_flex_slice_status);
   RUN_TEST(test_flex_slice_antennas);
   RUN_TEST(test_flex_interlock_status);

@@ -156,6 +156,59 @@ test.describe('hotswitch protect', () => {
   });
 });
 
+test.describe('warnings', () => {
+  test('no warning is shown in normal operation', async ({ app }) => {
+    await expect(app.page.locator('#slices .ptt').first()).toBeVisible();
+    await expect(app.page.locator('#switchFault')).toBeHidden();
+    await expect(app.page.locator('#saveFailed')).toBeHidden();
+  });
+
+  test('a failed ON call is shown with rule, reason and URL', async ({ app }) => {
+    const { page, dev } = app;
+    dev.switchFault = dev.makeFire({ rule: 1, ok: false, code: 0, error: 'timeout', url: 'http://10.0.0.5/40m', tries: 2 });
+    dev.push();
+    await expect(page.locator('#switchFault')).toBeVisible();
+    await expect(page.locator('#switchFaultText')).toContainText('Rule #2 ON was called twice without success (timeout): http://10.0.0.5/40m.');
+    await expect(page.locator('#switchFaultText')).toContainText('probably not switched as the active rule says');
+  });
+
+  test('a failed OFF call says that the device is still switched as before', async ({ app }) => {
+    const { page, dev } = app;
+    dev.switchFault = dev.makeFire({ rule: 0, off: true, ok: false, code: 500, url: 'http://10.0.0.5/off', tries: 2 });
+    dev.push();
+    await expect(page.locator('#switchFaultText')).toContainText('Rule #1 OFF was called twice without success (HTTP 500): http://10.0.0.5/off.');
+    await expect(page.locator('#switchFaultText')).toContainText('The ON URL of the new rule was not called');
+  });
+
+  test('a fault of a rule that was removed meanwhile is still shown', async ({ app }) => {
+    const { page, dev } = app;
+    dev.switchFault = dev.makeFire({ rule: -1, ok: false, code: 404, tries: 1 });
+    dev.push();
+    await expect(page.locator('#switchFaultText')).toContainText('A removed rule ON failed (HTTP 404)');
+  });
+
+  test('the warning goes when the next switch succeeds', async ({ app }) => {
+    const { page, dev } = app;
+    dev.switchFault = dev.makeFire({ ok: false, code: 0, error: 'timeout', tries: 2 });
+    dev.push();
+    await expect(page.locator('#switchFault')).toBeVisible();
+    dev.switchFault = null;
+    dev.push();
+    await expect(page.locator('#switchFault')).toBeHidden();
+  });
+
+  test('a failed save is shown until saving works again', async ({ app }) => {
+    const { page, dev } = app;
+    dev.saveFailed = true;
+    dev.push();
+    await expect(page.locator('#saveFailed')).toBeVisible();
+    await expect(page.locator('#saveFailed')).toContainText('could not write its settings or rules');
+    dev.saveFailed = false;
+    dev.push();
+    await expect(page.locator('#saveFailed')).toBeHidden();
+  });
+});
+
 test.describe('fired URLs', () => {
   test('shows "nothing fired yet" when the log is empty', async ({ app }) => {
     await expect(app.page.locator('#fires')).toHaveText('nothing fired yet');
@@ -211,6 +264,20 @@ test.describe('fired URLs', () => {
 
     test('skipped fires show the reason only', async ({ app }) => {
       await expect(app.page.locator('#fires > div').nth(3)).toContainText('skipped: hotswitch protect');
+    });
+
+    test('a call that needed its repeat says so', async ({ app }) => {
+      const { page, dev } = app;
+      dev.fires.recent = [
+        dev.makeFire({ tries: 2 }),
+        dev.makeFire({ ok: false, code: 0, error: 'timeout', ms: 3000, tries: 2 }),
+      ];
+      dev.fireSeq = 2;
+      dev.push();
+      const rows = page.locator('#fires > div');
+      await expect(rows).toHaveCount(2);
+      await expect(rows.nth(0)).toContainText('HTTP 200, 35 ms, 2nd try');
+      await expect(rows.nth(1)).toContainText('failed: timeout, 3000 ms, 2nd try');
     });
 
     test('a changed fire sequence reloads the history', async ({ app }) => {

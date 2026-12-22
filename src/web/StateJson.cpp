@@ -1,6 +1,7 @@
 #include "web/StateJson.h"
 
 #include "core/BandPlan.h"
+#include "util/Uptime.h"
 
 namespace bumblebxx {
 
@@ -38,7 +39,7 @@ void writeDeviceInfo(JsonObject out, const Settings& settings, const INetworkSta
 void writeSystemInfo(JsonObject out, const HealthMonitor& health) {
   const uint32_t freeHeap = HealthMonitor::freeHeap();
   const uint32_t largestBlock = HealthMonitor::largestFreeBlock();
-  out["uptimeS"] = millis() / 1000;
+  out["uptimeS"] = uptimeSeconds();
   out["freeHeap"] = freeHeap;
   out["minFreeHeap"] = health.minFreeHeap();
   out["maxFreeBlock"] = largestBlock;
@@ -125,9 +126,11 @@ void writeLoggerStations(JsonArray out, const LoggerStations& stations, uint32_t
 }
 
 void StateJsonBuilder::write(JsonObject out) const {
-  out["uptimeS"] = millis() / 1000;
+  out["uptimeS"] = uptimeSeconds();
   // The page shows once that the device restarted by itself because its memory ran low.
   out["lowMemoryRestart"] = health_.lowMemoryRestart();
+  // Settings or rules could not be written to flash: the page warns that they are lost at the next restart.
+  out["saveFailed"] = saves_.saveFailed();
 
   JsonObject net = out["network"].to<JsonObject>();
   net["state"] = networkStateName(network_.state());
@@ -177,6 +180,11 @@ void StateJsonBuilder::write(JsonObject out) const {
   JsonObject last = out["lastFire"].to<JsonObject>();
   writeFireResult(last, fireLog_.lastResult());
   last["busy"] = fireLog_.busy();
+  // A rule switch that failed after its repeat: the page warns until a later switch goes through.
+  const FireResult& fault = fireLog_.switchFault();
+  JsonObject failed = out["switchFault"].to<JsonObject>();
+  failed["active"] = fault.sequence != 0;
+  if (fault.sequence != 0) writeFireResult(failed, fault);
   out["fireSeq"] = fireLog_.history().sequence();
 }
 
@@ -192,10 +200,11 @@ void writeFireResult(JsonObject out, const FireResult& fire) {
   out["error"] = fire.error;
   out["atUptimeS"] = fire.atUptimeS;
   out["ms"] = fire.durationMs;
+  out["tries"] = fire.attempts;
 }
 
 void writeFireHistory(JsonObject out, const FireHistory& history, const RuleEngine& engine) {
-  out["uptimeS"] = millis() / 1000;
+  out["uptimeS"] = uptimeSeconds();
   JsonArray recent = out["recent"].to<JsonArray>();
   for (auto it = history.recent().rbegin(); it != history.recent().rend(); ++it) {
     writeFireResult(recent.add<JsonObject>(), *it);

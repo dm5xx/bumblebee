@@ -51,7 +51,7 @@ test.describe('firmware update card', () => {
     let text = '';
     page.once('dialog', d => { text = d.message(); d.accept(); });
     await page.locator('#fwInstall').click();
-    await expect(message(page)).toHaveText('Bumblebxx runs 1.5.0 (normal) now.');
+    await expect(message(page)).toHaveText('Bumblebxx runs 1.5.0 (normal) now. Reload the page to get its web pages.');
     await expect(message(page)).toHaveClass(/ok/);
     expect(text).toContain('Install 1.5.0 (normal)');
     expect(text).toContain('Running: 1.4.2 (normal)');
@@ -64,6 +64,22 @@ test.describe('firmware update card', () => {
     await expect(page.locator('#fwBar')).toBeHidden();
     await expect(page.locator('#fwFileInfo')).toHaveText('');
     await expect(page.locator('#fwInstall')).toBeDisabled();
+    // The open page is the old firmware's: the button loads the new one.
+    const pageLoads = dev.callsTo('/api/rules', 'GET').length;
+    await page.locator('#fwReload').click();
+    await expect.poll(() => dev.callsTo('/api/rules', 'GET').length).toBeGreaterThan(pageLoads);
+    await expect(page.locator('#fwReloadRow')).toBeHidden();
+  });
+
+  test('the reload button stays hidden when the update fails', async ({ app }) => {
+    const { page, dev } = app;
+    dev.updateWriteError = 'flash write error';
+    await openTab(page, 'settings');
+    await choose(page, fakeFirmware());
+    page.once('dialog', d => d.accept());
+    await page.locator('#fwInstall').click();
+    await expect(message(page)).toHaveClass(/err/);
+    await expect(page.locator('#fwReloadRow')).toBeHidden();
   });
 
   test('cancelling the confirmation sends nothing', async ({ app }) => {

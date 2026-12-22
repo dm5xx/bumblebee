@@ -33,6 +33,7 @@ class NetworkServices {
   bool wasConnected_ = false;
   bool mdnsStarted_ = false;
   std::string dnsUrl_;
+  std::string mdnsName_;
 };
 
 }  // namespace bumblebxx

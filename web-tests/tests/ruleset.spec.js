@@ -41,7 +41,7 @@ test.describe('save ruleset', () => {
     expect(name).toMatch(/^bumblebxx-ruleset-flex-\d{4}-\d{2}-\d{2}-\d{6}\.json$/);
     expect(data).toMatchObject({ format: 'bumblebxx-ruleset', version: 1, source: 'flex', placeholders: dev.placeholders, rules: dev.rules });
     expect(Date.parse(data.savedAt)).not.toBeNaN();
-    await expect(page.locator('#rulesMsg')).toHaveText(`Ruleset saved: ${name}`);
+    await expect(page.locator('#rulesMsg')).toHaveText(`Ruleset exported: ${name}`);
     expect(dev.callsTo('/api/rules', 'POST')).toHaveLength(0);
   });
 
@@ -50,7 +50,7 @@ test.describe('save ruleset', () => {
     await urlInput(page, 1).fill('http://10.0.0.5/new');
     const { name, data } = await save(page);
     expect(data.rules[1].url).toBe('http://10.0.0.5/new');
-    await expect(page.locator('#rulesMsg')).toHaveText(`Ruleset saved: ${name} (not yet saved on the device)`);
+    await expect(page.locator('#rulesMsg')).toHaveText(`Ruleset exported: ${name} (not yet saved on the device)`);
   });
 
   test('is refused while the editor has errors', async ({ app }) => {
@@ -59,7 +59,7 @@ test.describe('save ruleset', () => {
     let downloaded = false;
     page.on('download', () => { downloaded = true; });
     await page.locator('#rsSave').click();
-    await expect(page.locator('#rulesMsg')).toHaveText('Fix the marked errors before saving the ruleset.');
+    await expect(page.locator('#rulesMsg')).toHaveText('Fix the marked errors before exporting the ruleset.');
     await expect(page.locator('#rulesMsg')).toHaveClass(/err/);
     expect(downloaded).toBe(false);
   });

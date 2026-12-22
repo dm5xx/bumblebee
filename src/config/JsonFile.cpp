@@ -73,10 +73,13 @@ bool writeJsonFile(const char* path, const JsonDocument& doc) {
     BB_LOG("Cannot open %s for writing", tempPath.c_str());
     return false;
   }
+  // A file written only in part (flash full) must never replace the good one.
+  const size_t expected = measureJson(doc);
   const size_t written = serializeJson(doc, file);
   file.close();
-  if (written == 0) {
-    BB_LOG("Writing %s failed", tempPath.c_str());
+  if (written != expected) {
+    BB_LOG("Writing %s failed: %u of %u bytes", tempPath.c_str(), static_cast<unsigned>(written),
+           static_cast<unsigned>(expected));
     LittleFS.remove(tempPath);
     return false;
   }

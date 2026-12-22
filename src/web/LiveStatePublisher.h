@@ -32,8 +32,8 @@ class LiveStatePublisher {
   const StateJsonBuilder& state_;
   const IHealthStatus& health_;
   const uint32_t intervalMs_;
-  std::string message_;
-  std::string lastMessage_;
+  std::string message_;      // kept for its capacity: no allocation per message
+  uint32_t lastHash_ = 0;    // of the message sent last; a second copy of it would cost its size in RAM
   bool forceSend_ = false;
   uint32_t lastCheckMs_ = 0;
 };

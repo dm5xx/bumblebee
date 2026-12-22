@@ -50,13 +50,34 @@ bool validateHostname(const String& hostname, String& error) {
   return valid;
 }
 
+namespace {
+
+// Browsers do not agree on how they encode other characters in the Basic login, so those would lock the user out.
+bool isPrintableAscii(const String& text) {
+  for (size_t i = 0; i < text.length(); ++i) {
+    if (text[i] < 0x20 || text[i] > 0x7E) return false;
+  }
+  return true;
+}
+
+}  // namespace
+
 bool validateAuth(const String& user, const String& password, String& error) {
   if (user.isEmpty() || user.length() > 32) {
     error = F("User must be 1-32 characters");
     return false;
   }
+  // The Basic login is "user:password": a colon in the user would end the name early.
+  if (user.indexOf(':') >= 0) {
+    error = F("User must not contain ':'");
+    return false;
+  }
   if (password.length() < 4 || password.length() > 64) {
     error = F("Password must be 4-64 characters");
+    return false;
+  }
+  if (!isPrintableAscii(user) || !isPrintableAscii(password)) {
+    error = F("User and password: letters, digits and signs only (no umlauts or other special letters)");
     return false;
   }
   return true;
@@ -182,6 +203,60 @@ bool validateBridge(long address, long baud, long intervalS, String& error) {
     return false;
   }
   return true;
+}
+
+unsigned sanitizeSettings(Settings& settings) {
+  const Settings defaults;
+  unsigned reset = 0;
+  String error;
+  if (!validateHostname(settings.hostname, error)) {
+    settings.hostname = defaults.hostname;
+    ++reset;
+  }
+  // A static address that cannot work would leave the device unreachable: DHCP instead.
+  if (!validateNetwork(settings.network, error)) {
+    settings.network.dhcp = true;
+    ++reset;
+  }
+  if (settings.auth.user.isEmpty() || settings.auth.password.isEmpty()) {
+    settings.auth = defaults.auth;
+    ++reset;
+  }
+  if (!validateFlexEndpoint(settings.flex.host, settings.flex.port, error)) {
+    settings.flex = defaults.flex;
+    ++reset;
+  }
+  if (!validateCiv(settings.civ.rigAddress, settings.civ.controllerAddress, settings.civ.baud, settings.civ.pollMs,
+                   error)) {
+    const CivModelId model = settings.civ.model;
+    settings.civ = defaults.civ;
+    settings.civ.model = model;
+    ++reset;
+  }
+  if (!validateCat(catModel(settings.cat.model), settings.cat.baud, settings.cat.stopBits, settings.cat.pollMs,
+                   error)) {
+    settings.cat = defaults.cat;
+    ++reset;
+  }
+  if (!validateLogger(settings.logger.port, settings.logger.stations, error)) {
+    settings.logger = defaults.logger;
+    ++reset;
+  }
+  if (!validateBridge(settings.bridge.address, settings.bridge.baud, settings.bridge.intervalS, error)) {
+    settings.bridge = defaults.bridge;
+    ++reset;
+  }
+  if (!validateSerialBridge(catModel(settings.serialBridge.model), settings.serialBridge.baud,
+                            settings.serialBridge.stopBits, settings.serialBridge.intervalS, error)) {
+    settings.serialBridge = defaults.serialBridge;
+    ++reset;
+  }
+  if (!validateBeacon(settings.beacon.address, settings.beacon.port, settings.beacon.cooldownS,
+                      settings.beacon.heartbeatS, error)) {
+    settings.beacon = defaults.beacon;
+    ++reset;
+  }
+  return reset;
 }
 
 bool validateBeacon(const String& address, long port, long cooldownS, long heartbeatS, String& error) {

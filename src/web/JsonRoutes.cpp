@@ -4,9 +4,9 @@ namespace bumblebxx {
 
 namespace {
 
-// 32 rules with two 100 character URLs and 20 placeholders serialize to roughly 13 KB; backups
-// are pretty-printed.
-constexpr size_t kMaxJsonBody = 20480;
+// 32 rules with two 100 character URLs and 20 placeholders serialize to roughly 13 KB. Must stay below the
+// largest request the server takes (HttpServer::kMaxRequestBytes), or the 413 below is never reached.
+constexpr size_t kMaxJsonBody = 15 * 1024;
 
 }  // namespace
 

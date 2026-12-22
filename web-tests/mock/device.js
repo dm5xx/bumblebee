@@ -85,6 +85,8 @@ function makeDevice(options = {}) {
     wsEnabled: true,
     shedding: false,          // heap low (core/HeapGuard): large POSTs answer 503, no new live connections
     lowMemoryRestart: false,  // this boot follows the planned low-memory restart
+    saveFailed: false,        // the last flash write of settings or rules failed (config/PersistenceService)
+    switchFault: null,        // makeFire({...}) of a rule call that failed also when repeated (net/HttpUrlTrigger)
     uptimeS: 1000,
     fireSeq: 1,
 
@@ -114,10 +116,12 @@ function makeDevice(options = {}) {
     // /api/connection
     connection: {
       name: 'FlexRadio', host: '192.168.0.118', port: 4992, link: 'connected',
-      civ: { model: 'generic', rigAddress: 0x94, controllerAddress: 0xE0, baud: 19200, pollMs: 200 },
+      // available: the device has the serial interface of that source (or simulates the rig); tests of the normal
+      // firmware without interface set it to false.
+      civ: { model: 'generic', rigAddress: 0x94, controllerAddress: 0xE0, baud: 19200, pollMs: 200, available: true },
       civModels: fw.civModels,
       // Firmware defaults (config/Settings.h CatSettings).
-      serial: { model: 'ftdx10', baud: 9600, stopBits: 2, pollMs: 200, autoInfo: false },
+      serial: { model: 'ftdx10', baud: 9600, stopBits: 2, pollMs: 200, autoInfo: false, available: true },
       serialModels: fw.catModels,
       // Firmware defaults (config/Settings.h LoggerSettings): N1MM port, both slots free (learnt from the first packets).
       logger: { port: 12060, stations: ['', ''] },
@@ -193,7 +197,8 @@ function makeDevice(options = {}) {
   };
 
   dev.state = () => ({
-    uptimeS: dev.uptimeS, lowMemoryRestart: dev.lowMemoryRestart, network: dev.network, hotSwitch: dev.hotSwitch,
+    uptimeS: dev.uptimeS, lowMemoryRestart: dev.lowMemoryRestart, saveFailed: dev.saveFailed, network: dev.network, hotSwitch: dev.hotSwitch,
+    switchFault: dev.switchFault ? { active: true, ...dev.switchFault } : { active: false },
     // Every slice carries run/role (empty outside the logger source); "stations" only with the logger source.
     radio: (({ stations, ...radio }) => ({
       ...radio, slices: radio.slices.map(sl => ({ run: '', role: '', ...sl })), ...dev.source === 'logger' ? { stations: stations || [] } : {},
@@ -207,7 +212,7 @@ function makeDevice(options = {}) {
   // A fire record as the device reports it.
   dev.makeFire = (o = {}) => ({
     seq: 1, url: RELAY + '/set1/0/1', manual: false, off: false, rule: 0, slice: 'A', ok: true, code: 200, error: '',
-    atUptimeS: 970, ms: 35, ...o,
+    atUptimeS: 970, ms: 35, tries: 1, ...o,
   });
 
   const channels = () => (dev.source === 'civ' ? civChannels(dev.connection.civ.model) : dev.source === 'serial' ? fw.channels.serial
@@ -246,7 +251,11 @@ function makeDevice(options = {}) {
       return ok();
     },
     'POST /api/fire': body => (/^http:\/\//i.test(body.url || '') ? ok() : fail('URL must start with http://')),
-    'GET /api/connection': () => ({ source: dev.source, ...dev.connection }),
+    // ?models=0: without the rig model tables (the page has them after its first request).
+    'GET /api/connection': q => {
+      const { civModels, serialModels, ...rest } = dev.connection;
+      return { source: dev.source, ...q.models === '0' ? rest : dev.connection };
+    },
     'POST /api/connection': body => {
       if (body.source !== undefined && !['flex', 'civ', 'serial', 'logger'].includes(body.source)) return fail('Source must be "flex", "civ", "serial" or "logger"');
       const key = (body.civ && body.civ.model) || dev.connection.civ.model;
@@ -278,7 +287,7 @@ function makeDevice(options = {}) {
         if (onSub) return fail(onSub + (onSub === 1 ? ' rule uses' : ' rules use') + ' Sub, which the ' + model.name + ' does not have. Remove Sub from the rules first.');
       }
       dev.connection.host = body.host; dev.connection.port = body.port;
-      if (body.civ) dev.connection.civ = { ...body.civ, model: key };
+      if (body.civ) dev.connection.civ = { ...dev.connection.civ, ...body.civ, model: key };
       dev.connection.serial = serial;
       dev.connection.logger = { port: logPort, stations: logStations };
       if (body.source === undefined || body.source === dev.source) {
@@ -400,7 +409,17 @@ function makeDevice(options = {}) {
       });
       return ok();
     },
-    'POST /api/auth': body => { dev.settings.authUser = body.user; return ok(); },
+    // As config/SettingsValidator.cpp validateAuth.
+    'POST /api/auth': body => {
+      const user = typeof body.user === 'string' ? body.user : '', password = typeof body.password === 'string' ? body.password : '';
+      const ascii = text => /^[\x20-\x7e]*$/.test(text);
+      if (user.length < 1 || user.length > 32) return fail(fw.auth.userLength);
+      if (user.includes(':')) return fail(fw.auth.colon);
+      if (password.length < 4 || password.length > 64) return fail(fw.auth.passwordLength);
+      if (!ascii(user) || !ascii(password)) return fail(fw.auth.characters);
+      dev.settings.authUser = user;
+      return ok();
+    },
     'POST /api/reboot': () => ok(true),
     'POST /api/factory-reset': body => (body.confirm === fw.factoryResetWord ? ok(true) : fail('Confirmation missing')),
     'GET /api/backup': () => ({
@@ -504,6 +523,20 @@ function makeDevice(options = {}) {
     return json.__error ? { status: json.__status || 400, json: { ok: false, error: json.__error } } : { status: 200, json };
   };
 
+  // What web/HttpServer answers before a handler runs: a request too large for the receive buffer (413), a POST
+  // without a JSON or binary content type (415, so a page of another site cannot post with the stored login), a
+  // large POST while the heap is low (503), a JSON body over the limit of web/JsonRoutes (413). null = handled.
+  dev.refuse = (method, path, contentType, length) => {
+    const error = (status, text) => ({ status, json: { ok: false, error: text } });
+    if (length > fw.requestLimits.maxRequest) return error(413, fw.requestLimits.tooLarge);
+    if (method !== 'POST') return null;
+    const type = String(contentType || '').toLowerCase().split(';')[0].trim();
+    if (!fw.requestLimits.postTypes.includes(type)) return error(415, fw.requestLimits.postTypeError);
+    if (dev.shedding && length > fw.shedding.maxBody) return error(503, fw.shedding.error);
+    if (path !== '/api/update' && length > fw.requestLimits.maxJsonBody) return error(413, fw.requestLimits.tooLarge);
+    return null;
+  };
+
   dev.install = async page => {
     await page.route('**/api/**', async route => {
       const req = route.request();
@@ -516,9 +549,8 @@ function makeDevice(options = {}) {
       // POST /api/update: query parameters plus the raw chunk (recorded without the bytes).
       if (method === 'POST' && path === '/api/update') body = { ...query, data: req.postDataBuffer() || Buffer.alloc(0) };
       dev.calls.push({ path, method, body: body && body.data ? { ...query, length: body.data.length } : body });
-      if (dev.shedding && method === 'POST' && (req.postDataBuffer() || Buffer.alloc(0)).length > fw.shedding.maxBody) {
-        return route.fulfill({ status: 503, json: { ok: false, error: fw.shedding.error } });
-      }
+      const early = dev.refuse(method, path, req.headers()['content-type'], (req.postDataBuffer() || Buffer.alloc(0)).length);
+      if (early) return route.fulfill(early);
 
       const answer = dev.respond(path, method, body);
       if (!answer) return route.fulfill({ status: 404, json: { ok: false, error: 'not found' } });

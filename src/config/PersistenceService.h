@@ -16,8 +16,17 @@ class ISaveScheduler {
   virtual void requestFactoryReset() = 0;
 };
 
+// The request that changed settings or rules was answered before the flash write, so a failed write is reported
+// in the live state instead.
+class ISaveStatus {
+ public:
+  virtual ~ISaveStatus() = default;
+  // The last save of settings or rules failed: what runs now is lost at the next restart.
+  virtual bool saveFailed() const = 0;
+};
+
 // Writes to flash later in loop(), so request handlers can answer before the slow flash write.
-class PersistenceService : public ISaveScheduler {
+class PersistenceService : public ISaveScheduler, public ISaveStatus {
  public:
   PersistenceService(const Settings& settings, ISettingsRepository& settingsRepository, const RuleEngine& rules,
                      IRuleRepository& ruleRepository, ISystemControl& system)
@@ -34,6 +43,7 @@ class PersistenceService : public ISaveScheduler {
   void loop();
   // A save or factory reset waits for the next loop().
   bool pending() const { return settingsDirty_ || rulesDirty_ || factoryResetPending_; }
+  bool saveFailed() const override { return settingsFailed_ || rulesFailed_; }
 
  private:
   void factoryReset();
@@ -46,6 +56,8 @@ class PersistenceService : public ISaveScheduler {
   bool settingsDirty_ = false;
   bool rulesDirty_ = false;
   bool factoryResetPending_ = false;
+  bool settingsFailed_ = false;
+  bool rulesFailed_ = false;
 };
 
 }  // namespace bumblebxx

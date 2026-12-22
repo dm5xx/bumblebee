@@ -165,6 +165,36 @@ test.describe('editing', () => {
     await expect(page.locator('#rulesMsg')).toHaveText('2 rules have conflicts. Fix the marked rules to save.');
   });
 
+  test('ranges may overlap on a shared slice when the antennas differ', async ({ app }) => {
+    const { page } = app;
+    // Rule 2 has RX ANT1 and TX "Any"; rule 1 has "Any" for both, which matches every antenna.
+    await cell(page, 1).from.fill('14.1');
+    await cell(page, 1).to.fill('14.2');
+    await expect(hintOf(page, 0)).toContainText('overlaps #2 on slice A');
+    await cell(page, 0).rx.selectOption('ANT2');
+    await expect(hintOf(page, 0)).toBeHidden();
+    await expect(hintOf(page, 1)).toBeHidden();
+    await expect(page.locator('#save')).toBeEnabled();
+    // Same RX antenna: both rules could match at once, also when only one of them names a TX antenna.
+    await cell(page, 0).rx.selectOption('ANT1');
+    await expect(hintOf(page, 0)).toContainText('overlaps #2 on slice A');
+    await cell(page, 0).tx.selectOption('ANT1');
+    await expect(hintOf(page, 0)).toContainText('overlaps #2 on slice A');
+    await expect(page.locator('#save')).toBeDisabled();
+    // Two different TX antennas alone are enough.
+    await cell(page, 1).tx.selectOption('ANT2');
+    await expect(hintOf(page, 0)).toBeHidden();
+    await expect(page.locator('#save')).toBeEnabled();
+  });
+
+  test('the explanation of the rules is folded until asked for', async ({ app }) => {
+    const { page } = app;
+    await expect(page.locator('#rulesHelp')).toBeHidden();
+    await page.locator('details.help summary', { hasText: 'How rules work' }).click();
+    await expect(page.locator('#rulesHelp')).toBeVisible();
+    await expect(page.locator('#rulesHelp')).toContainText('ON URL');
+  });
+
   test('unchecking the shared slice resolves the overlap', async ({ app }) => {
     const { page } = app;
     await cell(page, 1).from.fill('14.1');

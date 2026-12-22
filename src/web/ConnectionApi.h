@@ -21,10 +21,14 @@ struct ConnectionApiDependencies {
   // FlexRadio address, applied without reboot.
   INetworkEndpoint& radioEndpoint;
   ISystemControl& system;
+  // A serial interface for the CI-V / serial CAT source exists (or the simulation's virtual rigs): without one
+  // the page does not offer the source, as it could never connect and switching to it deletes the rules.
+  bool civPort = false;
+  bool catPort = false;
 };
 
 // GET/POST /api/connection: the active source and its settings (FlexRadio, Icom CI-V, serial CAT, contest logger)
-// on the Connect page. Another source is saved and the device reboots without rules. Logger port and station slots
+// on the Connect page. GET ...?models=0 leaves out the rig model tables, which never change (the page polls). Another source is saved and the device reboots without rules. Logger port and station slots
 // apply live.
 class ConnectionApi {
  public:

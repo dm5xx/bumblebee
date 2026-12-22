@@ -4,6 +4,7 @@
 
 #include "app/HealthMonitor.h"
 #include "app/RadioHub.h"
+#include "config/PersistenceService.h"
 #include "config/Settings.h"
 #include "core/FireHistory.h"
 #include "core/IRadioSource.h"
@@ -40,8 +41,15 @@ void writeSourceView(JsonObject out, SourceId source);
 class StateJsonBuilder {
  public:
   StateJsonBuilder(const RadioHub& radios, const RuleEngine& rules, const IFireLog& fireLog,
-                   const INetworkStatus& network, const IHealthStatus& health, const IBeaconStatus& beacon)
-      : radios_(radios), rules_(rules), fireLog_(fireLog), network_(network), health_(health), beacon_(beacon) {}
+                   const INetworkStatus& network, const IHealthStatus& health, const IBeaconStatus& beacon,
+                   const ISaveStatus& saves)
+      : radios_(radios),
+        rules_(rules),
+        fireLog_(fireLog),
+        network_(network),
+        health_(health),
+        beacon_(beacon),
+        saves_(saves) {}
 
   void write(JsonObject out) const;
   // The logger source's stations (radio.stations in the state); nullptr for other sources.
@@ -54,6 +62,7 @@ class StateJsonBuilder {
   const INetworkStatus& network_;
   const IHealthStatus& health_;
   const IBeaconStatus& beacon_;
+  const ISaveStatus& saves_;
   const LoggerStations* loggerStations_ = nullptr;
 };
 

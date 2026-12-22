@@ -38,6 +38,8 @@ h2{margin:0 0 12px;font-size:15px;display:flex;gap:10px;align-items:center;flex-
 .bcn{width:12px;height:12px;border-radius:50%;background:var(--gray);flex:none}
 .bcn.on{background:var(--neon);box-shadow:0 0 6px var(--neon)}
 .hs{border-color:var(--red);color:var(--red);font-weight:600}
+details.help{margin:6px 0}
+details.help summary{cursor:pointer;font-size:13px;opacity:.75}
 .sls{display:flex;gap:8px}
 .sls label{display:flex;gap:3px;align-items:center;font-size:13px}
 .sls input{width:auto;margin:0}
@@ -134,8 +136,10 @@ input:disabled{opacity:.4}
 </header>
 <main>
   <div class="card hs" id="memRestart" hidden><h2>Bumblebxx restarted</h2>Its memory ran low, so it restarted by itself at a quiet moment. Rules and switched devices were kept as they were. <button class="x" id="memRestartOk">OK</button></div>
+  <div class="card hs" id="switchFault" hidden><h2>Switching failed</h2><span id="switchFaultText"></span></div>
+  <div class="card hs" id="saveFailed" hidden><h2>Saving failed</h2>Bumblebxx could not write its settings or rules to its memory. They work as shown until the next restart and are lost then. Save again; if this message stays, download a backup on the Settings page.</div>
   <section id="tab-status" class="on">
-    <div class="card hs" id="hotSwitch" hidden><h2>Hotswitch protect</h2>PTT is pressed: a rule was held back and will not fire.</div>
+    <div class="card hs" id="hotSwitch" hidden><h2>Hotswitch protect</h2>PTT is pressed: a rule is held back and fires when the transmission ends.</div>
     <div id="slices"></div>
     <div class="card" id="noSlice"><h2><span id="noSliceText">Radio disconnected</span></h2></div>
     <div class="card" id="stCard" hidden><div class="l">Logger stations</div><table><tbody id="stList"></tbody></table></div>
@@ -160,7 +164,7 @@ input:disabled{opacity:.4}
     </div>
     <div class="card" id="rulesCard">
       <h2>Rules</h2>
-      <p class="l" id="rulesHelp"></p>
+      <details class="help"><summary>How rules work</summary><p class="l" id="rulesHelp"></p></details>
       <div class="tw"><table>
         <thead><tr><th class="w1">#</th><th class="wb bo">Band</th><th class="wf fq">From (MHz)</th><th class="wf fq">To (MHz)</th><th class="w1" id="thCh">Slices</th><th class="wa fq" id="thRx">RX ant</th><th class="wa fq tx2">TX ant</th><th class="w1 tg" title="Run/S&amp;P and station role reported by the logger">Run / role</th><th>ON URL</th><th>OFF URL</th><th class="w1"></th><th class="w1"></th><th class="w1"></th></tr></thead>
         <tbody id="rules"></tbody>
@@ -169,8 +173,8 @@ input:disabled{opacity:.4}
         <button class="x" id="add">+ Add rule</button>
         <button class="x" id="defaults">Default</button>
         <button class="x d" id="clear">Clear</button>
-        <button class="x" id="rsSave" title="Download the rules and placeholders shown here as a file">Save ruleset</button>
-        <button class="x" id="rsLoad" title="Load rules and placeholders from a file into the editor">Load ruleset...</button>
+        <button class="x" id="rsSave" title="Download the rules and placeholders shown here as a file">Export file</button>
+        <button class="x" id="rsLoad" title="Load rules and placeholders from a file into the editor">Import file...</button>
         <input type="file" id="rsFile" accept=".json,application/json" hidden>
         <button class="x p" id="save">Save rules</button>
         <span class="l" id="count"></span>
@@ -186,6 +190,7 @@ input:disabled{opacity:.4}
         <label for="src">Source</label><select id="src"><option value="flex">FlexRadio (SmartSDR network)</option><option value="civ">Icom CI-V</option><option value="serial">Yaesu / Kenwood / Elecraft (serial CAT)</option><option value="logger">Contest logger (N1MM, DXLog, OpsLog over UDP)</option></select>
       </div>
       <p class="l">One source drives the rules. Switching the source deletes all rules and reboots.</p>
+      <p class="l" id="srcHint" hidden>Icom CI-V and serial CAT need a serial interface, which this Bumblebxx does not have yet: they cannot be chosen.</p>
       <div class="form" id="flexForm">
         <label for="host">IP address</label><input id="host" placeholder="e.g. 192.168.1.50 (empty = disabled)">
         <label for="port">Port</label><input id="port" type="number" min="1" max="65535" value="4992">
@@ -267,6 +272,7 @@ input:disabled{opacity:.4}
     <div class="card">
       <h2>Device</h2>
       <table><tbody id="dev"></tbody></table>
+      <details class="help"><summary>Diagnostics</summary><table><tbody id="diag"></tbody></table></details>
     </div>
     <div class="card">
       <h2>Network</h2>
@@ -284,7 +290,7 @@ input:disabled{opacity:.4}
     <div class="card">
       <h2>Hotswitch protect</h2>
       <label class="chk"><input type="checkbox" id="hsp"> Show the PTT state in front of each slice and never fire rules while transmitting</label>
-      <p class="l">A rule that settles while PTT is pressed is dropped; it does not fire after release either.</p>
+      <p class="l">A rule that settles while PTT is pressed is held back and fires when the transmission ends (of several, the last one).</p>
       <div class="msg" id="hspMsg"></div>
     </div>
     <div class="card">
@@ -349,6 +355,7 @@ input:disabled{opacity:.4}
         <button class="x p" id="fwInstall" disabled>Install</button>
         <input type="file" id="fwFile" accept=".bin,application/octet-stream" hidden>
       </div>
+      <div class="row" id="fwReloadRow" hidden><button class="x p" id="fwReload">Reload page</button></div>
       <div class="l" id="fwFileInfo"></div>
       <progress id="fwBar" max="1" value="0" hidden></progress>
       <div class="msg" id="fwMsg"></div>
@@ -487,6 +494,16 @@ function showMemRestart(s) {
   $('memRestart').hidden = !(s.lowMemoryRestart && !(seen && Math.abs(seen - bootStart(s)) < 120));
 }
 action('memRestartOk', () => { if (state) localStorage.setItem('bbMemRestartSeen', String(Math.round(bootStart(state)))); $('memRestart').hidden = true; });
+// A rule's call failed, also when repeated: the device may not be switched as "Active rules" says.
+function showSwitchFault(f) {
+  $('switchFault').hidden = !(f && f.active);
+  if (!f || !f.active) return;
+  const what = (f.rule >= 0 ? 'Rule #' + (f.rule + 1) : 'A removed rule') + ' ' + (f.off ? 'OFF' : 'ON');
+  const why = f.error || 'HTTP ' + f.code;
+  $('switchFaultText').textContent = what + (f.tries > 1 ? ' was called twice without success (' : ' failed (') + why + '): ' + f.url + '. '
+    + (f.off ? 'The ON URL of the new rule was not called: the device is still switched as before.' : 'The device is probably not switched as the active rule says.')
+    + ' Check the device and its address; this warning goes when the next switch succeeds.';
+}
 function applyState(s) {
   state = s;
   showMemRestart(s);
@@ -505,6 +522,8 @@ function applyState(s) {
   applyStations(r.stations);
   applyBeacon(s.beacon);
   $('hotSwitch').hidden = !(s.hotSwitch.enabled && s.hotSwitch.holding);
+  showSwitchFault(s.switchFault);
+  $('saveFailed').hidden = !s.saveFailed;
   if (r.rxAntennas || r.txAntennas) {
     const key = r.rxAntennas + '|' + r.txAntennas;
     if (key !== antKey) {
@@ -541,7 +560,7 @@ async function loadFires() {
 const agoS = s => s < 60 ? s + ' s ago' : s < 3600 ? Math.floor(s / 60) + ' min ago' : Math.floor(s / 3600) + ' h ' + Math.floor(s % 3600 / 60) + ' min ago';
 const ago = at => agoS(Math.max(0, (state ? state.uptimeS : fires.uptimeS) - at));
 const fireResult = f => f.error.startsWith('skipped') ? f.error
-  : (f.ok ? 'HTTP ' + f.code : f.error ? 'failed: ' + f.error : 'failed: HTTP ' + f.code) + ', ' + f.ms + ' ms';
+  : (f.ok ? 'HTTP ' + f.code : f.error ? 'failed: ' + f.error : 'failed: HTTP ' + f.code) + ', ' + f.ms + ' ms' + (f.tries > 1 ? ', 2nd try' : '');
 function showFires() {
   $('fires').replaceChildren(...fires.recent.length ? fires.recent.map(f => el('div', {},
     el('div', {}, el('span', {className: 'dot' + (f.ok ? '' : ' bad')}), ago(f.atUptimeS) + '  \u00b7  ' + chWord + ' ' + f.slice + '  \u00b7  #' + (f.rule + 1) + ' ' + (f.off ? 'OFF' : 'ON') + '  \u00b7  ' + fireResult(f)),
@@ -571,11 +590,22 @@ function startPoll() {
 }
 function socket() {
   const ws = new WebSocket('ws://' + location.host + '/ws');
-  let alive = 0;
-  const watch = () => { clearTimeout(alive); alive = setTimeout(() => ws.close(), 5000); };
+  let alive = 0, gone = false;
+  // Leaves the socket at once: after a silent loss (cable, restart) a browser can take minutes to report it closed.
+  const drop = () => {
+    if (gone) return;
+    gone = true;
+    clearTimeout(alive);
+    ws.onopen = ws.onmessage = ws.onclose = null;
+    try { ws.close(); } catch (e) {}
+    if (!poll) setLink($('live'), 'connecting', 'reconnecting');
+    startPoll();
+    setTimeout(socket, 5000);
+  };
+  const watch = () => { clearTimeout(alive); alive = setTimeout(drop, 5000); };
   ws.onopen = () => { clearInterval(poll); poll = null; setLink($('live'), 'connected', 'live'); watch(); };
   ws.onmessage = e => { watch(); try { applyState(JSON.parse(e.data)); } catch (err) {} };
-  ws.onclose = () => { clearTimeout(alive); startPoll(); setTimeout(socket, 5000); };
+  ws.onclose = drop;
 }
 
 /* rules */
@@ -618,7 +648,9 @@ function tagSelects(rule) {
   return el('div', {className: 'tgs'}, run, role);
 }
 // Run/S&P or roles that cannot both hold: such rules may share a range (firmware Rule::excludes).
-const excludes = (a, b) => (a.run && b.run && a.run !== b.run) || (a.role && b.role && a.role !== b.role);
+// As Rule::excludes on the device: no channel state can match both rules.
+const excludes = (a, b) => (a.run && b.run && a.run !== b.run) || (a.role && b.role && a.role !== b.role)
+  || (a.rx && b.rx && a.rx !== b.rx) || (a.tx && b.tx && a.tx !== b.tx);
 const chNames = mask => channels.filter(c => mask & (1 << c.bit)).map(c => c.name);
 const urlOk = url => !url || /^http:\/\/[^\s/?#@:]+(:\d{1,5})?([/?#]\S*)?$/i.test(url);
 
@@ -772,7 +804,7 @@ function render() {
   $('thCh').textContent = chWord + 's';
   $('thRx').textContent = single ? 'Antenna' : 'RX ant';
   $('rulesHelp').textContent = (freqRules
-    ? 'When a checked ' + w + ' settles inside a range with the chosen ' + (single ? 'antenna' : 'RX and TX antenna') + ', its ON URL is called (HTTP GET); switching the antenna counts like tuning. It is not called again while another checked ' + w + ' is already in that rule. Frequencies in MHz; ranges of rules sharing a ' + w + ' must not overlap, whatever their antennas. "Any" matches every antenna.'
+    ? 'When a checked ' + w + ' settles inside a range with the chosen ' + (single ? 'antenna' : 'RX and TX antenna') + ', its ON URL is called (HTTP GET); switching the antenna counts like tuning. It is not called again while the rule is still switched on and another checked ' + w + ' is in it; the ' + w + ' moved last decides. Frequencies in MHz; ranges of rules sharing a ' + w + ' must not overlap, unless the rules name different antennas. "Any" matches every antenna.'
       + (tagRules ? ' Run / role: the logger\'s Run or S&P setting and the station role (DXLog); rules with Run and S&P, or with two different roles, may share a range. ' + w + ' 1-TX follows the radio station 1 transmits on.' : '')
     : 'This radio only reports the band. When it changes to a band with a rule, its ON URL is called (HTTP GET).')
     + ' Before that, the OFF URL of the rule switched on last (on any ' + w + ') is called; if it fails, the ON URL is not called. Rules without ON URL call nothing.';
@@ -879,7 +911,7 @@ action('save', saveRules);
 const RULESET_FORMAT = 'bumblebxx-ruleset';
 const stamp = d => d.getFullYear() + '-' + [d.getMonth() + 1, d.getDate()].map(n => String(n).padStart(2, '0')).join('-') + '-' + [d.getHours(), d.getMinutes(), d.getSeconds()].map(n => String(n).padStart(2, '0')).join('');
 action('rsSave', () => {
-  if (!showChecks()) return msg('rulesMsg', 'Fix the marked errors before saving the ruleset.', 'err');
+  if (!showChecks()) return msg('rulesMsg', 'Fix the marked errors before exporting the ruleset.', 'err');
   const now = new Date();
   const data = {format: RULESET_FORMAT, version: 1, source: ruleSource, savedAt: now.toISOString(), placeholders: placeholdersOut(), rules: rulesOut()};
   const a = el('a', {href: URL.createObjectURL(new Blob([JSON.stringify(data, null, 2)], {type: 'application/json'})), download: 'bumblebxx-ruleset-' + ruleSource + '-' + stamp(now) + '.json'});
@@ -887,7 +919,7 @@ action('rsSave', () => {
   a.click();
   a.remove();
   setTimeout(() => URL.revokeObjectURL(a.href), 1000);
-  msg('rulesMsg', 'Ruleset saved: ' + a.download + (dirty ? ' (not yet saved on the device)' : ''), 'ok');
+  msg('rulesMsg', 'Ruleset exported: ' + a.download + (dirty ? ' (not yet saved on the device)' : ''), 'ok');
 });
 action('rsLoad', () => $('rsFile').click());
 // Checks a ruleset file; returns an error text or null.
@@ -986,14 +1018,26 @@ const sbHint = m => catHint(m) + (m && m.family === 'yaesu' ? ' On the OM4000A c
 }));
 const syncSource = () => { const s = $('src').value; $('flexForm').hidden = s !== 'flex'; $('civForm').hidden = s !== 'civ'; $('catForm').hidden = s !== 'serial'; $('logForm').hidden = s !== 'logger'; };
 $('src').addEventListener('change', syncSource);
+// A source without its serial interface could never connect, and switching to it deletes the rules: not offered.
+function showPorts(d) {
+  let missing = false;
+  [['civ', d.civ], ['serial', d.serial]].forEach(([key, s]) => {
+    const off = !!s && s.available === false && d.source !== key;
+    $('src').querySelector('option[value="' + key + '"]').disabled = off;
+    missing = missing || off;
+  });
+  $('srcHint').hidden = !missing;
+}
 async function loadConn(form) {
   if (connBusy) return;
   connBusy = true;
   try {
-    const d = await api('/api/connection');
+    // The model tables never change: once they are here, the 5 s refresh leaves them out.
+    const d = await api('/api/connection' + (civModels.length && catModels.length ? '?models=0' : ''));
     connSource = d.source; connModel = d.civ.model;
-    fillCivModels(d.civModels);
+    if (d.civModels) fillCivModels(d.civModels);
     fillCatModels(d.serialModels);
+    showPorts(d);
     if (form) {
       $('src').value = d.source;
       $('host').value = d.host; $('port').value = d.port;
@@ -1184,8 +1228,8 @@ async function loadSettings() {
     const c = d.netConfig;
     fill($('dev'), [['Firmware', d.version], ['Hostname', d.hostname + '.local'], ['Network', d.network + (d.link ? ', ' + d.link : '')],
       ['Address mode', c.dhcp ? 'DHCP' : 'static'], ['IP address', d.ip || '-'], ['DNS server', d.dnsServer || '-'], ['MAC address', d.mac || '-'],
-      ['Uptime', Math.floor(s.uptimeS / 3600) + ' h ' + Math.floor(s.uptimeS % 3600 / 60) + ' min'],
-      ['Free heap', s.freeHeap + ' bytes (min ' + s.minFreeHeap + ', largest block ' + s.maxFreeBlock + ', outside the largest block ' + s.heapOutsideLargestBlock + ' %; the heap consists of separate RAM regions, so this is never 0)'],
+      ['Uptime', Math.floor(s.uptimeS / 3600) + ' h ' + Math.floor(s.uptimeS % 3600 / 60) + ' min']]);
+    fill($('diag'), [['Free heap', s.freeHeap + ' bytes (min ' + s.minFreeHeap + ', largest block ' + s.maxFreeBlock + ', outside the largest block ' + s.heapOutsideLargestBlock + ' %; the heap consists of separate RAM regions, so this is never 0)'],
       ['Loop stack', s.loopStackFree + ' of 8192 bytes free at the lowest'],
       ...s.cpu ? [['CPU load', 'core 0: ' + s.cpu.core0 + ' %, core 1: ' + s.cpu.core1 + ' % (last second); longest loop pass ' + s.cpu.maxLoopMs + ' ms (last 1-2 min)']] : [],
       ['Last reset', s.resetReason]]);
@@ -1329,7 +1373,9 @@ action('fwInstall', async () => {
     fwImage = null;
     $('fwFileInfo').textContent = '';
     if (after.running !== img.info) throw new Error('Bumblebxx still runs ' + fwText(after.running) + ': the new firmware did not start');
-    msg('fwMsg', 'Bumblebxx runs ' + fwText(after.running) + ' now.', 'ok');
+    // This page still is the old firmware's: the new one brings its own.
+    msg('fwMsg', 'Bumblebxx runs ' + fwText(after.running) + ' now. Reload the page to get its web pages.', 'ok');
+    $('fwReloadRow').hidden = false;
   } catch (e) { msg('fwMsg', 'Update failed: ' + e.message, 'err'); }
   finally {
     fwBusy = false;
@@ -1337,6 +1383,7 @@ action('fwInstall', async () => {
     loadUpdate();
   }
 });
+action('fwReload', () => location.reload());
 action('restore', () => $('file').click());
 $('file').addEventListener('change', async e => {
   const file = e.target.files[0];

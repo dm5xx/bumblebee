@@ -12,10 +12,11 @@ namespace bumblebxx {
 
 // Per channel (core/Channels.h): fires a rule's URL when the channel's frequency and antennas
 // settle in a rule other than its active one. Matching no rule keeps the active rule, so
-// returning to it does not fire again. A rule does not fire while another of its channels is
-// already settled in it, whichever source that channel belongs to.
+// returning to it does not fire again. A rule does not fire while it is on already: another of its
+// channels is settled in it and no other rule was switched on since (the channel moved last wins).
 // Hotswitch protect: while a source transmits, a rule that settles on one of its channels becomes
-// active without firing. Other sources keep switching.
+// active without firing; the rule held back last fires when the transmission ends. Other sources
+// keep switching.
 class RuleEngine {
  public:
   static constexpr int kNoRule = -1;
@@ -40,7 +41,8 @@ class RuleEngine {
   void setHotSwitchProtect(bool enabled);
   void setTransmitting(SourceId source, bool transmitting);
   bool hotSwitchProtect() const { return protect_; }
-  // True while a source transmits after a rule of it was held back during this transmission.
+  // True while a source transmits after a rule of it was held back during this transmission; it fires when the
+  // transmission ends or the protection is switched off.
   bool holding() const;
   bool holding(SourceId source) const { return sources_[static_cast<size_t>(source)].held; }
 
@@ -72,11 +74,15 @@ class RuleEngine {
   struct SourceTracking {
     bool transmitting = false;
     bool held = false;
+    int heldChannel = -1;  // its active rule fires when the transmission ends
+    int on = kNoRule;      // the rule this source asked for last, taken as switched on
   };
 
   int findRule(size_t channel) const;
   void evaluate(size_t channel, uint32_t nowMs);
-  bool otherChannelInRule(size_t channel, int rule) const;
+  void switchToActive(size_t channel);
+  void release(SourceTracking& owner);
+  bool alreadyOn(size_t channel, int rule) const;
 
   IUrlTrigger& trigger_;
   const uint32_t debounceMs_;

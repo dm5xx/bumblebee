@@ -42,14 +42,17 @@ void LiveStatePublisher::loop() {
   state_.write(doc.to<JsonObject>());
   message_.clear();
   serializeJson(doc, message_);
-  if (!forceSend_ && message_ == lastMessage_) return;
+  // FNV-1a. Two different states with the same hash would only delay the page until uptimeS changes (1 s).
+  uint32_t hash = 2166136261u;
+  for (const char c : message_) hash = (hash ^ static_cast<uint8_t>(c)) * 16777619u;
+  if (!forceSend_ && hash == lastHash_) return;
   forceSend_ = false;
-  lastMessage_.swap(message_);
+  lastHash_ = hash;
 
   // A skipped client catches up with the next message (uptime changes every second).
   for (mg_connection* c = manager_.conns; c != nullptr; c = c->next) {
     if (!c->is_websocket || !c->is_accepted || c->is_closing || c->send.len > kMaxQueuedBytes) continue;
-    mg_ws_send(c, lastMessage_.data(), lastMessage_.size(), WEBSOCKET_OP_TEXT);
+    mg_ws_send(c, message_.data(), message_.size(), WEBSOCKET_OP_TEXT);
   }
 }
 

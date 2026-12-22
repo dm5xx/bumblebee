@@ -2,6 +2,7 @@
 
 #include <cstdint>
 #include <string>
+#include <vector>
 
 #include "core/Channels.h"
 
@@ -37,6 +38,8 @@ class IUrlTrigger {
   virtual int switchedOnRule(SourceId source) const = 0;
   // After a planned restart: the job's rule is still on at the device, take it as switched on without a call.
   virtual void assumeOn(const SwitchJob& job) = 0;
+  // The rule list changed: newIndex[old] is the rule's index now, -1 if it is gone. Its URLs as switched on stay.
+  virtual void renumberRules(const std::vector<int>& newIndex) { (void)newIndex; }
 };
 
 struct FireResult {
@@ -47,6 +50,7 @@ struct FireResult {
   std::string error;
   uint32_t atUptimeS = 0;
   uint32_t durationMs = 0;
+  uint8_t attempts = 1;  // 2: the first call failed and was repeated
 
   // Unreachable, timed out or HTTP 400 and above count as failed.
   bool ok() const { return error.empty() && httpCode > 0 && httpCode < 400; }
@@ -59,6 +63,9 @@ class IFireLog {
   virtual ~IFireLog() = default;
   virtual const FireResult& lastResult() const = 0;
   virtual bool busy() const = 0;
+  // The failed call of the last rule switch (after its repeat): the device may not be switched as the active rule
+  // says. sequence == 0 while the last switch went through.
+  virtual const FireResult& switchFault() const = 0;
   // Calls made by rules only.
   virtual const FireHistory& history() const = 0;
 };

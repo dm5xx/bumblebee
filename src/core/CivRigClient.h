@@ -6,6 +6,7 @@
 #include "core/CivProtocol.h"
 #include "core/ICivPort.h"
 #include "core/IRadioSource.h"
+#include "core/PollCycle.h"
 
 namespace bumblebxx {
 
@@ -29,12 +30,12 @@ struct CivLinkConfig {
 // Rigs with main + sub receiver: which one is selected (07 D2) and the other one's frequency/mode
 // (25/26 01), so Main and Sub stay the physical receivers when the operator switches; if the rig
 // refuses 07 D2 the selected receiver counts as Main. Rigs with antennas: command 12 (ANT1..ANTn).
-// Queries the rig does not support (NG reply, or no answer while it answers others) are dropped
-// until the link is lost. Model facts: knowledge/civ.md.
+// Queries the rig does not support (NG reply or no answer 3x in a row while it answers others) are
+// dropped until the link is lost. Model facts: knowledge/civ.md.
 class CivRigClient {
  public:
   static constexpr uint32_t kSilenceTimeoutMs = 3000;
-  static constexpr uint8_t kMaxMisses = 3;
+  static constexpr uint8_t kMaxMisses = PollCycle<1>::kMaxMisses;
 
   void configure(const CivLinkConfig& config, uint32_t nowMs);
   const CivLinkConfig& config() const { return config_; }
@@ -53,7 +54,7 @@ class CivRigClient {
 
   void reset(uint32_t nowMs);
   void handle(const civ::Frame& frame, uint32_t nowMs);
-  void sendQuery(Query query, uint32_t nowMs);
+  void sendQuery(Query query);
   void markUnsupported(Query query);
   bool wanted(Query query) const;
   // Rebuilds state_ from the decoded values; true when it changed. Only called when dirty_.
@@ -64,12 +65,7 @@ class CivRigClient {
   civ::FrameParser parser_;
   RadioState state_;
 
-  bool supported_[kQueryCount] = {};
-  uint8_t misses_[kQueryCount] = {};
-  bool pending_ = false;
-  Query pendingQuery_ = Frequency;
-  Query nextQuery_ = Frequency;
-  uint32_t lastPollMs_ = 0;
+  PollCycle<kQueryCount> poll_;
   uint32_t lastHeardMs_ = 0;
   bool heard_ = false;
   uint32_t framesReceived_ = 0;

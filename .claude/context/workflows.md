@@ -34,6 +34,12 @@
 - CI-V as source: `dev.useSource('civ')`. Simulation firmware: `test.use({ simBuild: true })` (page `/?sim`, `/api/sim`).
 - `serve.js` and `mock/page.js` serve the page through `tools/web_variant.py` (needs python), like the firmware build.
 - Failure injection: `dev.fail['POST /api/rules'] = 'message'`; push live state: change `dev.radio`, call `dev.push()`.
+- `dev.refuse()` answers like HttpServer before a handler: 415 for a POST without `application/json` /
+  `application/octet-stream`, 413 over the request limits. A new client (script, curl, load tool) must send
+  `-H "Content-Type: application/json"` with every POST, also with `{}`.
+- README screenshots (`docs/img/*.png`) come from the mock: 1280x860 viewport, rules/status viewport only, the
+  others full page; renew them when a tab changes visibly (no script in the repo; a short Playwright script with
+  `makeDevice()` + `dev.install(page)` and `pageHtml(false)` does it).
 - Rules for keeping it in sync: see CLAUDE.md.
 
 ## Gotchas

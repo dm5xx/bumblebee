@@ -20,6 +20,7 @@ const char* statusText(int code) {
     case 404: return "Not Found";
     case 409: return "Conflict";
     case 413: return "Payload Too Large";
+    case 415: return "Unsupported Media Type";
     case 503: return "Service Unavailable";
     default: return "";
   }
@@ -44,25 +45,36 @@ void HttpRequest::sendHead(int code, const char* contentType, size_t length, con
 }
 
 void HttpRequest::send(int code, const char* contentType, const void* body, size_t length, const char* extraHeaders) {
+  const size_t offset = connection_->send.len;
   sendHead(code, contentType, length, extraHeaders);
-  if (length > 0) mg_send(connection_, body, length);
+  if (length > 0 && !mg_send(connection_, body, length)) {
+    connection_->send.len = offset;
+    connection_->is_closing = 1;  // out of memory: a head without its body would leave the browser waiting
+    BB_LOG("HTTP reply of %u bytes dropped: out of memory", static_cast<unsigned>(length));
+  }
   finish();
 }
 
 void HttpRequest::sendText(int code, const char* text) { send(code, "text/plain", text, strlen(text)); }
 
 // Serializes straight into the connection's send buffer: no temporary copy of the body on the heap.
-void HttpRequest::sendJson(const JsonDocument& doc, int code, const char* extraHeaders) {
-  const size_t length = measureJson(doc);
+void HttpRequest::sendJson(const JsonDocument& doc, int code, const char* extraHeaders, bool pretty) {
+  const size_t length = pretty ? measureJsonPretty(doc) : measureJson(doc);
+  const size_t head = connection_->send.len;
   sendHead(code, "application/json", length, extraHeaders);
   mg_iobuf& out = connection_->send;
   const size_t offset = out.len;
   // One spare byte for the terminator serializeJson writes; it is cut off again below.
-  if (mg_iobuf_add(&out, offset, nullptr, length + 1) == length + 1 &&
-      serializeJson(doc, reinterpret_cast<char*>(out.buf + offset), length + 1) == length) {
+  bool written = mg_iobuf_add(&out, offset, nullptr, length + 1) == length + 1;
+  if (written) {
+    char* target = reinterpret_cast<char*>(out.buf + offset);
+    const size_t size = pretty ? serializeJsonPretty(doc, target, length + 1) : serializeJson(doc, target, length + 1);
+    written = size == length;
+  }
+  if (written) {
     out.len = offset + length;
   } else {
-    out.len = offset;
+    out.len = head;
     connection_->is_closing = 1;  // out of memory: the announced body cannot follow
     BB_LOG("HTTP reply of %u bytes dropped: out of memory", static_cast<unsigned>(length));
   }
@@ -125,7 +137,20 @@ void HttpServer::handleEvent(mg_connection* connection, int event, void* eventDa
       if (connection->is_accepted) --openConnections_;
       break;
 
+    case MG_EV_HTTP_HDRS: {
+      // A request that cannot fit into the receive buffer would end as a dropped connection; answer it instead.
+      const mg_http_message* message = static_cast<mg_http_message*>(eventData);
+      if (!connection->is_draining && message->head.len + message->body.len > kMaxRequestBytes) {
+        mg_http_reply(connection, 413, "Content-Type: application/json\r\n",
+                      "{\"ok\":false,\"error\":\"Request too large\"}");
+        connection->recv.len = 0;  // Mongoose stops parsing this connection: the body that follows is not buffered
+        connection->is_draining = 1;
+      }
+      break;
+    }
+
     case MG_EV_HTTP_MSG: {
+      if (connection->is_draining) break;
       HttpRequest request(connection, static_cast<mg_http_message*>(eventData));
       handleRequest(request);
       break;
@@ -166,6 +191,12 @@ void HttpServer::handleRequest(HttpRequest& request) {
     request.send(401, "text/plain", "", 0, "WWW-Authenticate: Basic realm=\"Bumblebxx\"\r\n");
     return;
   }
+  // A page of another site can make the browser send a form or a "simple" fetch with the stored login, but not
+  // with these content types: without one of them a POST changes nothing.
+  if (equals(message->method, "POST") && !postTypeAllowed(message)) {
+    request.sendError("POST needs Content-Type application/json", 415);
+    return;
+  }
   if (ConnectionPolicy::refuseBody(message->body.len, health_.shedding())) {
     request.sendError("Bumblebxx is low on memory right now. Please try again in a moment.", 503);
     return;
@@ -181,6 +212,19 @@ void HttpServer::handleRequest(HttpRequest& request) {
     }
   }
   request.sendText(404, "Not found");
+}
+
+bool HttpServer::postTypeAllowed(mg_http_message* message) {
+  const mg_str* type = mg_http_get_header(message, "Content-Type");
+  if (type == nullptr) return false;
+  for (const char* allowed : {"application/json", "application/octet-stream"}) {
+    const size_t length = strlen(allowed);
+    if (type->len >= length && mg_strcasecmp(mg_str_n(type->buf, length), mg_str(allowed)) == 0 &&
+        (type->len == length || type->buf[length] == ';' || type->buf[length] == ' ')) {
+      return true;
+    }
+  }
+  return false;
 }
 
 bool HttpServer::authorized(mg_http_message* message) const {

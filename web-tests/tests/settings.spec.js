@@ -6,6 +6,8 @@ test.beforeEach(async ({ app }) => {
 });
 
 const devRow = (page, label) => page.locator('#dev tr', { hasText: label });
+// Heap, stack, CPU and reset reason sit in the folded "Diagnostics" part of the Device card.
+const diagRow = (page, label) => page.locator('#diag tr', { hasText: label });
 
 test.describe('device info', () => {
   test('lists firmware, network and system details', async ({ app }) => {
@@ -18,11 +20,14 @@ test.describe('device info', () => {
     await expect(devRow(page, 'DNS server')).toContainText('192.168.1.1');
     await expect(devRow(page, 'MAC address')).toContainText('AA:BB:CC:DD:EE:FF');
     await expect(devRow(page, 'Uptime')).toContainText('1 h 1 min');
-    await expect(devRow(page, 'Free heap')).toContainText('150000 bytes (min 120000, largest block 90000, outside the largest block 40 %; the heap consists of separate RAM regions, so this is never 0)');
-    await expect(devRow(page, 'Loop stack')).toHaveText(/5200 of 8192 bytes free at the lowest/);
-    await expect(devRow(page, 'CPU load')).toContainText('core 0: 12 %, core 1: 3 %');
-    await expect(devRow(page, 'CPU load')).toContainText('longest loop pass 7 ms');
-    await expect(devRow(page, 'Last reset')).toContainText('power on');
+    await expect(diagRow(page, 'Free heap')).toBeHidden();
+    await page.locator('#tab-settings details summary', { hasText: 'Diagnostics' }).click();
+    await expect(diagRow(page, 'Free heap')).toBeVisible();
+    await expect(diagRow(page, 'Free heap')).toContainText('150000 bytes (min 120000, largest block 90000, outside the largest block 40 %; the heap consists of separate RAM regions, so this is never 0)');
+    await expect(diagRow(page, 'Loop stack')).toHaveText(/5200 of 8192 bytes free at the lowest/);
+    await expect(diagRow(page, 'CPU load')).toContainText('core 0: 12 %, core 1: 3 %');
+    await expect(diagRow(page, 'CPU load')).toContainText('longest loop pass 7 ms');
+    await expect(diagRow(page, 'Last reset')).toContainText('power on');
   });
 
   test.describe('minimal device', () => {
@@ -34,7 +39,8 @@ test.describe('device info', () => {
 
     test('omits the CPU row and shows dashes for missing values', async ({ app }) => {
       const { page } = app;
-      await expect(page.locator('#dev tr', { hasText: 'CPU load' })).toHaveCount(0);
+      await expect(diagRow(page, 'Last reset')).toHaveCount(1);
+      await expect(diagRow(page, 'CPU load')).toHaveCount(0);
       await expect(devRow(page, 'IP address')).toContainText('-');
       await expect(devRow(page, 'Network')).toHaveText(/^Network\s*connected$/);
       await expect(devRow(page, 'Address mode')).toContainText('static');

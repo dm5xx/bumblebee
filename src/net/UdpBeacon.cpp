@@ -34,11 +34,16 @@ std::string UdpBeacon::sourceTag() const {
 void UdpBeacon::loop() {
   const BeaconSettings& config = settings_.beacon;
   if (!config.enabled) {
+    checked_ = false;
     scheduler_.due(false, 0, 0, 0, 0);
     closeConnection();
     return;
   }
   const uint32_t now = millis();
+  // Tag and fingerprint cost a few allocations: ten checks a second follow every change closely enough.
+  if (checked_ && now - lastCheckMs_ < kCheckIntervalMs) return;
+  checked_ = true;
+  lastCheckMs_ = now;
   const std::string tag = sourceTag();
   const RadioState& state = radios_.active().state();
   const uint32_t fingerprint = beaconFingerprint(state, channelsOf(radios_.activeId()).count, fields(), tag);
@@ -79,7 +84,9 @@ void UdpBeacon::closeConnection() {
 void UdpBeacon::onEvent(mg_connection* connection, int event, void*) {
   UdpBeacon* self = static_cast<UdpBeacon*>(connection->fn_data);
   if (self == nullptr || connection != self->connection_) return;
-  if (event == MG_EV_ERROR || event == MG_EV_CLOSE) {
+  if (event == MG_EV_READ) {
+    connection->recv.len = 0;  // answers to the beacon are of no interest and must not pile up
+  } else if (event == MG_EV_ERROR || event == MG_EV_CLOSE) {
     self->connection_ = nullptr;
     self->target_.clear();
     self->nextOpenMs_ = millis() + kRetryMs;

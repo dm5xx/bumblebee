@@ -5,6 +5,7 @@
 #include <utility>
 
 #include "util/Log.h"
+#include "util/Uptime.h"
 
 namespace bumblebxx {
 
@@ -34,9 +35,26 @@ void HttpUrlTrigger::enqueue(Request request) {
   queue_.push_back(std::move(request));
 }
 
+void HttpUrlTrigger::renumberRules(const std::vector<int>& newIndex) {
+  const auto move = [&newIndex](int& rule) {
+    rule = rule >= 0 && static_cast<size_t>(rule) < newIndex.size() ? newIndex[static_cast<size_t>(rule)] : -1;
+  };
+  sequencer_.renumber(newIndex);
+  for (Request& request : queue_) {
+    if (request.isSwitch) move(request.job.rule);
+  }
+}
+
 void HttpUrlTrigger::loop() {
   if (connection_ != nullptr) {
     if (millis() - startedMs_ >= timeoutMs_) finish(0, "timeout");
+    return;
+  }
+  if (retryWaiting_) {
+    if (millis() - retryFromMs_ < kRetryDelayMs) return;
+    retryWaiting_ = false;
+    attempt_ = 2;
+    connect();
     return;
   }
   if (next_.valid) {
@@ -45,8 +63,8 @@ void HttpUrlTrigger::loop() {
     start(step);
     return;
   }
-  if (queue_.empty()) return;
-  const Request request = std::move(queue_.front());
+  if (queue_.empty() || !network_.isConnected()) return;
+  Request request = std::move(queue_.front());
   queue_.pop_front();
   inSwitch_ = request.isSwitch;
   if (request.isSwitch) {
@@ -62,6 +80,11 @@ void HttpUrlTrigger::loop() {
 
 void HttpUrlTrigger::start(const SwitchSequencer::Step& step) {
   current_ = step;
+  attempt_ = 1;
+  connect();
+}
+
+void HttpUrlTrigger::connect() {
   startedMs_ = millis();
 
   if (!network_.isConnected()) {
@@ -137,13 +160,24 @@ void HttpUrlTrigger::finish(int httpCode, const char* error) {
     connection_ = nullptr;
   }
 
+  // A rule's call that failed is repeated once: a busy device or a lost packet must not leave the wrong antenna on.
+  const bool failed = error != nullptr || httpCode <= 0 || httpCode >= 400;
+  if (failed && inSwitch_ && attempt_ == 1) {
+    BB_LOG("Firing %s%s failed (%s, HTTP %d), trying again", current_.origin.off ? "OFF " : "", current_.url.c_str(),
+           error != nullptr ? error : "refused", error != nullptr ? 0 : httpCode);
+    retryWaiting_ = true;
+    retryFromMs_ = millis();
+    return;
+  }
+
   last_.sequence++;
   last_.url = current_.url;
   last_.origin = current_.origin;
   last_.httpCode = error == nullptr ? httpCode : 0;
   last_.error = error == nullptr ? "" : error;
-  last_.atUptimeS = millis() / 1000;
+  last_.atUptimeS = uptimeSeconds();
   last_.durationMs = millis() - startedMs_;
+  last_.attempts = attempt_;
   if (!current_.origin.manual()) history_.record(last_);
   const char* kind = current_.origin.off ? "OFF " : "";
   if (error == nullptr) {
@@ -154,10 +188,15 @@ void HttpUrlTrigger::finish(int httpCode, const char* error) {
   }
 
   if (!inSwitch_) return;
+  if (!last_.ok()) fault_ = last_;
   next_ = sequencer_.finished(last_.ok());
   if (next_.valid) return;
   inSwitch_ = false;
-  if (sequencer_.onSkipped()) recordSkippedOn();
+  if (sequencer_.onSkipped()) {
+    recordSkippedOn();
+  } else if (last_.ok()) {
+    fault_ = FireResult();
+  }
 }
 
 void HttpUrlTrigger::recordSkippedOn() {
@@ -166,10 +205,12 @@ void HttpUrlTrigger::recordSkippedOn() {
   skipped.sequence = last_.sequence;
   skipped.url = job.onUrl;
   skipped.origin = FireOrigin{job.rule, job.channel, false};
-  skipped.error = "skipped, OFF of #" + std::to_string(sequencer_.offRule() + 1) + " failed";
-  skipped.atUptimeS = millis() / 1000;
+  const int offRule = sequencer_.offRule();
+  skipped.error = offRule >= 0 ? "skipped, OFF of #" + std::to_string(offRule + 1) + " failed"
+                               : std::string("skipped, OFF of a removed rule failed");
+  skipped.atUptimeS = uptimeSeconds();
   history_.record(skipped);
-  BB_LOG("Not firing %s: OFF of rule %d failed", job.onUrl.c_str(), sequencer_.offRule() + 1);
+  BB_LOG("Not firing %s: %s", job.onUrl.c_str(), skipped.error.c_str());
 }
 
 }  // namespace bumblebxx

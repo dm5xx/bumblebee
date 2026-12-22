@@ -184,7 +184,7 @@ test.describe('responses: mock vs firmware JSON', () => {
     expect(rules({ sliceMask: r1, run: 'cq' }).error).toBe('Rule 1: invalid entry');
     expect(rules({ sliceMask: r1, run: 'sp', role: 'R+' }).ok).toBe(true);
     // The firmware texts the mock repeats.
-    const src = ['src/core/RuleValidator.cpp', 'src/config/SettingsValidator.cpp', 'src/web/ConnectionApi.cpp']
+    const src = ['src/core/RuleValidator.cpp', 'src/config/SettingsValidator.cpp', 'src/config/SettingsRequests.cpp', 'src/web/ConnectionApi.cpp']
       .map(f => fs.readFileSync(path.join(root, f), 'utf8')).join('\n');
     for (const text of ['invalid role (R, M, R1, R2 or R+)', 'Run/S&P and role need the logger source', 'Logger port must be 1-65535',
       'logger.stations must be a list of 2 station ids', ' printable characters', 'Source must be \\"flex\\", \\"civ\\", \\"serial\\" or \\"logger\\"']) {
@@ -214,7 +214,7 @@ test.describe('responses: mock vs firmware JSON', () => {
     expect(post({ pollMs: 10 }).json.error).toBe('Poll interval must be 50-5000 ms');
     expect(dev.respond('/api/connection', 'POST', { source: 'x' }).json.error).toBe('Source must be "flex", "civ", "serial" or "logger"');
     expect(post({ model: 'ts480', baud: 115200, stopBits: 1, pollMs: 100, autoInfo: true }).status).toBe(200);
-    expect(get(dev, '/api/connection').serial).toEqual({ model: 'ts480', baud: 115200, stopBits: 1, pollMs: 100, autoInfo: true });
+    expect(get(dev, '/api/connection').serial).toEqual({ model: 'ts480', baud: 115200, stopBits: 1, pollMs: 100, autoInfo: true, available: true });
   });
 
   test('POST answers {ok, reboot}; errors answer {ok:false, error}', () => {
@@ -294,6 +294,41 @@ test.describe('routes, limits and constants', () => {
     expect(indexHtml).not.toMatch(/simCard|loadSim|sim:begin|<!--\/?sim-->/);
     expect(simHtml).toContain('simCard');
     expect(simHtml).not.toMatch(/sim:begin|sim:end|<!--\/?sim-->/);
+  });
+
+  test('requests are refused before a handler runs like web/HttpServer does', () => {
+    const dev = makeDevice();
+    const L = fw.requestLimits;
+    const refused = (status, error) => ({ status, json: { ok: false, error } });
+    expect(dev.refuse('GET', '/api/state', undefined, 0)).toBeNull();
+    expect(dev.refuse('POST', '/api/rules', 'application/json', 100)).toBeNull();
+    expect(dev.refuse('POST', '/api/rules', 'Application/JSON; charset=utf-8', 100)).toBeNull();
+    // A form of another site can only send these types: refused, so the stored login cannot be abused.
+    for (const type of [undefined, '', 'text/plain', 'application/x-www-form-urlencoded', 'multipart/form-data']) {
+      expect(dev.refuse('POST', '/api/reboot', type, 2)).toEqual(refused(415, L.postTypeError));
+    }
+    expect(dev.refuse('POST', '/api/rules', 'application/json', L.maxJsonBody)).toBeNull();
+    expect(dev.refuse('POST', '/api/rules', 'application/json', L.maxJsonBody + 1)).toEqual(refused(413, L.tooLarge));
+    expect(dev.refuse('POST', '/api/update', 'application/octet-stream', fw.update.maxChunk)).toBeNull();
+    expect(dev.refuse('POST', '/api/update', 'application/octet-stream', L.maxRequest + 1)).toEqual(refused(413, L.tooLarge));
+    expect(dev.refuse('GET', '/api/state', undefined, L.maxRequest + 1)).toEqual(refused(413, L.tooLarge));
+    // A firmware chunk with its request head must fit into the receive buffer.
+    expect(fw.update.maxChunk + 1024).toBeLessThanOrEqual(L.maxRequest);
+  });
+
+  test('POST /api/auth checks the login like SettingsValidator validateAuth', () => {
+    const dev = makeDevice();
+    const post = (user, password) => dev.respond('/api/auth', 'POST', { user, password });
+    expect(post('', 'secret').json.error).toBe(fw.auth.userLength);
+    expect(post('x'.repeat(33), 'secret').json.error).toBe(fw.auth.userLength);
+    expect(post('a:b', 'secret').json.error).toBe(fw.auth.colon);
+    expect(post('op', 'abc').json.error).toBe(fw.auth.passwordLength);
+    expect(post('op', 'x'.repeat(65)).json.error).toBe(fw.auth.passwordLength);
+    expect(post('m\u00fcller', 'secret').json.error).toBe(fw.auth.characters);
+    expect(post('op', 'pa\u00dfwort').json.error).toBe(fw.auth.characters);
+    expect(post('op', 'tab\there').json.error).toBe(fw.auth.characters);
+    expect(post('op', 'a:b c!').status).toBe(200);
+    expect(fw.auth.colon).toContain("':'");
   });
 
   test('limits and band plan are the firmware ones', () => {
@@ -443,6 +478,7 @@ test.describe('requests: what the UI sends vs what the firmware reads', () => {
     await page.locator('#saveNet').click();
     await expect(page.locator('#netMsg')).toHaveClass(/ok/);
     expect(keysOf(dev.lastBody('/api/network'))).toEqual(fw.request.network);
+    await page.locator('#apass').fill('secret-1');
     await page.locator('#saveAuth').click();
     await expect(page.locator('#authMsg')).toHaveClass(/ok/);
     expect(keysOf(dev.lastBody('/api/auth'))).toEqual(fw.request.auth);

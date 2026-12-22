@@ -15,7 +15,8 @@ void PersistenceService::loop() {
   }
   if (settingsDirty_) {
     settingsDirty_ = false;
-    if (settingsRepository_.save(settings_)) {
+    settingsFailed_ = !settingsRepository_.save(settings_);
+    if (!settingsFailed_) {
       BB_LOG("Settings saved");
     } else {
       BB_LOG("Saving settings failed");
@@ -23,7 +24,8 @@ void PersistenceService::loop() {
   }
   if (rulesDirty_) {
     rulesDirty_ = false;
-    if (ruleRepository_.save(rules_.rules(), rules_.placeholders())) {
+    rulesFailed_ = !ruleRepository_.save(rules_.rules(), rules_.placeholders());
+    if (!rulesFailed_) {
       BB_LOG("%u rules, %u placeholders saved", static_cast<unsigned>(rules_.rules().size()),
              static_cast<unsigned>(rules_.placeholders().size()));
     } else {

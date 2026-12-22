@@ -1,25 +1,37 @@
 #include "core/RuleEngine.h"
 
+#include <vector>
+
 namespace bumblebxx {
 
 RuleEngine::RuleEngine(IUrlTrigger& trigger, uint32_t debounceMs) : trigger_(trigger), debounceMs_(debounceMs) {}
 
+namespace {
+
+// Where a rule of the old list is in the new one: same range and conditions, sharing a channel. kNoRule if gone.
+int movedTo(const Rule& previous, const RuleList& rules, ChannelMask channels) {
+  for (size_t i = 0; i < rules.size(); ++i) {
+    if (rules[i].sameTarget(previous) && (rules[i].channelMask & channels) != 0) return static_cast<int>(i);
+  }
+  return RuleEngine::kNoRule;
+}
+
+}  // namespace
+
 void RuleEngine::setRules(const RuleList& rules, uint32_t nowMs) {
   for (size_t channel = 0; channel < kChannelCount; ++channel) {
     ChannelTracking& state = channels_[channel];
-    int remapped = kNoRule;
     if (state.active != kNoRule) {
-      const Rule& previous = rules_[static_cast<size_t>(state.active)];
-      for (size_t i = 0; i < rules.size(); ++i) {
-        if (rules[i].sameTarget(previous) && rules[i].appliesTo(channel)) {
-          remapped = static_cast<int>(i);
-          break;
-        }
-      }
+      state.active = movedTo(rules_[static_cast<size_t>(state.active)], rules, channelBit(channel));
     }
-    state.active = remapped;
     state.pending = kNoRule;
   }
+  std::vector<int> moved(rules_.size(), kNoRule);
+  for (size_t i = 0; i < rules_.size(); ++i) moved[i] = movedTo(rules_[i], rules, rules_[i].channelMask);
+  for (SourceTracking& source : sources_) {
+    if (source.on != kNoRule) source.on = moved[static_cast<size_t>(source.on)];
+  }
+  trigger_.renumberRules(moved);
   rules_ = rules;
   for (Resume& resume : resume_) resume = Resume();
   for (size_t channel = 0; channel < kChannelCount; ++channel) {
@@ -70,17 +82,39 @@ void RuleEngine::tick(uint32_t nowMs) {
 
     state.active = state.pending;
     state.pending = kNoRule;
-    const Rule& rule = rules_[static_cast<size_t>(state.active)];
-    const std::string onUrl = expandUrl(rule.url);
-    if (onUrl.empty() || otherChannelInRule(channel, state.active)) continue;
-    const SourceId source = sourceOfChannel(channel);
-    SourceTracking& owner = sources_[static_cast<size_t>(source)];
-    if (protect_ && owner.transmitting) {
-      owner.held = true;
-    } else {
-      trigger_.switchTo(SwitchJob{state.active, static_cast<int>(channel), onUrl, expandUrl(rule.offUrl), source});
-    }
+    switchToActive(channel);
   }
+}
+
+// Calls the ON URL of the channel's active rule, unless the rule is on already or the source transmits.
+void RuleEngine::switchToActive(size_t channel) {
+  const int active = channels_[channel].active;
+  if (active == kNoRule) return;
+  const SourceId source = sourceOfChannel(channel);
+  SourceTracking& owner = sources_[static_cast<size_t>(source)];
+  const Rule& rule = rules_[static_cast<size_t>(active)];
+  const std::string onUrl = expandUrl(rule.url);
+  if (protect_ && owner.transmitting) {
+    if (active == owner.on) {
+      // Back in the rule that is on: nothing is left to make up for after the transmission.
+      if (owner.heldChannel == static_cast<int>(channel)) owner.heldChannel = -1;
+    } else if (!onUrl.empty() && !alreadyOn(channel, active)) {
+      owner.held = true;
+      owner.heldChannel = static_cast<int>(channel);
+    }
+    return;
+  }
+  if (onUrl.empty() || alreadyOn(channel, active)) return;
+  owner.on = active;
+  trigger_.switchTo(SwitchJob{active, static_cast<int>(channel), onUrl, expandUrl(rule.offUrl), source});
+}
+
+// The transmission ended (or the protection was switched off): the rule held back last fires now.
+void RuleEngine::release(SourceTracking& owner) {
+  const int channel = owner.heldChannel;
+  owner.held = false;
+  owner.heldChannel = -1;
+  if (channel >= 0) switchToActive(static_cast<size_t>(channel));
 }
 
 std::string RuleEngine::expandUrl(const std::string& url) const {
@@ -92,14 +126,14 @@ std::string RuleEngine::expandUrl(const std::string& url) const {
 void RuleEngine::setHotSwitchProtect(bool enabled) {
   protect_ = enabled;
   if (!enabled) {
-    for (SourceTracking& source : sources_) source.held = false;
+    for (SourceTracking& source : sources_) release(source);
   }
 }
 
 void RuleEngine::setTransmitting(SourceId source, bool transmitting) {
   SourceTracking& state = sources_[static_cast<size_t>(source)];
   state.transmitting = transmitting;
-  if (!transmitting) state.held = false;
+  if (!transmitting) release(state);
 }
 
 bool RuleEngine::holding() const {
@@ -129,6 +163,7 @@ void RuleEngine::evaluate(size_t channel, uint32_t nowMs) {
     if (same) {
       state.active = match;
       state.pending = kNoRule;
+      sources_[static_cast<size_t>(sourceOfChannel(channel))].on = match;
       return;
     }
   }
@@ -142,12 +177,17 @@ void RuleEngine::evaluate(size_t channel, uint32_t nowMs) {
   }
 }
 
-// Only channels that already settled in the rule count, so channels arriving at the same time fire once.
-bool RuleEngine::otherChannelInRule(size_t channel, int rule) const {
+// The device is on this rule already: another channel is settled in it and its source switched it on last, and
+// this channel's source has not switched to a different rule since. Only settled channels count, so channels
+// arriving at the same time fire once.
+bool RuleEngine::alreadyOn(size_t channel, int rule) const {
+  const int own = sources_[static_cast<size_t>(sourceOfChannel(channel))].on;
+  if (own != kNoRule && own != rule) return false;
   const Rule& r = rules_[static_cast<size_t>(rule)];
   for (size_t other = 0; other < kChannelCount; ++other) {
     const ChannelTracking& state = channels_[other];
     if (other != channel && state.hasFrequency && state.active == rule &&
+        sources_[static_cast<size_t>(sourceOfChannel(other))].on == rule &&
         r.matches(state.hz, state.rxAntenna, state.txAntenna, state.tags)) {
       return true;
     }

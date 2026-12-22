@@ -76,8 +76,57 @@ test.describe('connect tab', () => {
     await expect(page.locator('#host')).toHaveValue('10.1.1.1');
   });
 
+  test('all sources are offered when the serial interfaces exist', async ({ app }) => {
+    const { page } = app;
+    await openTab(page, 'connect');
+    await expect(page.locator('#host')).toHaveValue('192.168.0.118');
+    await expect(page.locator('#srcHint')).toBeHidden();
+    await expect(page.locator('#src option:disabled')).toHaveCount(0);
+  });
+
+  test.describe('without serial interfaces', () => {
+    test.use(withDevice(dev => { dev.connection.civ.available = false; dev.connection.serial.available = false; }));
+
+    test('CI-V and serial CAT cannot be chosen and a hint says why', async ({ app }) => {
+      const { page } = app;
+      await openTab(page, 'connect');
+      await expect(page.locator('#srcHint')).toBeVisible();
+      await expect(page.locator('#srcHint')).toContainText('need a serial interface');
+      await expect(page.locator('#src option[value="civ"]')).toBeDisabled();
+      await expect(page.locator('#src option[value="serial"]')).toBeDisabled();
+      await expect(page.locator('#src option[value="flex"]')).toBeEnabled();
+      await expect(page.locator('#src option[value="logger"]')).toBeEnabled();
+    });
+  });
+
+  test.describe('active source without its interface', () => {
+    test.use(withDevice(dev => { dev.useSource('civ'); dev.connection.civ.available = false; dev.connection.serial.available = false; }));
+
+    test('the active source stays selectable', async ({ app }) => {
+      const { page } = app;
+      await openTab(page, 'connect');
+      await expect(page.locator('#srcHint')).toBeVisible();
+      await expect(page.locator('#src')).toHaveValue('civ');
+      await expect(page.locator('#src option[value="civ"]')).toBeEnabled();
+      await expect(page.locator('#src option[value="serial"]')).toBeDisabled();
+    });
+  });
+
   test.describe('with fake clock', () => {
     test.use({ useClock: true });
+
+    test('the rig model tables are requested once, refreshes go without them', async ({ app, dev }) => {
+      const { page } = app;
+      await openTab(page, 'connect');
+      await expect(page.locator('#conn tr')).toHaveCount(3);
+      expect(dev.callsTo('/api/connection', 'GET')[0].body).toBeUndefined();
+      const before = dev.callsTo('/api/connection', 'GET').length;
+      await page.clock.fastForward(5100);
+      await expect.poll(() => dev.callsTo('/api/connection', 'GET').length).toBeGreaterThan(before);
+      expect(dev.callsTo('/api/connection', 'GET').pop().body).toEqual({ models: '0' });
+      // The model lists stay filled from the first answer.
+      await expect(page.locator('#civModel option').first()).toBeAttached();
+    });
 
     test('refreshes the info every 5 seconds while the tab is open', async ({ app, dev }) => {
       const { page } = app;

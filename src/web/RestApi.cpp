@@ -1,6 +1,7 @@
 #include "web/RestApi.h"
 
 #include "config/RuleJson.h"
+#include "config/SettingsRequests.h"
 #include "config/SettingsValidator.h"
 #include "core/RuleValidator.h"
 #include "util/Log.h"
@@ -116,10 +117,7 @@ void RestApi::getBackup(HttpRequest& request) {
   writePlaceholders(doc["placeholders"].to<JsonArray>(), deps_.ruleEngine.placeholders());
   writeRules(doc["rules"].to<JsonArray>(), deps_.ruleEngine.rules());
 
-  std::string body;
-  serializeJsonPretty(doc, body);
-  request.send(200, "application/json", body.data(), body.size(),
-               "Content-Disposition: attachment; filename=\"bumblebxx-backup.json\"\r\n");
+  request.sendJson(doc, 200, "Content-Disposition: attachment; filename=\"bumblebxx-backup.json\"\r\n", true);
 }
 
 void RestApi::postBackup(HttpRequest& request, JsonVariantConst body) {
@@ -205,43 +203,22 @@ void RestApi::getSettings(HttpRequest& request) {
 }
 
 void RestApi::postNetwork(HttpRequest& request, JsonVariantConst body) {
-  NetworkSettings network;
-  network.dhcp = body["dhcp"] | true;
-  network.ip = body["ip"] | "";
-  network.subnet = body["subnet"] | "";
-  network.gateway = body["gateway"] | "";
-  network.dns = body["dns"] | "";
-  network.ip.trim();
-  network.subnet.trim();
-  network.gateway.trim();
-  network.dns.trim();
-  // Optional for older clients: missing = keep the current name.
-  String hostname = body["hostname"] | deps_.settings.hostname.c_str();
-  hostname.trim();
   String error;
-  if (!validateNetwork(network, error) || !validateHostname(hostname, error)) {
+  if (!applyNetworkRequest(body, deps_.settings, error)) {
     request.sendError(error.c_str());
     return;
   }
-
-  deps_.settings.network = network;
-  deps_.settings.hostname = hostname;
   deps_.saver.requestSettingsSave();
   request.sendOk(true);
   deps_.system.scheduleReboot(1500);
 }
 
 void RestApi::postAuth(HttpRequest& request, JsonVariantConst body) {
-  const String user = body["user"] | "";
-  const String password = body["password"] | "";
   String error;
-  if (!validateAuth(user, password, error)) {
+  if (!applyAuthRequest(body, deps_.settings, error)) {
     request.sendError(error.c_str());
     return;
   }
-
-  deps_.settings.auth.user = user;
-  deps_.settings.auth.password = password;
   deps_.saver.requestSettingsSave();
   request.sendOk();
 }

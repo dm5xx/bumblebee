@@ -76,15 +76,24 @@ ICivPort* const civHardware = nullptr;
 // The serial CAT UART (RS-232 via TTL converter, TX/RX only): none until its pins are chosen.
 ICatPort* const catHardware = nullptr;
 
+// The CI-V and serial CAT sources can connect: an interface exists, or the simulation firmware plays the rigs.
+#if BUMBLEBXX_SIMULATION
+constexpr bool kVirtualRigs = true;
+#else
+constexpr bool kVirtualRigs = false;
+#endif
+
 SerialConfigService serialConfig(Serial, settings, persistence, ethernet, activeSource, systemControl);
 
 HttpServer httpServer(settings, networkServices.manager(), health);
 UdpBeacon beacon(settings, radios, activeSource, ethernet, networkServices.manager());
-StateJsonBuilder stateJson(radios, ruleEngine, urlTrigger, ethernet, health, beacon);
+StateJsonBuilder stateJson(radios, ruleEngine, urlTrigger, ethernet, health, beacon, persistence);
 RestApi restApi(httpServer, RestApiDependencies{settings, persistence, ruleEngine, radios, activeSource, urlTrigger,
                                                 urlTrigger, ethernet, stateJson, health, systemControl});
-ConnectionApi connectionApi(httpServer, ConnectionApiDependencies{settings, persistence, ruleEngine, radios, activeSource,
-                                                                  systemControl});
+ConnectionApi connectionApi(httpServer,
+                            ConnectionApiDependencies{settings, persistence, ruleEngine, radios, activeSource, systemControl,
+                                                      civHardware != nullptr || kVirtualRigs,
+                                                      catHardware != nullptr || kVirtualRigs});
 BridgeApi bridgeApi(httpServer, BridgeApiDependencies{settings, persistence, civBridge, catBridge, systemControl});
 BeaconApi beaconApi(httpServer, settings, persistence);
 FirmwareUpdateApi firmwareUpdateApi(httpServer, firmwareUpload, firmwareValidation, systemControl);

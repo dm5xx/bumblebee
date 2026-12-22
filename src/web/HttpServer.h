@@ -25,7 +25,8 @@ class HttpRequest {
 
   void send(int code, const char* contentType, const void* body, size_t length, const char* extraHeaders = "");
   void sendText(int code, const char* text);
-  void sendJson(const JsonDocument& doc, int code = 200, const char* extraHeaders = "");
+  // pretty: indented, for files a person reads (backup download).
+  void sendJson(const JsonDocument& doc, int code = 200, const char* extraHeaders = "", bool pretty = false);
   void sendOk(bool rebooting = false);
   void sendError(const char* message, int code = 400);
 
@@ -59,6 +60,8 @@ class HttpServer {
 
  private:
   static constexpr int kMaxConnections = 8;
+  // Head and body of one request; Mongoose drops the connection once its receive buffer holds MG_MAX_RECV_SIZE.
+  static constexpr size_t kMaxRequestBytes = MG_MAX_RECV_SIZE - 512;
 
   struct Route {
     const char* method;
@@ -74,6 +77,7 @@ class HttpServer {
   void closeIfDead(mg_connection* connection) const;
   void handleRequest(HttpRequest& request);
   bool authorized(mg_http_message* message) const;
+  static bool postTypeAllowed(mg_http_message* message);
   void serveIndex(HttpRequest& request);
 
   const Settings& settings_;

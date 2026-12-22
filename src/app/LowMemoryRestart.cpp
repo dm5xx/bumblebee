@@ -8,6 +8,7 @@
 
 #include "core/RestartMemo.h"
 #include "util/Log.h"
+#include "util/Uptime.h"
 
 namespace bumblebxx {
 
@@ -61,7 +62,7 @@ void LowMemoryRestart::beforeLowMemoryRestart(uint32_t freeHeap, uint32_t larges
   }
   memo.freeHeap = freeHeap;
   memo.largestBlock = largestBlock;
-  memo.uptimeS = millis() / 1000;
+  memo.uptimeS = uptimeSeconds();
   sealRestartMemo(memo);
   memcpy(rtcMemo, &memo, sizeof(memo));
 }

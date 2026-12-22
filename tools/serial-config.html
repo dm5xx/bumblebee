@@ -118,12 +118,17 @@ async function send(obj) {
   if (!writer) throw new Error('Not connected');
   await writer.write(new TextEncoder().encode(JSON.stringify(obj) + '\n'));
 }
-// Sends a command and resolves with the next "ok"/"error" reply.
+// Sends a command and resolves with the next "ok"/"error" reply. One at a time: a second command waits for the
+// first one's reply, otherwise that reply would be taken for its own.
+let commands = Promise.resolve();
 function command(obj) {
-  return new Promise((resolve, reject) => {
-    pending = {resolve, reject, timer: setTimeout(() => { pending = null; reject(new Error('No reply from Bumblebxx')); }, 4000)};
-    send(obj).catch(e => { clearTimeout(pending.timer); pending = null; reject(e); });
+  const run = () => new Promise((resolve, reject) => {
+    const mine = pending = {resolve, reject, timer: setTimeout(() => { if (pending === mine) pending = null; reject(new Error('No reply from Bumblebxx')); }, 4000)};
+    send(obj).catch(e => { clearTimeout(mine.timer); if (pending === mine) pending = null; reject(e); });
   });
+  const result = commands.then(run);
+  commands = result.catch(() => {});
+  return result;
 }
 
 function showInfo(d) {

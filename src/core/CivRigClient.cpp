@@ -46,13 +46,8 @@ void CivRigClient::reset(uint32_t nowMs) {
   transmitting_ = false;
   dirty_ = true;
   parser_ = civ::FrameParser{};
-  for (size_t i = 0; i < kQueryCount; ++i) {
-    supported_[i] = wanted(static_cast<Query>(i));
-    misses_[i] = 0;
-  }
-  pending_ = false;
-  nextQuery_ = Frequency;
-  lastPollMs_ = nowMs - config_.pollIntervalMs;
+  poll_.reset(nowMs, config_.pollIntervalMs, [this](size_t query) { return wanted(static_cast<Query>(query)); },
+              Transmit);
   heard_ = false;
   selected_ = other_ = Receiver();
   selectionKnown_ = subSelected_ = false;
@@ -74,27 +69,18 @@ bool CivRigClient::loop(uint32_t nowMs) {
 
   if (heard_ && nowMs - lastHeardMs_ > kSilenceTimeoutMs) reset(nowMs);
 
-  if (pending_ && nowMs - lastPollMs_ >= config_.pollIntervalMs) {
-    pending_ = false;
-    // Count misses only while the rig answers at all; a silent rig is a lost link instead.
-    if (heard_ && ++misses_[pendingQuery_] >= kMaxMisses) markUnsupported(pendingQuery_);
+  if (poll_.timedOut(nowMs, config_.pollIntervalMs, heard_)) {
+    markUnsupported(static_cast<Query>(poll_.pendingQuery()));
   }
-  if (!pending_ && nowMs - lastPollMs_ >= config_.pollIntervalMs) {
-    for (size_t i = 0; i < kQueryCount; ++i) {
-      const Query query = static_cast<Query>((nextQuery_ + i) % kQueryCount);
-      if (!supported_[query]) continue;
-      nextQuery_ = static_cast<Query>((query + 1) % kQueryCount);
-      sendQuery(query, nowMs);
-      break;
-    }
-  }
+  const int query = poll_.next(nowMs, config_.pollIntervalMs);
+  if (query >= 0) sendQuery(static_cast<Query>(query));
 
   // Rebuilding the state (strings) only after a change keeps idle passes cheap.
   if (!dirty_) return false;
   return refresh();
 }
 
-void CivRigClient::sendQuery(Query query, uint32_t nowMs) {
+void CivRigClient::sendQuery(Query query) {
   static constexpr uint8_t kBodies[kQueryCount][2] = {
       {civ::kReadFrequency, 0},          {civ::kReadMode, 0},     {civ::kSelectVfo, civ::kMainSubSelection},
       {civ::kVfoFrequency, 0x01},        {civ::kVfoMode, 0x01},   {civ::kAntenna, 0},
@@ -105,9 +91,6 @@ void CivRigClient::sendQuery(Query query, uint32_t nowMs) {
   const size_t length =
       civ::buildFrame(config_.rigAddress, config_.controllerAddress, kBodies[query], kLengths[query], frame, sizeof(frame));
   if (length > 0) port_->write(frame, length);
-  pending_ = true;
-  pendingQuery_ = query;
-  lastPollMs_ = nowMs;
 }
 
 void CivRigClient::handle(const civ::Frame& frame, uint32_t nowMs) {
@@ -127,11 +110,11 @@ void CivRigClient::handle(const civ::Frame& frame, uint32_t nowMs) {
   Query answer = Frequency;
   switch (b[0]) {
     case civ::kOk:
-      pending_ = false;
+      poll_.settle();
       return;
     case civ::kNg:
-      if (pending_) markUnsupported(pendingQuery_);
-      pending_ = false;
+      // One NG proves nothing (a collision on the bus looks the same): only kMaxMisses in a row give a query up.
+      if (poll_.refused()) markUnsupported(static_cast<Query>(poll_.pendingQuery()));
       return;
     case civ::kSendFrequency:
     case civ::kReadFrequency:
@@ -181,19 +164,16 @@ void CivRigClient::handle(const civ::Frame& frame, uint32_t nowMs) {
     default:
       return;
   }
-  if (answered && pending_ && pendingQuery_ == answer) {
-    pending_ = false;
-    misses_[answer] = 0;
-  }
+  if (answered && poll_.pending() && poll_.pendingQuery() == answer) poll_.answered();
 }
 
 void CivRigClient::markUnsupported(Query query) {
   // Without frequency and mode there is no rig; keep asking for them.
   if (query == Frequency || query == Mode) return;
-  supported_[query] = false;
+  poll_.drop(query);
   dirty_ = true;
   if (query == OtherFrequency) {
-    supported_[OtherMode] = false;
+    poll_.drop(OtherMode);
     other_ = Receiver();
   }
   if (query == Selection) selectionKnown_ = subSelected_ = false;
@@ -206,13 +186,13 @@ bool CivRigClient::refresh() {
   RadioState next;
   next.link = link_;
   const bool connected = link_ == RadioLink::Connected;
-  const bool hasAntenna = connected && supported_[Antenna] && antenna_ >= 0;
+  const bool hasAntenna = connected && poll_.supported(Antenna) && antenna_ >= 0;
   const char* antenna = hasAntenna ? kAntennaNames[antenna_] : "";
   if (hasAntenna) next.rxAntennaList = next.txAntennaList = kAntennaLists[config_.antennas];
   next.transmitting = connected && transmitting_;
 
   // Main/Sub are the physical receivers: swapped when the rig reports the sub receiver as selected.
-  const bool hasOther = config_.mainSub && supported_[OtherFrequency] && other_.known;
+  const bool hasOther = config_.mainSub && poll_.supported(OtherFrequency) && other_.known;
   const bool swapped = config_.mainSub && selectionKnown_ && subSelected_;
   const Receiver none;
   const Receiver& main = swapped ? (hasOther ? other_ : none) : selected_;

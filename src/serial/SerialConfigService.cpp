@@ -1,6 +1,6 @@
 #include "serial/SerialConfigService.h"
 
-#include "config/SettingsValidator.h"
+#include "config/SettingsRequests.h"
 #include "web/StateJson.h"
 
 namespace bumblebxx {
@@ -77,60 +77,36 @@ void SerialConfigService::sendInfo() {
 }
 
 void SerialConfigService::setNetwork(const JsonDocument& request) {
-  NetworkSettings network;
-  network.dhcp = request["dhcp"] | true;
-  network.ip = request["ip"] | "";
-  network.subnet = request["subnet"] | "";
-  network.gateway = request["gateway"] | "";
-  network.dns = request["dns"] | "";
-  network.ip.trim();
-  network.subnet.trim();
-  network.gateway.trim();
-  network.dns.trim();
-  // Optional for older clients: missing = keep the current name.
-  String hostname = request["hostname"] | settings_.hostname.c_str();
-  hostname.trim();
   String error;
-  if (!validateNetwork(network, error) || !validateHostname(hostname, error)) {
+  if (!applyNetworkRequest(request.as<JsonVariantConst>(), settings_, error)) {
     sendError(error.c_str());
     return;
   }
-
-  settings_.network = network;
-  settings_.hostname = hostname;
   saver_.requestSettingsSave();
   sendOk("setNetwork", true);
   system_.scheduleReboot(1000);
 }
 
 void SerialConfigService::setFlex(const JsonDocument& request) {
-  String host = request["host"] | "";
-  host.trim();
-  const long port = request["port"] | 4992L;
+  FlexSettings flex;
   String error;
-  if (!validateFlexEndpoint(host, port, error)) {
+  if (!readFlexRequest(request.as<JsonVariantConst>(), flex, error)) {
     sendError(error.c_str());
     return;
   }
 
-  settings_.flex.host = host;
-  settings_.flex.port = static_cast<uint16_t>(port);
+  settings_.flex = flex;
   saver_.requestSettingsSave();
-  radioEndpoint_.setEndpoint(host.c_str(), static_cast<uint16_t>(port));
+  radioEndpoint_.setEndpoint(flex.host.c_str(), flex.port);
   sendOk("setFlex", false);
 }
 
 void SerialConfigService::setAuth(const JsonDocument& request) {
-  const String user = request["user"] | "";
-  const String password = request["password"] | "";
   String error;
-  if (!validateAuth(user, password, error)) {
+  if (!applyAuthRequest(request.as<JsonVariantConst>(), settings_, error)) {
     sendError(error.c_str());
     return;
   }
-
-  settings_.auth.user = user;
-  settings_.auth.password = password;
   saver_.requestSettingsSave();
   sendOk("setAuth", false);
 }

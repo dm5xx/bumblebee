@@ -40,6 +40,12 @@ bool LoggerSource::ensureListener(uint32_t nowMs) {
   if (static_cast<int32_t>(nowMs - nextOpenMs_) < 0) return false;
   const std::string url = "udp://0.0.0.0:" + std::to_string(settings_.port);
   connection_ = mg_listen(&manager_, url.c_str(), &LoggerSource::onEvent, this);
+  // Mongoose gives a socket a 512 byte receive buffer and enlarges it only when it is full. It never is, as each
+  // datagram is consumed at once, so a longer RadioInfo packet would arrive cut off: size it for the largest one.
+  if (connection_ != nullptr && !mg_iobuf_resize(&connection_->recv, kMaxLoggerPacket)) {
+    connection_->is_closing = 1;
+    connection_ = nullptr;
+  }
   if (connection_ == nullptr) {
     nextOpenMs_ = nowMs + kRetryMs;
     BB_LOG("Logger: cannot listen on %s", url.c_str());
