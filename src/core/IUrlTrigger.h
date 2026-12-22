@@ -63,8 +63,8 @@ class IFireLog {
   virtual ~IFireLog() = default;
   virtual const FireResult& lastResult() const = 0;
   virtual bool busy() const = 0;
-  // The failed call of the last rule switch (after its repeat): the device may not be switched as the active rule
-  // says. sequence == 0 while the last switch went through.
+  // A rule's failed call (after its repeat): the device may not be switched as the active rule says. Kept per source
+  // until that source switches successfully; the newest one is returned, sequence == 0 when there is none.
   virtual const FireResult& switchFault() const = 0;
   // Calls made by rules only.
   virtual const FireHistory& history() const = 0;

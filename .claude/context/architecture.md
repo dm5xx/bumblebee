@@ -22,8 +22,10 @@ Switching model (review 2026-12-22, user decisions): the engine keeps per source
 it does not fire, coming back to it from another rule fires. Two slices on different bands: the slice that moved
 last wins, also when that calls the OFF of the band the other slice is still on. A failed call of a switch job is
 repeated ONCE after 1 s (`HttpUrlTrigger::kRetryDelayMs`, `FireResult::attempts`); if it fails again the step counts
-as failed (ON skipped after a failed OFF) and `IFireLog::switchFault()` stays set until the next switch job succeeds
-(state `switchFault`, red card in the UI). Queued calls wait while Ethernet is down instead of failing. After
+as failed (ON skipped after a failed OFF) and `IFireLog::switchFault()` stays set until the next switch job
+of the SAME source succeeds (`SwitchFaults`, state `switchFault` = the newest one standing, red card in the UI). Waiting calls:
+`core/UrlQueue`, a share per source (max(4, its channels)) and one for manual calls; over its share a source loses its oldest
+job whose channel has a newer one, never another source's. Not one job per source: slices may switch different devices. Queued calls wait while Ethernet is down instead of failing. After
 `setRules` the engine maps the rules that are on to their new index (`movedTo`: same target + shared channel) and
 passes the table to the trigger (`IUrlTrigger::renumberRules` -> `SwitchSequencer::renumber`, queued jobs too), so
 a saved rule list does not re-fire or lose its OFF.
@@ -60,7 +62,8 @@ with its own fingerprint and scheduler. PTT counts as a change only with
 sent}` -> neon blue dot (#1f51ff) right of "live" in the header, hidden while off, 1 s on per packet. lwIP here has
 IP_SOF_BROADCAST=0, so no SO_BROADCAST is needed. Sockets: +1.
 Socket budget (lwIP max 16): `HttpServer::kMaxConnections` was cut from 8 to 6 when sources became parallel (2026-12-22);
-that pays for the two extra network sources (Flex + logger + TCI = 3 instead of 1), so the worst case stays at about 15.
+that pays for the two extra network sources (Flex + logger + TCI = 3 instead of 1), so the worst case stays at about 15. A connection over the limit replaces the HTTP connection that is idle longest (>= 1 s,
+`ConnectionPolicy::replaceable`); only without such a one it is refused.
 
 ## Sources and channels (parallel sources, user decision 2026-12-22; replaces "one active source" of 2026-12-03)
 
@@ -115,7 +118,8 @@ that pays for the two extra network sources (Flex + logger + TCI = 3 instead of 
   2026-12-22 a busy bus switched PTT, Sub or antenna off for good). An answer has 300 ms even when pollMs is shorter
   (4800 baud). CI-V and CAT have no checksum: a frequency jump > 5 kHz, a Main/Sub switch and an antenna change count
   only after two equal readings (`core/Confirmed.h`, the second one is read next), so a band change arrives one or two
-  poll slots later. CI-V source and bridge never talk into a running frame (`FrameParser::receiving`). `core/PollCycle.h` is that round-robin skeleton, shared with CatRigClient
+  poll slots later; with a slow interval the second reading is sent between two slots (`PollCycle::extraRecheck`), at 200 ms
+  not, so it cannot delay PTT. An unconfirmed "transmitting" ends after 3 s and 3 missed polls (`kTransmitExpiryMs`). CI-V source and bridge never talk into a running frame (`FrameParser::receiving`). `core/PollCycle.h` is that round-robin skeleton, shared with CatRigClient
   ("?" / E / O replies count like NG). The query that carries the transmit state has priority (user decision
   2026-12-22): it takes every second slot (CI-V 1C 00; CAT `IF;` on Kenwood/Elecraft, `TX;` on Yaesu), so PTT is
   seen within 2 x pollMs (400 ms at the default 200 ms, below the 500 ms debounce of the rule engine) and the other
@@ -199,7 +203,7 @@ out the rig model tables (the page asks for them once); `civ.available` / `seria
 of that source exists (or the sim build provides a virtual rig), the page does not offer a source without it.
 Connection hygiene (`core/ConnectionPolicy`, applied in HttpServer on MG_EV_POLL, last traffic time in
 `mg_connection::data`): HTTP idle 30 s -> closed; any connection whose peer takes no data for 15 s -> closed
-(dead browsers would otherwise hold the 8 connection slots / 3 live slots until reboot). The UI reconnects.
+(dead browsers would otherwise hold the 6 connection slots / 3 live slots until reboot). The UI reconnects.
 USB side: `SerialConfigService` (line-based JSON at 115200 baud) for `tools/serial-config.html`.
 
 ## Runtime model

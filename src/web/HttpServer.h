@@ -59,6 +59,7 @@ class HttpServer {
   int openConnections() const { return openConnections_; }
 
  private:
+  // Socket budget: .claude/context/architecture.md. A new connection over it replaces an idle one (closeIdlest).
   static constexpr int kMaxConnections = 6;
   // Head and body of one request; Mongoose drops the connection once its receive buffer holds MG_MAX_RECV_SIZE.
   static constexpr size_t kMaxRequestBytes = MG_MAX_RECV_SIZE - 512;
@@ -74,7 +75,10 @@ class HttpServer {
   void handleEvent(mg_connection* connection, int event, void* eventData);
   // Idle and stalled connections are closed (core/ConnectionPolicy).
   static void touch(mg_connection* connection);
+  static uint32_t quietMs(const mg_connection* connection);
   void closeIfDead(mg_connection* connection) const;
+  // Closes the idle HTTP connection that is quiet longest; false when there is none.
+  bool closeIdlest();
   void handleRequest(HttpRequest& request);
   bool authorized(mg_http_message* message) const;
   static bool postTypeAllowed(mg_http_message* message);

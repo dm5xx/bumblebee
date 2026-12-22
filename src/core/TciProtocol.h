@@ -24,6 +24,8 @@ struct Command {
   bool flag(size_t arg, bool& out) const;
   // Whole Hz above 0 that fit into 32 bits (transverter readings above 4.29 GHz are refused, not cut off).
   bool frequency(size_t arg, uint32_t& out) const;
+  // A valid number of Hz that frequency() refuses because it does not fit.
+  bool frequencyTooHigh(size_t arg) const;
 };
 
 // Takes the next complete command off the front of text; false when there is none left. Text after the last ';'

@@ -78,15 +78,17 @@ uint32_t CatRigClient::pollInterval() const {
   return config_.autoInfo && config_.pollIntervalMs < kAutoInfoPollMs ? kAutoInfoPollMs : config_.pollIntervalMs;
 }
 
+int CatRigClient::transmitQuery() const {
+  return wanted(Info) ? Info : wanted(TxState) ? TxState : PollCycle<kQueryCount>::kNoPriority;
+}
+
 void CatRigClient::reset(uint32_t nowMs) {
   link_ = port_ != nullptr ? RadioLink::Connecting : RadioLink::Disconnected;
   transmitting_ = false;
   dirty_ = true;
   parser_ = cat::MessageParser{};
-  // The query that carries the transmit state: IF on Kenwood/Elecraft, TX on Yaesu (the TS-990S has none).
-  const int transmitQuery = wanted(Info) ? Info : wanted(TxState) ? TxState : PollCycle<kQueryCount>::kNoPriority;
   poll_.reset(nowMs, pollInterval(), [this](size_t query) { return wanted(static_cast<Query>(query)); },
-              transmitQuery);
+              transmitQuery());
   heard_ = false;
   vfo_[0] = vfo_[1] = Vfo();
   rxVfo_ = txVfo_ = 0;
@@ -118,6 +120,13 @@ bool CatRigClient::loop(uint32_t nowMs) {
 
   const uint32_t interval = pollInterval();
   if (poll_.timedOut(nowMs, interval, heard_)) poll_.drop(poll_.pendingQuery());
+  if (transmitting_ && nowMs - lastTransmitMs_ >= kTransmitExpiryMs) {
+    const int asked = transmitQuery();
+    if (asked >= 0 && poll_.misses(static_cast<size_t>(asked)) >= kMaxMisses) {
+      transmitting_ = false;
+      dirty_ = true;
+    }
+  }
   const int query = poll_.next(nowMs, interval);
   if (query >= 0) send(queryText(static_cast<Query>(query)));
   return dirty_ && refresh();
@@ -175,6 +184,7 @@ bool CatRigClient::decode(std::string_view m) {
       if (startsWith(m, "IF") && m.size() >= 33) {
         // [28] TX, [29] mode, [30] RX VFO (0 = A, 1 = B, 2 = memory), [32] split (TS-590SG reference p. 13).
         transmitting_ = m[28] == '1';
+        lastTransmitMs_ = lastHeardMs_;
         rxVfo_ = m[30] == '1' ? 1 : 0;
         split_ = m[32] == '1';
         txVfo_ = split_ ? static_cast<uint8_t>(1 - rxVfo_) : rxVfo_;
@@ -201,6 +211,7 @@ bool CatRigClient::decode(std::string_view m) {
       if (startsWith(m, "MD") && m.size() >= 4) return setMode(m[2] == '1' ? 1 : 0, m[3]);
       if (startsWith(m, "TX") && m.size() >= 3) {
         transmitting_ = m[2] != '0';  // 1: CAT TX on, 2: radio TX on
+        lastTransmitMs_ = lastHeardMs_;
         return true;
       }
       if (startsWith(m, "FT") && m.size() >= 3) {

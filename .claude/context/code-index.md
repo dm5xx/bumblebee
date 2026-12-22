@@ -138,8 +138,8 @@ Types and public methods per header, line counts, constants and UI functions. Op
   - **MessageParser** - Collects one ASCII CAT message up to its ';' (CR/LF and other control characters are ignored).  
     `push, text`
   functions: `modeName, modeCode, frequencyDigits, parseDigits, formatFrequency, formatInfo, formatAntenna, parseAntenna`
-- CatRigClient.cpp (257)
-- **CatRigClient.h (97)**
+- CatRigClient.cpp (268)
+- **CatRigClient.h (102)**
   - **CatLinkConfig**
   - **CatRigClient** - Controller side of serial CAT (Kenwood, Elecraft, Yaesu ASCII): polls one rig round robin and takes the messages it sends by itself (auto information); reports a RadioState with slice 0 = VFO A / M...  
     `configure, config, setPort, port, loop, state, messagesReceived`
@@ -167,8 +167,8 @@ Types and public methods per header, line counts, constants and UI functions. Op
   - **FrameParser** - Splits a byte stream into frames. Bytes outside a frame, jammer codes and frames longer than kMaxBody are dropped.  
     `push, frame, receiving`
   functions: `buildFrame, encodeFrequency, decodeFrequency, modeName, modeCode`
-- CivRigClient.cpp (244)
-- **CivRigClient.h (95)**
+- CivRigClient.cpp (251)
+- **CivRigClient.h (99)**
   - **CivLinkConfig**
   - **CivRigClient** - Controller side of CI-V: polls one Icom rig and takes its transceive messages; reports a RadioState (slice 0 = main, slice 1 = sub). Always: operating frequency/mode (03/04) and transmit state (1C ...  
     `configure, config, setPort, port, loop, state, framesReceived`
@@ -179,7 +179,7 @@ Types and public methods per header, line counts, constants and UI functions. Op
 - **Confirmed.h (39)**
   - **Confirmed**  
     `Confirmed, unconfirmed, reset`
-- **ConnectionPolicy.h (29)**
+- **ConnectionPolicy.h (36)**
   - **ConnectionPolicy** - When the web server drops an accepted connection that no longer does anything. Without it a vanished browser (sleeping laptop, pulled cable) keeps its socket and buffers forever, and after a few of...  
     `refuseBody`
 - FireHistory.cpp (27)
@@ -265,9 +265,9 @@ Types and public methods per header, line counts, constants and UI functions. Op
 - **Placeholder.h (32)**
   - **Placeholder** - A part of a URL that rule URLs use as [name]. Names compare case-insensitively.
   functions: `isValidPlaceholderName, validatePlaceholders`
-- **PollCycle.h (152)**
+- **PollCycle.h (183)**
   - **PollCycle**  
-    `pending, pendingQuery, supported, settle`
+    `pending, pendingQuery, supported, misses, settle`
 - RestartMemo.cpp (73)
 - **RestartMemo.h (33)**
   - **RestartMemo** - What a planned low-memory restart hands to the next boot (kept in RTC memory, see app/LowMemoryRestart): the active rule per channel, so the same rule does not fire again after the restart (user de...
@@ -288,12 +288,12 @@ Types and public methods per header, line counts, constants and UI functions. Op
 - **SwitchSequencer.h (57)**
   - **SwitchSequencer** - Runs one SwitchJob at a time as up to two URL calls: the OFF URL of the rule that is on for the job's source, then the ON URL of the new rule. The OFF step is chosen when the job starts, so queued ...  
     `begin, finished, onRule, assumeOn, renumber, onSkipped, job, offRule`
-- TciProtocol.cpp (84)
-- **TciProtocol.h (34)**
+- TciProtocol.cpp (89)
+- **TciProtocol.h (36)**
   - **Command** - Expert Electronics TCI (github.com/ExpertSDR3/TCI, version 2.1): WebSocket text messages with one or more commands "name:arg1,arg2;". Names and logical arguments ignore the case. Nothing is copied:...  
-    `is, index, flag, frequency`
+    `is, index, flag, frequency, frequencyTooHigh`
   functions: `nextCommand`
-- TciRigState.cpp (201)
+- TciRigState.cpp (211)
 - **TciRigState.h (82)**
   - **TciRigState** - What a TCI server has reported so far, as RadioState: receiver 1 and 2, each with VFO A and B (channels 1-A .. 2-B). Server differences handled here: - Thetis reports rx_enable:<n>,false for every ...  
     `reset, apply, tick, ready, readRequests, write, receiverCount, device, protocol`
@@ -305,6 +305,12 @@ Types and public methods per header, line counts, constants and UI functions. Op
   - **BeaconScheduler** - When to send. Off: nothing. On: a changed fingerprint is sent once it has stayed unchanged for cooldownMs (every further change restarts the wait; going back to the last sent value cancels it); wit...  
     `due, sent`
   functions: `beaconSourceTag, lastIpv4Octet`
+- **UrlQueue.h (107)**
+  - **UrlRequest** - A URL call that waits its turn: a rule switching on (job), or a manual call (url, origin).
+  - **UrlQueue** - Waiting URL calls of all sources, first in first out. Every source has its own share, so an unreachable device of one source never costs another source its only switch (the rule engine does not ask...  
+    `empty, size`
+  - **SwitchFaults** - The failed switch of every source: it stays until that source switches successfully, whatever the others do.  
+    `set, clear`
 
 ### src/net/
 
@@ -312,9 +318,9 @@ Types and public methods per header, line counts, constants and UI functions. Op
 - **EthernetManager.h (37)**
   - **EthernetManager** - Wired Ethernet of the WT32-ETH01 (LAN8720 PHY) with DHCP or a static address. WiFi and Bluetooth stay off.  
     `EthernetManager, begin, loop, state, ipAddress, macAddress, linkDescription, dnsServer`
-- HttpUrlTrigger.cpp (216)
-- **HttpUrlTrigger.h (79)**
-  - **HttpUrlTrigger** - Non-blocking HTTP GET over Mongoose (DNS included), with an overall timeout. Only the status code is evaluated; the connection is closed once the headers arrived. One request at a time, small queue...  
+- HttpUrlTrigger.cpp (209)
+- **HttpUrlTrigger.h (71)**
+  - **HttpUrlTrigger** - Non-blocking HTTP GET over Mongoose (DNS included), with an overall timeout. Only the status code is evaluated; the connection is closed once the headers arrived. One request at a time, the others ...  
     `HttpUrlTrigger, fire, switchTo, switchedOnRule, assumeOn, renumberRules, loop, lastResult, busy, switchFault, history`
 - **Mongoose.h (6)**
 - NetworkServices.cpp (56)
@@ -422,8 +428,8 @@ Types and public methods per header, line counts, constants and UI functions. Op
 - **FirmwareUpdateApi.h (36)**
   - **FirmwareUpdateApi** - Firmware update from the web UI (Settings > Firmware update): GET  /api/update -> {running, partition, pendingVerify, rolledBack, maxSize, maxChunk, state, received, size, uploaded, error} POST /ap...  
     `server_, begin, loop`
-- HttpServer.cpp (246)
-- **HttpServer.h (91)**
+- HttpServer.cpp (266)
+- **HttpServer.h (95)**
   - **HttpRequest** - One HTTP request inside a Mongoose MG_EV_HTTP_MSG event, with response helpers.  
     `HttpRequest, connection, message, body, headerEquals, query, send, sendText, sendJson, sendOk, sendError`
   - **HttpServer** - HTTP server on port 80 with Basic auth on every route (except those added with onPublic) and the UI page on "/".  
@@ -449,7 +455,7 @@ Types and public methods per header, line counts, constants and UI functions. Op
 
 ### test/test_core/
 
-- test_main.cpp (2983)
+- test_main.cpp (3239)
 
 ### tools/
 
@@ -555,6 +561,7 @@ Types and public methods per header, line counts, constants and UI functions. Op
 - kMaxUrls = 48  (src/core/FireHistory.h)
 - kMinRetryDelayMs = 2000  (src/radio/FlexRadioSource.h)
 - kMinRetryDelayMs = 2000  (src/radio/TciRadioSource.h)
+- kMinShare = 4  (src/core/UrlQueue.h)
 - kModeLength = 15  (src/radio/FlexProtocol.h)
 - kNg = 0xFA  (src/core/CivProtocol.h)
 - kNoPriority = -1  (src/core/PollCycle.h)
@@ -569,14 +576,15 @@ Types and public methods per header, line counts, constants and UI functions. Op
 - kPollIntervalMs = 250  (src/net/EthernetManager.h)
 - kPollTimeoutMs = 10  (src/net/NetworkServices.h)
 - kPreamble = 0xFE  (src/core/CivProtocol.h)
-- kQueueSize = 4  (src/net/HttpUrlTrigger.h)
 - kReadFrequency = 0x03  (src/core/CivProtocol.h)
 - kReadMode = 0x04  (src/core/CivProtocol.h)
 - kRebootDelayMs = 2000  (src/web/FirmwareUpdateApi.h)
 - kRecentCount = 10  (src/core/FireHistory.h)
+- kRecheckGapMs = 50  (src/core/PollCycle.h)
 - kRecheckStepHz = 1000  (src/core/Confirmed.h)
 - kRecoverBlock = 20480  (src/core/HeapGuard.h)
 - kRecoverFree = 49152  (src/core/HeapGuard.h)
+- kReplaceableAfterMs = 1000  (src/core/ConnectionPolicy.h)
 - kReplyDelayUs = 5000  (src/sim/SimLine.h)
 - kResumeWindowMs = 120000  (src/app/LowMemoryRestart.h)
 - kRetryDelayMs = 1000  (src/net/HttpUrlTrigger.h)
@@ -603,6 +611,8 @@ Types and public methods per header, line counts, constants and UI functions. Op
 - kTciReceivers = 2  (src/core/Channels.h)
 - kTciVfos = 2  (src/core/Channels.h)
 - kTransceiverStatus = 0x1C  (src/core/CivProtocol.h)
+- kTransmitExpiryMs = kSilenceTimeoutMs  (src/core/CatRigClient.h)
+- kTransmitExpiryMs = kSilenceTimeoutMs  (src/core/CivRigClient.h)
 - kValidAfterMs = 60000  (src/app/FirmwareValidation.h)
 - kVfoFrequency = 0x25  (src/core/CivProtocol.h)
 - kVfoMode = 0x26  (src/core/CivProtocol.h)

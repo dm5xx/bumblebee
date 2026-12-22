@@ -13,36 +13,29 @@ HttpUrlTrigger::HttpUrlTrigger(const INetworkStatus& network, mg_mgr& manager, u
     : network_(network), manager_(manager), timeoutMs_(timeoutMs) {}
 
 void HttpUrlTrigger::fire(const std::string& url, const FireOrigin& origin) {
-  Request request;
+  UrlRequest request;
   request.url = url;
   request.origin = origin;
   enqueue(std::move(request));
 }
 
 void HttpUrlTrigger::switchTo(const SwitchJob& job) {
-  Request request;
+  UrlRequest request;
   request.isSwitch = true;
   request.job = job;
   enqueue(std::move(request));
 }
 
-void HttpUrlTrigger::enqueue(Request request) {
-  if (queue_.size() >= kQueueSize) {
-    const Request& dropped = queue_.front();
+void HttpUrlTrigger::enqueue(UrlRequest request) {
+  UrlRequest dropped;
+  if (queue_.push(std::move(request), dropped)) {
     BB_LOG("Fire queue full, dropping %s", (dropped.isSwitch ? dropped.job.onUrl : dropped.url).c_str());
-    queue_.pop_front();
   }
-  queue_.push_back(std::move(request));
 }
 
 void HttpUrlTrigger::renumberRules(const std::vector<int>& newIndex) {
-  const auto move = [&newIndex](int& rule) {
-    rule = rule >= 0 && static_cast<size_t>(rule) < newIndex.size() ? newIndex[static_cast<size_t>(rule)] : -1;
-  };
   sequencer_.renumber(newIndex);
-  for (Request& request : queue_) {
-    if (request.isSwitch) move(request.job.rule);
-  }
+  queue_.renumber(newIndex);
 }
 
 void HttpUrlTrigger::loop() {
@@ -64,8 +57,7 @@ void HttpUrlTrigger::loop() {
     return;
   }
   if (queue_.empty() || !network_.isConnected()) return;
-  Request request = std::move(queue_.front());
-  queue_.pop_front();
+  const UrlRequest request = queue_.pop();
   inSwitch_ = request.isSwitch;
   if (request.isSwitch) {
     start(sequencer_.begin(request.job));
@@ -188,14 +180,15 @@ void HttpUrlTrigger::finish(int httpCode, const char* error) {
   }
 
   if (!inSwitch_) return;
-  if (!last_.ok()) fault_ = last_;
+  const SourceId source = sequencer_.job().source;
+  if (!last_.ok()) faults_.set(source, last_);
   next_ = sequencer_.finished(last_.ok());
   if (next_.valid) return;
   inSwitch_ = false;
   if (sequencer_.onSkipped()) {
     recordSkippedOn();
   } else if (last_.ok()) {
-    fault_ = FireResult();
+    faults_.clear(source);
   }
 }
 

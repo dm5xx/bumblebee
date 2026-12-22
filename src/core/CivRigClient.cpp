@@ -75,6 +75,10 @@ bool CivRigClient::loop(uint32_t nowMs) {
   if (poll_.timedOut(nowMs, config_.pollIntervalMs, heard_)) {
     markUnsupported(static_cast<Query>(poll_.pendingQuery()));
   }
+  if (transmitting_ && poll_.misses(Transmit) >= kMaxMisses && nowMs - lastTransmitMs_ >= kTransmitExpiryMs) {
+    transmitting_ = false;
+    dirty_ = true;
+  }
   // Never talk into a running frame of the rig: on the one-wire bus both would be lost.
   const bool busy = parser_.receiving() && nowMs - lastByteMs_ < kCivTornFrameMs;
   const int query = busy ? -1 : poll_.next(nowMs, config_.pollIntervalMs);
@@ -183,7 +187,10 @@ void CivRigClient::handle(const civ::Frame& frame, uint32_t nowMs) {
       break;
     case civ::kTransceiverStatus:
       // Only the two documented values: anything else is a damaged byte.
-      if (n >= 3 && b[1] == 0x00 && b[2] <= 0x01) transmitting_ = b[2] == 0x01;
+      if (n >= 3 && b[1] == 0x00 && b[2] <= 0x01) {
+        transmitting_ = b[2] == 0x01;
+        lastTransmitMs_ = nowMs;
+      }
       answered = true;
       answer = Transmit;
       break;

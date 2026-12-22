@@ -37,6 +37,7 @@
 #include "core/SwitchSequencer.h"
 #include "core/TciProtocol.h"
 #include "core/TciRigState.h"
+#include "core/UrlQueue.h"
 #include "radio/FlexProtocol.h"
 #include "sim/VirtualCatPa.h"
 #include "sim/VirtualCatRig.h"
@@ -2878,6 +2879,252 @@ void test_tci_to_civ_bridge_value() {
   }
 }
 
+// --- Parallel sources share the URL queue; slow polling; several browser tabs ---
+
+UrlRequest switchRequest(SourceId source, size_t channel, const char* url, int rule = 0) {
+  UrlRequest request;
+  request.isSwitch = true;
+  request.job = SwitchJob{rule, static_cast<int>(channelsOf(source).first + channel), url, "", source};
+  return request;
+}
+
+void test_url_queue_keeps_other_sources() {
+  UrlQueue queue;
+  UrlRequest dropped;
+  TEST_ASSERT_FALSE(queue.push(switchRequest(SourceId::Tci, 0, "tci"), dropped));
+  // The Flex tunes through many bands while a device hangs: only its own jobs give way, the oldest first.
+  for (int i = 0; i < 4; ++i) {
+    TEST_ASSERT_FALSE(queue.push(switchRequest(SourceId::Flex, 0, ("flex" + std::to_string(i)).c_str(), i), dropped));
+  }
+  TEST_ASSERT_TRUE(queue.push(switchRequest(SourceId::Flex, 0, "flex4", 4), dropped));
+  TEST_ASSERT_EQUAL_STRING("flex0", dropped.job.onUrl.c_str());
+  // Manual calls have their own share as well.
+  UrlRequest manual;
+  for (int i = 0; i < 4; ++i) {
+    manual.url = "manual" + std::to_string(i);
+    TEST_ASSERT_FALSE(queue.push(manual, dropped));
+  }
+  manual.url = "manual4";
+  TEST_ASSERT_TRUE(queue.push(manual, dropped));
+  TEST_ASSERT_EQUAL_STRING("manual0", dropped.url.c_str());
+
+  queue.renumber({5, 6, 7, -1, 9});
+  const char* expected[] = {"tci", "flex1", "flex2", "flex3", "flex4"};
+  const int rules[] = {5, 6, 7, -1, 9};
+  for (int i = 0; i < 5; ++i) {
+    const UrlRequest request = queue.pop();
+    TEST_ASSERT_EQUAL_STRING(expected[i], request.job.onUrl.c_str());
+    TEST_ASSERT_EQUAL(rules[i], request.job.rule);
+  }
+  TEST_ASSERT_EQUAL(4, queue.size());
+}
+
+// Two slices of one radio may switch different devices: the last job of a channel is never dropped, for any source.
+void test_url_queue_keeps_last_job_of_every_channel() {
+  for (size_t s = 0; s < kSourceCount; ++s) {
+    const SourceId source = static_cast<SourceId>(s);
+    const size_t channels = channelsOf(source).count;
+    UrlQueue queue;
+    UrlRequest dropped;
+    for (size_t c = 1; c < channels; ++c) queue.push(switchRequest(source, c, "once"), dropped);
+    for (int i = 0; i < 20; ++i) queue.push(switchRequest(source, 0, "hop", i), dropped);
+    TEST_ASSERT_EQUAL(UrlQueue::shareOf(source), queue.size());
+    std::vector<int> last(channels, -1);
+    while (!queue.empty()) {
+      const UrlRequest request = queue.pop();
+      last[static_cast<size_t>(request.job.channel) - channelsOf(source).first] = request.job.rule;
+    }
+    TEST_ASSERT_EQUAL(19, last[0]);
+    for (size_t c = 1; c < channels; ++c) TEST_ASSERT_EQUAL(0, last[c]);
+  }
+}
+
+void test_switch_faults_per_source() {
+  SwitchFaults faults;
+  TEST_ASSERT_EQUAL_UINT32(0, faults.latest().sequence);
+  FireResult failed;
+  failed.sequence = 7;
+  failed.url = "flex";
+  faults.set(SourceId::Flex, failed);
+  faults.clear(SourceId::Logger);  // another source switched successfully
+  TEST_ASSERT_EQUAL_STRING("flex", faults.latest().url.c_str());
+  failed.sequence = 9;
+  failed.url = "tci";
+  faults.set(SourceId::Tci, failed);
+  TEST_ASSERT_EQUAL_STRING("tci", faults.latest().url.c_str());
+  faults.clear(SourceId::Tci);
+  TEST_ASSERT_EQUAL_STRING("flex", faults.latest().url.c_str());  // still standing
+  faults.clear(SourceId::Flex);
+  TEST_ASSERT_EQUAL_UINT32(0, faults.latest().sequence);
+}
+
+void test_tci_closed_tx_receiver_falls_back() {
+  TciRigState rig;
+  tciFeed(rig, "trx_count:2;vfo:0,0,14025000;vfo:1,0,21025000;rx_enable:0,true;rx_enable:1,true;ready;", 0);
+  tciFeed(rig, "trx:1,true;trx:1,false;", 100);
+  TEST_ASSERT_EQUAL_UINT32(21025000, txSliceValue(tciState(rig)).hz);
+  tciFeed(rig, "rx_enable:1,false;", 1000);
+  TEST_ASSERT_EQUAL_UINT32(21025000, txSliceValue(tciState(rig)).hz);  // not closed yet
+  TEST_ASSERT_TRUE(rig.tick(2000));
+  const RadioState s = tciState(rig);
+  TEST_ASSERT_TRUE(s.slices[0].tx && !s.slices[2].open);
+  TEST_ASSERT_EQUAL_UINT32(14025000, txSliceValue(s).hz);  // the bridges go on with receiver 1
+}
+
+void test_tci_frequency_above_32_bit() {
+  TciRigState rig;
+  tciFeed(rig, "trx_count:1;vfo:0,0,14074000;tx_frequency:14074000;ready;", 0);
+  TEST_ASSERT_EQUAL_UINT32(14074000, txSliceValue(tciState(rig)).hz);
+  // Transverter on 6 cm: no frequency instead of the old one, and the caller hears about the change.
+  std::string_view text = "vfo:0,0,5760100000;";
+  tci::Command command;
+  TEST_ASSERT_TRUE(tci::nextCommand(text, command));
+  TEST_ASSERT_TRUE(command.frequencyTooHigh(2));
+  TEST_ASSERT_TRUE(rig.apply(command, 100));
+  tciFeed(rig, "tx_frequency:5760100000;", 100);
+  TEST_ASSERT_TRUE(tciState(rig).slices[0].open);
+  TEST_ASSERT_FALSE(tciState(rig).slices[0].hasFrequency);
+  TEST_ASSERT_FALSE(txSliceValue(tciState(rig)).hasFrequency);
+  // Garbage changes nothing; the next valid value counts.
+  tciFeed(rig, "vfo:0,0,14080000;vfo:0,0,abc;vfo:0,0,-5;vfo:0,0;vfo:0,0,0;", 200);
+  TEST_ASSERT_EQUAL_UINT32(14080000, txSliceValue(tciState(rig)).hz);
+}
+
+void test_poll_cycle_recheck_between_slow_slots() {
+  using P = PollCycle<3>;
+  constexpr uint32_t kSlow = 2000;
+  P poll;
+  poll.reset(0, kSlow, [](size_t) { return true; }, 2);
+  TEST_ASSERT_EQUAL(0, poll.next(0, kSlow));
+  poll.answered();
+  poll.recheck(0);
+  TEST_ASSERT_EQUAL(-1, poll.next(100, kSlow));  // the pause starts
+  TEST_ASSERT_EQUAL(-1, poll.next(100 + P::kRecheckGapMs - 1, kSlow));
+  TEST_ASSERT_EQUAL(0, poll.next(100 + P::kRecheckGapMs, kSlow));
+  // Not answered: given up after kAnswerTimeoutMs, not after the slow interval, and asked again.
+  const uint32_t lost = 100 + P::kRecheckGapMs + P::kAnswerTimeoutMs;
+  TEST_ASSERT_FALSE(poll.timedOut(lost - 1, kSlow, true));
+  TEST_ASSERT_TRUE(poll.pending());
+  poll.timedOut(lost, kSlow, true);
+  TEST_ASSERT_FALSE(poll.pending());
+  TEST_ASSERT_EQUAL(-1, poll.next(lost, kSlow));
+  TEST_ASSERT_EQUAL(0, poll.next(lost + P::kRecheckGapMs, kSlow));
+  poll.answered();
+  // The slots keep their times and the transmit query its turn; shortly before a slot nothing is squeezed in.
+  poll.recheck(0);
+  TEST_ASSERT_EQUAL(-1, poll.next(kSlow - P::kAnswerTimeoutMs - 60, kSlow));
+  TEST_ASSERT_EQUAL(-1, poll.next(kSlow - P::kAnswerTimeoutMs, kSlow));
+  TEST_ASSERT_EQUAL(-1, poll.next(kSlow - 1, kSlow));
+  TEST_ASSERT_EQUAL(2, poll.next(kSlow, kSlow));
+}
+
+void test_slow_poll_takes_announced_band_change_soon() {
+  // CI-V transceive, one poll every 2 s.
+  FakeCivPort port;
+  CivRigClient client;
+  client.configure(CivLinkConfig{0x94, 0xE0, 2000}, 0);
+  client.setPort(&port, 0);
+  client.loop(0);
+  port.receive({0xFE, 0xFE, 0xE0, 0x94, 0x03, 0x00, 0x40, 0x07, 0x14, 0x00, 0xFD});
+  client.loop(50);
+  TEST_ASSERT_EQUAL_UINT32(14074000, client.state().slices[0].frequencyHz);
+  port.written.clear();
+  port.receive({0xFE, 0xFE, 0x00, 0x94, 0x00, 0x00, 0x40, 0x07, 0x07, 0x00, 0xFD});  // the rig goes to 7.074 MHz
+  uint32_t taken = 0;
+  for (uint32_t t = 300; t < 2000 && taken == 0; t += 10) {
+    client.loop(t);
+    if (port.written.size() >= 5 && port.written[4] == 0x03) {
+      port.written.clear();
+      port.receive({0xFE, 0xFE, 0xE0, 0x94, 0x03, 0x00, 0x40, 0x07, 0x07, 0x00, 0xFD});
+    }
+    if (client.state().slices[0].frequencyHz == 7074000) taken = t;
+  }
+  TEST_ASSERT_TRUE(taken > 0 && taken <= 400);
+
+  // CAT with auto information (at least 1 s between polls).
+  FakeCatPort catPort;
+  CatRigClient cat = catClient(catPort, CatModelId::Ftdx10, true);
+  catStep(cat, catPort, 0);
+  catStep(cat, catPort, 50, "FA014074000;");
+  catStep(cat, catPort, 200, "FA007074000;");
+  TEST_ASSERT_EQUAL_UINT32(14074000, cat.state().slices[0].frequencyHz);
+  taken = 0;
+  for (uint32_t t = 210; t < 1000 && taken == 0; t += 10) {
+    if (catStep(cat, catPort, t).find("FA;") != std::string::npos) catStep(cat, catPort, t, "FA007074000;");
+    if (cat.state().slices[0].frequencyHz == 7074000) taken = t;
+  }
+  TEST_ASSERT_TRUE(taken > 0 && taken <= 300);
+}
+
+// The rig said "transmitting" and then refuses only that query: hotswitch protect must not hold the rules for ever.
+void test_unconfirmed_transmit_expires() {
+  FakeCivPort port;
+  CivRigClient client;
+  client.configure(CivLinkConfig{0x94, 0xE0, 100}, 0);
+  client.setPort(&port, 0);
+  uint32_t confirmed = 0, released = 0;
+  bool answersTx = true;
+  const auto run = [&](uint32_t from, uint32_t to) {
+    for (uint32_t t = from; t < to; t += 10) {
+      port.written.clear();
+      client.loop(t);
+      if (client.state().transmitting) released = 0;
+      else if (released == 0) released = t;
+      if (port.written.size() < 5) continue;
+      if (port.written[4] == 0x03) {
+        port.receive({0xFE, 0xFE, 0xE0, 0x94, 0x03, 0x00, 0x40, 0x07, 0x14, 0x00, 0xFD});
+      } else if (port.written[4] == 0x04) {
+        port.receive({0xFE, 0xFE, 0xE0, 0x94, 0x04, 0x01, 0x01, 0xFD});
+      } else if (port.written[4] == 0x1C && answersTx) {
+        port.receive({0xFE, 0xFE, 0xE0, 0x94, 0x1C, 0x00, 0x01, 0xFD});
+        confirmed = t;
+      } else {
+        port.receive({0xFE, 0xFE, 0xE0, 0x94, 0xFA, 0xFD});
+      }
+    }
+  };
+  run(0, 10000);
+  TEST_ASSERT_TRUE(client.state().transmitting);  // confirmed all the time: a long over stays an over
+  answersTx = false;
+  run(10000, 12500);
+  TEST_ASSERT_TRUE(client.state().transmitting);  // some lost answers do not end it
+  run(12500, 16000);
+  TEST_ASSERT_TRUE(client.state().connected());
+  TEST_ASSERT_FALSE(client.state().transmitting);
+  TEST_ASSERT_TRUE(released - confirmed >= CivRigClient::kTransmitExpiryMs);
+  answersTx = true;  // still asked: the next answer counts again
+  run(16000, 17000);
+  TEST_ASSERT_TRUE(client.state().transmitting);
+
+  // Same for serial CAT: Yaesu TX and Kenwood IF.
+  for (const CatModelId model : {CatModelId::Ftdx10, CatModelId::Ts590sg}) {
+    const bool yaesu = model == CatModelId::Ftdx10;
+    FakeCatPort catPort;
+    CatRigClient cat = catClient(catPort, model);
+    const std::string query = yaesu ? "TX;" : "IF;";
+    const std::string keyed = yaesu ? "TX2;" : "IF00014074000     +0000000001200000000;";
+    std::string reply;
+    for (uint32_t t = 0; t < 12000; t += 10) {
+      const std::string sent = catStep(cat, catPort, t, reply);
+      reply.clear();
+      if (sent.find(query) != std::string::npos) reply = t < 5000 ? keyed : "?;";
+      else if (!sent.empty()) reply = yaesu ? "FA014074000;" : "FA00014074000;";
+      if (t == 7000) TEST_ASSERT_TRUE(cat.state().transmitting);
+    }
+    TEST_ASSERT_TRUE(cat.state().connected());
+    TEST_ASSERT_FALSE(cat.state().transmitting);
+  }
+}
+
+void test_connection_policy_replaceable() {
+  using P = ConnectionPolicy;
+  TEST_ASSERT_TRUE(P::replaceable(false, 0, 0, P::kReplaceableAfterMs));
+  TEST_ASSERT_FALSE(P::replaceable(false, 0, 0, P::kReplaceableAfterMs - 1));  // its request may be on the way
+  TEST_ASSERT_FALSE(P::replaceable(true, 0, 0, P::kIdleTimeoutMs));            // live connection
+  TEST_ASSERT_FALSE(P::replaceable(false, 10, 0, P::kIdleTimeoutMs));          // half a request
+  TEST_ASSERT_FALSE(P::replaceable(false, 0, 10, P::kIdleTimeoutMs));          // unsent reply
+}
+
 int main(int, char**) {
   UNITY_BEGIN();
   RUN_TEST(test_band_plan);
@@ -2979,5 +3226,14 @@ int main(int, char**) {
   RUN_TEST(test_parallel_sources_switch_separately);
   RUN_TEST(test_validator_rule_belongs_to_one_source);
   RUN_TEST(test_tci_to_civ_bridge_value);
+  RUN_TEST(test_url_queue_keeps_other_sources);
+  RUN_TEST(test_url_queue_keeps_last_job_of_every_channel);
+  RUN_TEST(test_switch_faults_per_source);
+  RUN_TEST(test_tci_closed_tx_receiver_falls_back);
+  RUN_TEST(test_tci_frequency_above_32_bit);
+  RUN_TEST(test_poll_cycle_recheck_between_slow_slots);
+  RUN_TEST(test_slow_poll_takes_announced_band_change_soon);
+  RUN_TEST(test_unconfirmed_transmit_expires);
+  RUN_TEST(test_connection_policy_replaceable);
   return UNITY_END();
 }

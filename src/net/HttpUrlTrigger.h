@@ -2,7 +2,6 @@
 
 #include "net/Mongoose.h"
 
-#include <deque>
 #include <string>
 
 #include "core/FireHistory.h"
@@ -10,12 +9,13 @@
 #include "core/ISystem.h"
 #include "core/IUrlTrigger.h"
 #include "core/SwitchSequencer.h"
+#include "core/UrlQueue.h"
 
 namespace bumblebxx {
 
 // Non-blocking HTTP GET over Mongoose (DNS included), with an overall timeout. Only the
 // status code is evaluated; the connection is closed once the headers arrived.
-// One request at a time, small queue; a switch job runs its OFF and ON calls back to back.
+// One request at a time, the others wait in core/UrlQueue; a switch job runs its OFF and ON calls back to back.
 // A failed call of a switch job is repeated once after kRetryDelayMs. Queued requests wait while the network is
 // down (a serial source reports its frequency before DHCP has finished).
 class HttpUrlTrigger : public IUrlTrigger, public IFireLog {
@@ -31,24 +31,16 @@ class HttpUrlTrigger : public IUrlTrigger, public IFireLog {
 
   const FireResult& lastResult() const override { return last_; }
   bool busy() const override { return connection_ != nullptr || retryWaiting_ || next_.valid || !queue_.empty(); }
-  const FireResult& switchFault() const override { return fault_; }
+  const FireResult& switchFault() const override { return faults_.latest(); }
   const FireHistory& history() const override { return history_; }
 
  private:
-  static constexpr size_t kQueueSize = 4;
   static constexpr uint32_t kRetryDelayMs = 1000;
-
-  struct Request {
-    bool isSwitch = false;
-    std::string url;  // manual calls
-    FireOrigin origin;
-    SwitchJob job;
-  };
 
   static void onEvent(mg_connection* connection, int event, void* eventData);
   void handleEvent(mg_connection* connection, int event, void* eventData);
 
-  void enqueue(Request request);
+  void enqueue(UrlRequest request);
   void start(const SwitchSequencer::Step& step);
   void connect();
   void finish(int httpCode, const char* error);
@@ -57,7 +49,7 @@ class HttpUrlTrigger : public IUrlTrigger, public IFireLog {
   const INetworkStatus& network_;
   mg_mgr& manager_;
   const uint32_t timeoutMs_;
-  std::deque<Request> queue_;
+  UrlQueue queue_;
 
   SwitchSequencer sequencer_;
   bool inSwitch_ = false;
@@ -72,7 +64,7 @@ class HttpUrlTrigger : public IUrlTrigger, public IFireLog {
   uint32_t retryFromMs_ = 0;
 
   FireResult last_;
-  FireResult fault_;
+  SwitchFaults faults_;
   FireHistory history_;
 };
 

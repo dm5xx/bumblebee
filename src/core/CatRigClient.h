@@ -38,6 +38,8 @@ class CatRigClient {
   static constexpr uint32_t kSilenceTimeoutMs = 3000;
   static constexpr uint32_t kAutoInfoPollMs = 1000;
   static constexpr uint8_t kMaxMisses = PollCycle<1>::kMaxMisses;
+  // As CivRigClient: an unconfirmed "transmitting" ends after this time and kMaxMisses polls.
+  static constexpr uint32_t kTransmitExpiryMs = kSilenceTimeoutMs;
 
   void configure(const CatLinkConfig& config, uint32_t nowMs);
   const CatLinkConfig& config() const { return config_; }
@@ -63,6 +65,8 @@ class CatRigClient {
   bool wanted(Query query) const;
   const char* queryText(Query query) const;
   uint32_t pollInterval() const;
+  // The query that carries the transmit state: IF on Kenwood/Elecraft, TX on Yaesu; kNoPriority on the TS-990S.
+  int transmitQuery() const;
   // Rebuilds state_ from the decoded values; true when it changed. Only called when dirty_.
   bool refresh();
 
@@ -74,6 +78,7 @@ class CatRigClient {
 
   PollCycle<kQueryCount> poll_;
   uint32_t lastHeardMs_ = 0;
+  uint32_t lastTransmitMs_ = 0;  // last answer about the transmit state
   bool heard_ = false;
   uint32_t messagesReceived_ = 0;
 

@@ -46,7 +46,11 @@ bool TciRigState::apply(const tci::Command& command, uint32_t nowMs) {
     receivers_ = std::max<size_t>(1, std::min(count, kTciReceivers));
     return true;
   }
-  if (command.is("tx_frequency")) return command.frequency(0, txHz_);
+  if (command.is("tx_frequency")) {
+    if (!command.frequencyTooHigh(0)) return command.frequency(0, txHz_);
+    txHz_ = 0;
+    return true;
+  }
 
   // Everything below is about one receiver.
   if (!command.index(0, kTciReceivers, receiver)) return false;
@@ -54,7 +58,12 @@ bool TciRigState::apply(const tci::Command& command, uint32_t nowMs) {
 
   if (command.is("vfo")) {
     uint32_t hz = 0;
-    if (!command.index(1, kTciVfos, vfo) || !command.frequency(2, hz)) return false;
+    if (!command.index(1, kTciVfos, vfo)) return false;
+    if (command.frequencyTooHigh(2)) {
+      rx.vfo[vfo] = Vfo();  // the old frequency is wrong now: better none, the bridges then stay silent
+      return true;
+    }
+    if (!command.frequency(2, hz)) return false;
     rx.vfo[vfo] = Vfo{true, hz};
     return true;
   }
@@ -162,12 +171,13 @@ bool TciRigState::vfoOpen(size_t receiver, size_t vfo) const {
 }
 
 void TciRigState::txVfo(size_t& receiver, size_t& vfo) const {
-  receiver = txReceiver_ < receivers_ ? txReceiver_ : 0;
+  // Keyed last, unless it was closed since: then receiver 1, which never closes.
+  const bool sending = transmitting();
+  receiver = txReceiver_ < receivers_ && (sending || vfoOpen(txReceiver_, 0)) ? txReceiver_ : 0;
   vfo = rx_[receiver].split ? 1 : 0;
   if (txHz_ == 0 || rx_[receiver].vfo[vfo].hz == txHz_) return;
   // The server names the transmit frequency: the open VFO on exactly that frequency is the transmitting one. While
   // transmitting the keyed receiver is certain, so only its VFOs are compared.
-  const bool sending = transmitting();
   for (size_t r = 0; r < receivers_; ++r) {
     if (sending && r != receiver) continue;
     for (size_t v = 0; v < kTciVfos; ++v) {

@@ -120,8 +120,8 @@ void HttpServer::handleEvent(mg_connection* connection, int event, void* eventDa
   switch (event) {
     case MG_EV_ACCEPT:
       // Each connection holds a socket and buffers; a few browser tabs need far fewer.
-      if (++openConnections_ > kMaxConnections) connection->is_closing = 1;
       touch(connection);
+      if (++openConnections_ > kMaxConnections && !closeIdlest()) connection->is_closing = 1;
       break;
 
     case MG_EV_READ:
@@ -169,10 +169,30 @@ void HttpServer::touch(mg_connection* connection) {
   memcpy(connection->data, &now, sizeof(now));
 }
 
-void HttpServer::closeIfDead(mg_connection* connection) const {
+uint32_t HttpServer::quietMs(const mg_connection* connection) {
   uint32_t lastMs = 0;
   memcpy(&lastMs, connection->data, sizeof(lastMs));
-  const uint32_t quietMs = millis() - lastMs;
+  return millis() - lastMs;
+}
+
+bool HttpServer::closeIdlest() {
+  mg_connection* idlest = nullptr;
+  uint32_t longest = 0;
+  for (mg_connection* c = manager_.conns; c != nullptr; c = c->next) {
+    // The manager also holds the connections of the sources, the URL calls and the beacon.
+    if (!c->is_accepted || c->fn != &HttpServer::onEvent || c->is_closing || c->is_draining) continue;
+    const uint32_t quiet = quietMs(c);
+    if (!ConnectionPolicy::replaceable(c->is_websocket, c->recv.len, c->send.len, quiet) || quiet < longest) continue;
+    idlest = c;
+    longest = quiet;
+  }
+  if (idlest == nullptr) return false;
+  idlest->is_closing = 1;
+  return true;
+}
+
+void HttpServer::closeIfDead(mg_connection* connection) const {
+  const uint32_t quietMs = HttpServer::quietMs(connection);
   if (!ConnectionPolicy::shouldClose(connection->is_websocket, connection->send.len, quietMs, health_.shedding())) return;
   BB_LOG("Closing %s connection: %s for %lu s", connection->is_websocket ? "live" : "HTTP",
          connection->send.len > 0 ? "peer takes no data" : "idle", static_cast<unsigned long>(quietMs / 1000));

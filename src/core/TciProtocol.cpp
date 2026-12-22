@@ -57,6 +57,11 @@ bool Command::frequency(size_t arg, uint32_t& out) const {
   return true;
 }
 
+bool Command::frequencyTooHigh(size_t arg) const {
+  uint64_t value = 0;
+  return arg < argCount && parseNumber(args[arg], UINT64_MAX, value) && value > UINT32_MAX;
+}
+
 bool nextCommand(std::string_view& text, Command& out) {
   for (;;) {
     const size_t end = text.find(';');

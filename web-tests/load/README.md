@@ -16,8 +16,8 @@ Not part of `npm test` (that runs only the tool self-tests, `tests/load-tools.sp
      every 30 s a line longer than the firmware's line buffer.
    - `--source civ`: the simulation firmware's virtual Icom rig runs `--scenario` (default `random`).
    - ON URLs by `--mix`: `ok` 200, `slow` 200 after 800 ms, `err` 500, `drop` reset, `hang` no answer (device
-     timeout 5 s), `hole` black hole. OFF URLs: `ok`. The firmware's queue holds 4 calls and drops the oldest when
-     full: that is intended behaviour.
+     timeout 5 s), `hole` black hole. OFF URLs: `ok`. The firmware's queue holds 4 calls per source
+     (logger 6) and drops the oldest superseded one of that source when full: that is intended behaviour.
    - `--ws` live WebSocket clients and `--rest` REST pollers like open browsers.
 4. **Monitor** every `--interval-ms`: `GET /api/settings` (heap, largest block, CPU, longest loop pass, uptime) and
    `GET /api/state` (link, finished URL calls).

@@ -571,7 +571,7 @@ function showSwitchFault(f) {
   const why = f.error || 'HTTP ' + f.code;
   $('switchFaultText').textContent = what + (f.tries > 1 ? ' was called twice without success (' : ' failed (') + why + '): ' + f.url + '. '
     + (f.off ? 'The ON URL of the new rule was not called: the device is still switched as before.' : 'The device is probably not switched as the active rule says.')
-    + ' Check the device and its address; this warning goes when the next switch succeeds.';
+    + ' Check the device and its address; this warning goes when the next switch of the same source succeeds.';
 }
 function applyState(s) {
   state = s;

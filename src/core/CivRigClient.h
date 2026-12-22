@@ -37,6 +37,9 @@ class CivRigClient {
  public:
   static constexpr uint32_t kSilenceTimeoutMs = 3000;
   static constexpr uint8_t kMaxMisses = PollCycle<1>::kMaxMisses;
+  // "Transmitting" that the rig did not confirm for this long (and kMaxMisses polls) counts as over: it would hold
+  // back the rules of hotswitch protect for ever. As long as a silent rig is waited for.
+  static constexpr uint32_t kTransmitExpiryMs = kSilenceTimeoutMs;
 
   void configure(const CivLinkConfig& config, uint32_t nowMs);
   const CivLinkConfig& config() const { return config_; }
@@ -69,6 +72,7 @@ class CivRigClient {
   PollCycle<kQueryCount> poll_;
   uint32_t lastHeardMs_ = 0;
   uint32_t lastByteMs_ = 0;
+  uint32_t lastTransmitMs_ = 0;  // last valid answer about the transmit state
   bool heard_ = false;
   uint32_t framesReceived_ = 0;
 
