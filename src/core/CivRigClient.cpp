@@ -52,6 +52,8 @@ void CivRigClient::reset(uint32_t nowMs) {
   selected_ = other_ = Receiver();
   selectionKnown_ = subSelected_ = false;
   antenna_ = -1;
+  selectionGuard_.reset();
+  antennaGuard_.reset();
 }
 
 bool CivRigClient::loop(uint32_t nowMs) {
@@ -62,6 +64,7 @@ bool CivRigClient::loop(uint32_t nowMs) {
     const size_t count = port_->read(buffer, sizeof(buffer));
     if (count == 0) break;
     total += count;
+    lastByteMs_ = nowMs;
     for (size_t i = 0; i < count; ++i) {
       if (parser_.push(buffer[i])) handle(parser_.frame(), nowMs);
     }
@@ -72,7 +75,9 @@ bool CivRigClient::loop(uint32_t nowMs) {
   if (poll_.timedOut(nowMs, config_.pollIntervalMs, heard_)) {
     markUnsupported(static_cast<Query>(poll_.pendingQuery()));
   }
-  const int query = poll_.next(nowMs, config_.pollIntervalMs);
+  // Never talk into a running frame of the rig: on the one-wire bus both would be lost.
+  const bool busy = parser_.receiving() && nowMs - lastByteMs_ < kCivTornFrameMs;
+  const int query = busy ? -1 : poll_.next(nowMs, config_.pollIntervalMs);
   if (query >= 0) sendQuery(static_cast<Query>(query));
 
   // Rebuilding the state (strings) only after a change keeps idle passes cheap.
@@ -91,6 +96,19 @@ void CivRigClient::sendQuery(Query query) {
   const size_t length =
       civ::buildFrame(config_.rigAddress, config_.controllerAddress, kBodies[query], kLengths[query], frame, sizeof(frame));
   if (length > 0) port_->write(frame, length);
+}
+
+void CivRigClient::takeFrequency(Receiver& target, const uint8_t* data, size_t length, Query query) {
+  uint32_t hz = 0;
+  if (!civ::decodeFrequency(data, length, hz)) return;
+  if (target.guard.accept(target.known, target.hz, hz)) {
+    const uint32_t step = hz > target.hz ? hz - target.hz : target.hz - hz;
+    if (target.known && step >= kRecheckStepHz) poll_.recheck(query);
+    target.known = true;
+    target.hz = hz;
+  } else {
+    poll_.recheck(query);
+  }
 }
 
 void CivRigClient::handle(const civ::Frame& frame, uint32_t nowMs) {
@@ -118,7 +136,7 @@ void CivRigClient::handle(const civ::Frame& frame, uint32_t nowMs) {
       return;
     case civ::kSendFrequency:
     case civ::kReadFrequency:
-      if (civ::decodeFrequency(b + 1, n - 1, selected_.hz)) selected_.known = true;
+      takeFrequency(selected_, b + 1, n - 1, Frequency);
       answered = b[0] == civ::kReadFrequency;
       answer = Frequency;
       break;
@@ -131,33 +149,41 @@ void CivRigClient::handle(const civ::Frame& frame, uint32_t nowMs) {
     case civ::kSelectVfo:
       // Read reply: 07 D2 <00 = main | else sub> (Hamlib icom_get_vfo).
       if (n < 3 || b[1] != civ::kMainSubSelection) return;
-      if (selectionKnown_ && subSelected_ != (b[2] != 0x00)) std::swap(selected_, other_);  // the operator switched
-      subSelected_ = b[2] != 0x00;
-      selectionKnown_ = true;
+      if (selectionGuard_.accept(true, subSelected_, b[2] != 0x00)) {
+        if (selectionKnown_ && subSelected_ != (b[2] != 0x00)) std::swap(selected_, other_);  // the operator switched
+        subSelected_ = b[2] != 0x00;
+        selectionKnown_ = true;
+      } else {
+        poll_.recheck(Selection);
+      }
       answered = true;
       answer = Selection;
       break;
     case civ::kVfoFrequency:
-      if (n >= 2 + civ::kFrequencyBytes) {
-        Receiver& target = b[1] == 0x01 ? other_ : selected_;
-        if (civ::decodeFrequency(b + 2, n - 2, target.hz)) target.known = true;
-      }
+      // Only 01 (the other receiver) is ever asked for: another number is a damaged byte.
+      if (n < 2 || b[1] != 0x01) return;
+      takeFrequency(other_, b + 2, n - 2, OtherFrequency);
       answered = true;
       answer = OtherFrequency;
       break;
     case civ::kVfoMode:
-      if (n >= 3) (b[1] == 0x01 ? other_ : selected_).mode = civ::modeName(b[2]);
+      if (n < 3 || b[1] != 0x01) return;
+      other_.mode = civ::modeName(b[2]);
       answered = true;
       answer = OtherMode;
       break;
     case civ::kAntenna:
       // Read reply: 12 <00..03 = ANT1..ANT4> [RX ANT] (Hamlib icom_get_ant, IC-7800 command table).
-      if (n >= 2 && b[1] < config_.antennas) antenna_ = static_cast<int8_t>(b[1]);
+      if (n >= 2 && b[1] < config_.antennas) {
+        if (antennaGuard_.accept(antenna_ >= 0, antenna_, b[1])) antenna_ = static_cast<int8_t>(b[1]);
+        else poll_.recheck(Antenna);
+      }
       answered = true;
       answer = Antenna;
       break;
     case civ::kTransceiverStatus:
-      if (n >= 3 && b[1] == 0x00) transmitting_ = b[2] == 0x01;
+      // Only the two documented values: anything else is a damaged byte.
+      if (n >= 3 && b[1] == 0x00 && b[2] <= 0x01) transmitting_ = b[2] == 0x01;
       answered = true;
       answer = Transmit;
       break;

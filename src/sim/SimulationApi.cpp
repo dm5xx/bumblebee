@@ -27,6 +27,18 @@ void SimulationApi::getSim(HttpRequest& request) {
     item["id"] = scenarios[i].id;
     item["name"] = scenarios[i].name;
   }
+  doc["fault"] = simulation_.fault();
+  JsonArray faultList = doc["faults"].to<JsonArray>();
+  const SimFaultInfo* faults = Simulation::faults(count);
+  for (size_t i = 0; i < count; ++i) {
+    JsonObject item = faultList.add<JsonObject>();
+    item["id"] = faults[i].id;
+    item["name"] = faults[i].name;
+  }
+  const SimLine::Stats stats = simulation_.lineStats();
+  doc["collisions"] = stats.collisions;
+  doc["damaged"] = stats.damaged;
+  doc["overruns"] = stats.overruns;
   request.sendJson(doc);
 }
 
@@ -45,10 +57,18 @@ void SimulationApi::postSim(HttpRequest& request) {
     request.sendError("Expected \"scenario\": \"<id>\" or \"\"");
     return;
   }
+  if (!doc["fault"].isNull() && !doc["fault"].is<const char*>()) {
+    request.sendError("Expected \"fault\": \"<id>\"");
+    return;
+  }
   const bool enabled = doc["enabled"].as<bool>();
   simulation_.setEnabled(enabled);
   if (enabled && !doc["scenario"].isNull() && !simulation_.start(doc["scenario"].as<const char*>())) {
     request.sendError("Unknown scenario");
+    return;
+  }
+  if (enabled && !doc["fault"].isNull() && !simulation_.setFault(doc["fault"].as<const char*>())) {
+    request.sendError("Unknown fault");
     return;
   }
   request.sendOk();

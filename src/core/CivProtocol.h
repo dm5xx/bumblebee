@@ -52,6 +52,8 @@ class FrameParser {
   // True when byte completed a frame; read it with frame() before the next push().
   bool push(uint8_t byte);
   const Frame& frame() const { return frame_; }
+  // A frame has begun and its end has not arrived: the bus is in use.
+  bool receiving() const { return stage_ != Stage::Idle; }
 
  private:
   enum class Stage { Idle, Preamble, To, From, Body, Overflow };

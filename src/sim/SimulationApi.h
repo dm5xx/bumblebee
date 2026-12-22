@@ -9,8 +9,9 @@
 
 namespace bumblebxx {
 
-// GET /api/sim -> {enabled, scenario, scenarios:[{id,name}]}
-// POST /api/sim {"enabled":true|false, "scenario":"<id>" or ""} (scenario optional)
+// GET /api/sim -> {enabled, scenario, scenarios:[{id,name}], fault, faults:[{id,name}], collisions, damaged, overruns}
+//   (the counters: all simulated lines since the simulation was switched on)
+// POST /api/sim {"enabled":true|false, "scenario":"<id>" or "", "fault":"<id>"} (scenario and fault optional)
 // POST /api/sim-restart {} -> the heap counts as critical: planned low-memory restart at the next quiet moment
 //   (tests web-tests/load/restart.js and the Settings > Simulation button)
 class SimulationApi {

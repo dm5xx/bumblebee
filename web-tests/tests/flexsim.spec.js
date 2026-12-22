@@ -416,6 +416,45 @@ test('TCI simulator as ExpertSDR3: lower-case modes, split sends the VFO B frequ
   } finally { c.close(); await sim.stopAll(); }
 });
 
+test('network faults: pieces keep every message intact and in order, silence and reset reach the client', async () => {
+  const sim = await startTci({ profile: 'thetis' });
+  sim.fault.set('split');
+  sim.fault.dropMs = 300;
+  const c = await tciClient(sim.tci.radio.port);
+  try {
+    await c.has('ready');
+    expect(c.received).toEqual(sim.tci.radio.greeting());
+    c.received.length = 0;
+    sim.keyManually(sim.tci.radio, true);
+    sim.fault.set('none');
+    sim.keyManually(sim.tci.radio, false);  // written without fault, but after the pieces still on the way
+    await c.has('trx:0,false');
+    expect(c.received.indexOf('trx:0,true')).toBeLessThan(c.received.indexOf('trx:0,false'));
+    sim.fault.set('mute');
+    c.received.length = 0;
+    c.send('vfo:0,0;');
+    await new Promise(r => setTimeout(r, 200));
+    expect(c.received).toEqual([]);
+    expect(sim.tci.radio.snapshot().clients).toHaveLength(1);
+    sim.fault.set('drop');
+    await expect.poll(() => sim.tci.radio.snapshot().clients).toHaveLength(0);
+    expect(() => sim.fault.set('nonsense')).toThrow();
+  } finally { c.close(); await sim.stopAll(); }
+});
+
+test('network fault of the GUI applies to the running simulator', async ({ page }) => {
+  const sim = new Simulator({ bands, configFile: tempConfig(), log: () => {}, portFor: () => 0, tciPort: 0 });
+  await sim.startAll();
+  const gui = createGuiServer(sim);
+  await new Promise(r => gui.listen(0, '127.0.0.1', r));
+  try {
+    await page.goto(`http://127.0.0.1:${gui.address().port}/`);
+    await expect(page.locator('#fault')).toHaveValue('none');
+    await page.locator('#fault').selectOption('mute');
+    await expect.poll(() => sim.fault.mode).toBe('mute');
+  } finally { gui.close(); await sim.stopAll(); }
+});
+
 test('TCI simulator card switches it on and keeps the settings', async ({ page }) => {
   const configFile = tempConfig();
   const sim = new Simulator({ bands, configFile, log: () => {}, portFor: () => 0, tciPort: 0 });

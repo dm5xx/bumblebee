@@ -138,8 +138,8 @@ Types and public methods per header, line counts, constants and UI functions. Op
   - **MessageParser** - Collects one ASCII CAT message up to its ';' (CR/LF and other control characters are ignored).  
     `push, text`
   functions: `modeName, modeCode, frequencyDigits, parseDigits, formatFrequency, formatInfo, formatAntenna, parseAntenna`
-- CatRigClient.cpp (244)
-- **CatRigClient.h (94)**
+- CatRigClient.cpp (257)
+- **CatRigClient.h (97)**
   - **CatLinkConfig**
   - **CatRigClient** - Controller side of serial CAT (Kenwood, Elecraft, Yaesu ASCII): polls one rig round robin and takes the messages it sends by itself (auto information); reports a RadioState with slice 0 = VFO A / M...  
     `configure, config, setPort, port, loop, state, messagesReceived`
@@ -152,8 +152,8 @@ Types and public methods per header, line counts, constants and UI functions. Op
 - **Channels.h (153)**
   - **ChannelBlock**
   functions: `channelBit, channelsOf`
-- CivBridgeEngine.cpp (65)
-- **CivBridgeEngine.h (49)**
+- CivBridgeEngine.cpp (70)
+- **CivBridgeEngine.h (51)**
   - **CivBridgeEngine** - The CI-V bridge without hardware or framework: reports a value (source or URL command) as an Icom rig at address on its port. run() answers frequency/mode polls and sends transceive 00/01 on every ...  
     `setPort, port, run, stop, command, rig, commandActive, framesSent, pollsAnswered`
 - CivModels.cpp (42)
@@ -161,14 +161,14 @@ Types and public methods per header, line counts, constants and UI functions. Op
   - **CivModel**
   functions: `civModelCount, civModelAt, civModel, findCivModel`
 - CivProtocol.cpp (136)
-- **CivProtocol.h (77)**
+- **CivProtocol.h (79)**
   - **Frame**  
     `command`
   - **FrameParser** - Splits a byte stream into frames. Bytes outside a frame, jammer codes and frames longer than kMaxBody are dropped.  
-    `push, frame`
+    `push, frame, receiving`
   functions: `buildFrame, encodeFrequency, decodeFrequency, modeName, modeCode`
-- CivRigClient.cpp (218)
-- **CivRigClient.h (88)**
+- CivRigClient.cpp (244)
+- **CivRigClient.h (95)**
   - **CivLinkConfig**
   - **CivRigClient** - Controller side of CI-V: polls one Icom rig and takes its transceive messages; reports a RadioState (slice 0 = main, slice 1 = sub). Always: operating frequency/mode (03/04) and transmit state (1C ...  
     `configure, config, setPort, port, loop, state, framesReceived`
@@ -176,6 +176,9 @@ Types and public methods per header, line counts, constants and UI functions. Op
 - **CivRigEmulator.h (52)**
   - **CivRigEmulator** - Rig side of CI-V, for devices that expect an Icom rig (e.g. an OM Power PA): reports one frequency and mode. announce() builds the transceive messages (00 frequency, 01 mode, sent to 00) and answer...  
     `setAddress, address, clear, hasFrequency, frequencyHz, modeKnown, mode, announce, answer`
+- **Confirmed.h (39)**
+  - **Confirmed**  
+    `Confirmed, unconfirmed, reset`
 - **ConnectionPolicy.h (29)**
   - **ConnectionPolicy** - When the web server drops an accepted connection that no longer does anything. Without it a vanished browser (sleeping laptop, pulled cable) keeps its socket and buffers forever, and after a few of...  
     `refuseBody`
@@ -210,7 +213,7 @@ Types and public methods per header, line counts, constants and UI functions. Op
     `~ICatPort, read, write, description`
   - **ICatPortUser** - Something that talks over a CAT port which can be exchanged at run time (no port = nullptr).  
     `~ICatPortUser, setPort`
-- **ICivPort.h (27)**
+- **ICivPort.h (30)**
   - **ICivPort** - Byte access to a CI-V bus: a UART with the CI-V interface, or a simulated device. On the real one-wire bus every sent byte is also received (echo).  
     `~ICivPort, read, write, description`
   - **ICivPortUser** - Something that talks over a CI-V port which can be exchanged at run time (no port = nullptr).  
@@ -262,7 +265,7 @@ Types and public methods per header, line counts, constants and UI functions. Op
 - **Placeholder.h (32)**
   - **Placeholder** - A part of a URL that rule URLs use as [name]. Names compare case-insensitively.
   functions: `isValidPlaceholderName, validatePlaceholders`
-- **PollCycle.h (101)**
+- **PollCycle.h (152)**
   - **PollCycle**  
     `pending, pendingQuery, supported, settle`
 - RestartMemo.cpp (73)
@@ -360,35 +363,38 @@ Types and public methods per header, line counts, constants and UI functions. Op
 
 ### src/sim/
 
-- **CivByteQueue.h (40)**
-  - **CivByteQueue** - Fixed-size byte FIFO for the simulated CI-V bus; drops bytes when full, like an overrun UART.  
-    `clear`
-- Simulation.cpp (173)
-- **Simulation.h (84)**
+- SimLine.cpp (174)
+- **SimLine.h (121)**
+  - **SimFault** - What is wrong on the simulated serial lines and with the devices on them (sim/Simulation "line" selection).
+  - **SimLine** - One serial line between the firmware and a simulated device, with the timing of a real one: every byte takes its start, data and stop bits, the device needs time to answer, and what arrives while n...  
+    `bus_, reset, setFault, fault, stats, hostWrite, hostRead, deviceWrite, byteTimeUs`
+- Simulation.cpp (243)
+- **Simulation.h (113)**
   - **ScenarioInfo**
+  - **SimFaultInfo**
   - **SimPorts**
   - **Simulation** - Switches both ports (CI-V: source + bridge, serial CAT: source + bridge) between their hardware and the simulated rigs/PAs, and runs a scenario that changes the rig. The scenario drives the Icom ri...  
-    `cat_, scenarios, setEnabled, enabled, start, scenario, loop`
-- SimulationApi.cpp (59)
-- **SimulationApi.h (33)**
-  - **SimulationApi** - GET /api/sim -> {enabled, scenario, scenarios:[{id,name}]} POST /api/sim {"enabled":true|false, "scenario":"<id>" or ""} (scenario optional) POST /api/sim-restart {} -> the heap counts as critical:...  
+    `civ_, scenarios, faults, setEnabled, enabled, start, scenario, setFault, fault, lineStats, loop`
+- SimulationApi.cpp (79)
+- **SimulationApi.h (34)**
+  - **SimulationApi** - GET /api/sim -> {enabled, scenario, scenarios:[{id,name}], fault, faults:[{id,name}], collisions, damaged, overruns} (the counters: all simulated lines since the simulation was switched on) POST /a...  
     `server_, begin`
-- VirtualCatPa.cpp (68)
-- **VirtualCatPa.h (46)**
+- VirtualCatPa.cpp (78)
+- **VirtualCatPa.h (60)**
   - **VirtualCatPa** - A PA on the simulated RS-232 line of the serial bridge: takes what the bridge sends (FA, mode, IF) and also polls it (FA and the mode read of the bridge's model, in turn), since it is not known whi...  
-    `VirtualCatPa, read, write, description, reset, loop`
-- VirtualCatRig.cpp (99)
-- **VirtualCatRig.h (64)**
+    `model_, read, write, description, reset, loop, setFault, lineStats, frequencyHz, mode, communicationLost`
+- VirtualCatRig.cpp (114)
+- **VirtualCatRig.h (71)**
   - **VirtualCatRig** - A Kenwood, Elecraft or Yaesu rig on a simulated RS-232 line, standing in for the serial hardware. Behaves like the model in settings.cat.model (core/CatModels): answers the reads CatRigClient sends...  
-    `VirtualCatRig, read, write, description, reset, announce, antennaCount, autoInfo`
-- VirtualIcomRig.cpp (132)
-- **VirtualIcomRig.h (61)**
-  - **VirtualIcomRig** - An Icom rig on a simulated CI-V bus, standing in for the hardware. Behaves like the model in settings.model (core/CivModels): 03/04/05/06 and transceive work on the selected receiver; rigs with mai...  
-    `VirtualIcomRig, read, write, description, reset, announceMain, antennaCount`
-- VirtualPa.cpp (52)
-- **VirtualPa.h (44)**
+    `model_, read, write, description, reset, setFault, lineStats, announce, antennaCount, autoInfo`
+- VirtualIcomRig.cpp (162)
+- **VirtualIcomRig.h (78)**
+  - **VirtualIcomRig** - An Icom rig on a simulated CI-V bus, standing in for the hardware. Behaves like the model in model (core/CivModels): 03/04/05/06 and transceive work on the selected receiver; rigs with main + sub a...  
+    `model_, read, write, description, reset, loop, setFault, lineStats, announceMain, antennaCount`
+- VirtualPa.cpp (74)
+- **VirtualPa.h (62)**
   - **VirtualPa** - A PA on the simulated CI-V bus, for the bridge: listens to transceive messages and also polls the bridge's address for frequency and mode (03/04), since it is not known which of the two a real PA u...  
-    `VirtualPa, read, write, description, reset, loop`
+    `address_, read, write, description, reset, loop, setFault, lineStats, frequencyHz, mode, communicationLost, pollsSent, pollsAnswered`
 
 ### src/util/
 
@@ -443,7 +449,7 @@ Types and public methods per header, line counts, constants and UI functions. Op
 
 ### test/test_core/
 
-- test_main.cpp (2682)
+- test_main.cpp (2983)
 
 ### tools/
 
@@ -456,12 +462,12 @@ Types and public methods per header, line counts, constants and UI functions. Op
 
 ### tools/flexsim/
 
-- **gui.html (431)**
-  JS: `mhz, showError, api, options, cardHtml, readConfig, submit, buildCard, updateLive, tciCardHtml, submitTci, renderTci, loggerCardHtml, readLogger, submitLogger, buildLoggerCard, updateLoggerLive, renderLoggers, renderSink, render, setLive, poll`
+- **gui.html (442)**
+  JS: `mhz, showError, api, options, cardHtml, readConfig, submit, buildCard, updateLive, tciCardHtml, submitTci, renderTci, loggerCardHtml, readLogger, submitLogger, buildLoggerCard, updateLoggerLive, renderLoggers, renderSink, renderFault, render, setLive, poll`
 
 ### web/
 
-- **index.html (1543)**
+- **index.html (1550)**
   JS: `el, srcOf, maskOf, low, firstMask, shownSources, fmt, fmtShort, parse, bandFor, msg, setLink, api, fill, action, applyBeacon, sliceCard, applySlices, openSlices, stationRows, applyStations, ruleText, bootStart, showMemRestart, showSwitchFault, applyState, loadFires, agoS, ago, fireResult, fireChannel, showFires, showInfo, startPoll, socket, bandSelect, antennaSelect, tagSelects, excludes, sourceSelect, chNames, urlOk, phFind, expand, expanded, phUses, checkPlaceholders, renamePlaceholder, renderPlaceholders, showPlaceholderChecks, checkRules, showChecks, render, newSource, showAddButtons, markDirty, firstOn, ruleSource, ruleIn, loadRules, rulesOut, placeholdersOut, saveRules, fire, freeBand, emptyRule, bandRule, setRules, stamp, rulesetError, srcEl, wantOn, hex, civAddress, civModelOf, civCaps, fillCivModels, catModelOf, catCaps, catHint, fillCatBauds, fillCatModels, showCatModel, sbHint, syncSources, showPorts, loadConn, fillBridgeSources, bridgeSending, loadBridge, loadSerialBridge, bridgeQuery, showBridgeUrl, loadSim, simPost, simPlaceholder, prefillSimBase, loadSettings, syncDhcp, post, num, loadBeacon, pause, fwSplit, fwText, fwSync, fwInfoOf, loadUpdate, fwUpload, fwWait`
 
 ### Constants
@@ -469,14 +475,17 @@ Types and public methods per header, line counts, constants and UI functions. Op
 - kAddress = 0xE1  (src/sim/VirtualPa.h)
 - kAddressTakeoverMs = 30000  (src/core/LoggerStations.h)
 - kAllChannelsMask = static_cast<ChannelMask>((1u << kChannelCount) - 1)  (src/core/Channels.h)
+- kAnswerTimeoutMs = 300  (src/core/PollCycle.h)
 - kAntenna = 0x12  (src/core/CivProtocol.h)
 - kAntennaLength = 15  (src/radio/FlexProtocol.h)
 - kAntennaListLength = 95  (src/radio/FlexProtocol.h)
 - kAutoInfoPollMs = 1000  (src/core/CatRigClient.h)
 - kBroadcast = 0x00  (src/core/CivProtocol.h)
+- kBusyEvery = 4  (src/sim/VirtualCatRig.h)
 - kCapacity = N  (src/core/FixedString.h)
 - kChannelCount = kSliceCount + 4 + kLoggerStations * kLoggerChannelsPerStation + kTciReceivers * kTciVfos  (src/core/Channels.h)
 - kCheckIntervalMs = 100  (src/net/UdpBeacon.h)
+- kCivTornFrameMs = 20  (src/core/ICivPort.h)
 - kCloseDelayMs = 1000  (src/core/TciRigState.h)
 - kConnectTimeoutMs = 5000  (src/radio/FlexRadioSource.h)
 - kConnectTimeoutMs = 5000  (src/radio/TciRadioSource.h)
@@ -488,11 +497,15 @@ Types and public methods per header, line counts, constants and UI functions. Op
 - kDefaultPort = 4992  (src/radio/FlexRadioSource.h)
 - kDefaultPort = 50001  (src/radio/TciRadioSource.h)
 - kDefaultRig = 0x94  (src/core/CivProtocol.h)
+- kDeviceQueue = 6  (src/sim/SimLine.h)
+- kDialStepMs = 30  (src/sim/VirtualIcomRig.h)
 - kEnd = 0xFD  (src/core/CivProtocol.h)
 - kEsp32ImageMagic = 0xE9  (src/core/FirmwareUpload.h)
 - kFrequencyBytes = 5  (src/core/CivProtocol.h)
+- kFrequencyStepHz = 5000  (src/core/Confirmed.h)
 - kHandshakeTimeoutMs = 10000  (src/radio/TciRadioSource.h)
 - kHandshakeTimeoutMs = 5000  (src/radio/FlexRadioSource.h)
+- kHostBuffer = 128  (src/sim/SimLine.h)
 - kIdleTimeoutMs = 30000  (src/core/ConnectionPolicy.h)
 - kIdleTimeoutMs = 30000  (src/core/FirmwareUpload.h)
 - kIdleTimeoutSheddingMs = 5000  (src/core/ConnectionPolicy.h)
@@ -500,6 +513,8 @@ Types and public methods per header, line counts, constants and UI functions. Op
 - kLineBufferSize = 1536  (src/radio/FlexRadioSource.h)
 - kLoggerChannelsPerStation = 3  (src/core/Channels.h)
 - kLoggerStations = 2  (src/core/Channels.h)
+- kLostMs = 5000  (src/sim/VirtualCatPa.h)
+- kLostMs = 5000  (src/sim/VirtualPa.h)
 - kMagic = 0xB5B1EB04  (src/core/RestartMemo.h)
 - kMainSubSelection = 0xD2  (src/core/CivProtocol.h)
 - kMaxAntennaLength = 15  (src/core/Rule.h)
@@ -510,6 +525,7 @@ Types and public methods per header, line counts, constants and UI functions. Op
 - kMaxChunk = 8192  (src/core/FirmwareUpload.h)
 - kMaxClients = 3  (src/web/LiveStatePublisher.h)
 - kMaxConnections = 6  (src/web/HttpServer.h)
+- kMaxDeviceFrame = 48  (src/sim/SimLine.h)
 - kMaxFrame = kMaxBody + 5  (src/core/CivProtocol.h)
 - kMaxHeard = 6  (src/core/LoggerStations.h)
 - kMaxInfo = 40  (src/core/FirmwareUpload.h)
@@ -543,6 +559,8 @@ Types and public methods per header, line counts, constants and UI functions. Op
 - kNg = 0xFA  (src/core/CivProtocol.h)
 - kNoPriority = -1  (src/core/PollCycle.h)
 - kNoRule = -1  (src/core/RuleEngine.h)
+- kNoiseOneIn = 100  (src/sim/SimLine.h)
+- kNone = -1  (src/core/PollCycle.h)
 - kOk = 0xFB  (src/core/CivProtocol.h)
 - kPingIntervalMs = 10000  (src/radio/FlexRadioSource.h)
 - kPingIntervalMs = 10000  (src/radio/TciRadioSource.h)
@@ -556,12 +574,16 @@ Types and public methods per header, line counts, constants and UI functions. Op
 - kReadMode = 0x04  (src/core/CivProtocol.h)
 - kRebootDelayMs = 2000  (src/web/FirmwareUpdateApi.h)
 - kRecentCount = 10  (src/core/FireHistory.h)
+- kRecheckStepHz = 1000  (src/core/Confirmed.h)
 - kRecoverBlock = 20480  (src/core/HeapGuard.h)
 - kRecoverFree = 49152  (src/core/HeapGuard.h)
+- kReplyDelayUs = 5000  (src/sim/SimLine.h)
 - kResumeWindowMs = 120000  (src/app/LowMemoryRestart.h)
 - kRetryDelayMs = 1000  (src/net/HttpUrlTrigger.h)
+- kRetryMs = 30000  (src/core/PollCycle.h)
 - kRetryMs = 5000  (src/net/UdpBeacon.h)
 - kRetryMs = 5000  (src/radio/LoggerSource.h)
+- kRxBuffer = 256  (src/sim/SimLine.h)
 - kSelectVfo = 0x07  (src/core/CivProtocol.h)
 - kSendFrequency = 0x00  (src/core/CivProtocol.h)
 - kSendMode = 0x01  (src/core/CivProtocol.h)
@@ -573,8 +595,8 @@ Types and public methods per header, line counts, constants and UI functions. Op
 - kSilenceTimeoutMs = 3000  (src/core/CivRigClient.h)
 - kSilenceTimeoutMs = 30000  (src/radio/FlexRadioSource.h)
 - kSilenceTimeoutMs = 30000  (src/radio/TciRadioSource.h)
-- kSize = 512  (src/sim/CivByteQueue.h)
 - kSliceCount = 4  (src/core/Slices.h)
+- kSlowReplyDelayUs = 150000  (src/sim/SimLine.h)
 - kSourceCount = 5  (src/core/Channels.h)
 - kStallTimeoutMs = 15000  (src/core/ConnectionPolicy.h)
 - kStateChannels = 6  (src/core/Slices.h)

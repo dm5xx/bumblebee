@@ -92,6 +92,7 @@ void CatRigClient::reset(uint32_t nowMs) {
   rxVfo_ = txVfo_ = 0;
   split_ = false;
   antenna_ = -1;
+  antennaGuard_.reset();
 }
 
 void CatRigClient::send(std::string_view text) {
@@ -150,8 +151,15 @@ bool CatRigClient::decode(std::string_view m) {
   auto setFrequency = [&](uint8_t index, std::string_view text) {
     uint32_t hz = 0;
     if (!cat::parseDigits(text, digits, hz)) return false;
-    vfo_[index].known = true;
-    vfo_[index].hz = hz;
+    Vfo& vfo = vfo_[index];
+    if (!vfo.guard.accept(vfo.known, vfo.hz, hz)) {
+      poll_.recheck(index == 0 ? FreqA : FreqB);  // a jump has to be read twice
+      return false;
+    }
+    const uint32_t step = hz > vfo.hz ? hz - vfo.hz : vfo.hz - hz;
+    if (vfo.known && step >= kRecheckStepHz) poll_.recheck(index == 0 ? FreqA : FreqB);
+    vfo.known = true;
+    vfo.hz = hz;
     return true;
   };
   auto setMode = [&](uint8_t index, char code) {
@@ -210,7 +218,12 @@ bool CatRigClient::decode(std::string_view m) {
 
   if (startsWith(m, "AN")) {
     if (model.antennaQuery == CatAntennaQuery::None) return false;
-    antenna_ = cat::parseAntenna(model, m);
+    const int8_t antenna = cat::parseAntenna(model, m);
+    if (!antennaGuard_.accept(antenna_ >= 0, antenna_, antenna)) {
+      poll_.recheck(Antenna);
+      return false;
+    }
+    antenna_ = antenna;
     return true;
   }
   return false;

@@ -354,12 +354,14 @@ input:disabled{opacity:.4}
     <!--sim-->
     <div class="card" id="simCard">
       <h2>Simulation <span id="simState" class="b disconnected">off</span></h2>
-      <p class="l">Test firmware only. Replaces the CI-V and the serial hardware with simulated rigs (an Icom rig for the source Icom CI-V, a Kenwood/Elecraft/Yaesu rig of the chosen model for the source serial CAT) and simulated amplifiers (CI-V bridge, serial bridge). A scenario changes both rigs: bands, tuning, main/sub (VFO A/B), antenna, mode, PTT, link loss. Off after every reboot.</p>
+      <p class="l">Test firmware only. Replaces the CI-V and the serial hardware with simulated rigs (an Icom rig for the source Icom CI-V, a Kenwood/Elecraft/Yaesu rig of the chosen model for the source serial CAT) and simulated amplifiers (CI-V bridge, serial bridge). A scenario changes both rigs: bands, tuning, main/sub (VFO A/B), antenna, mode, PTT, link loss. The lines have the timing of the set baud rate; a line fault disturbs them at once, with or without a scenario. Off after every reboot.</p>
       <div class="form">
         <label for="simEn">Simulation</label><label class="chk"><input id="simEn" type="checkbox"> use the simulated rig and amplifier</label>
         <label for="simSc">Scenario</label><select id="simSc"></select>
+        <label for="simFault">Line fault</label><select id="simFault"></select>
       </div>
       <div class="row"><button class="x p" id="simStart">Start scenario</button><button class="x" id="simStop">Stop scenario</button></div>
+      <p class="l" id="simStats"></p>
       <p class="l" style="margin-top:20px">Simulation ruleset: one rule per band and source that is on, for all its channels, ON/OFF URLs [sim]/&lt;band&gt;/on and /off, placeholder [sim] = URL sink (tools/flexsim on the PC). Opens in the Rules editor; Save rules applies it. Fired rules are logged in the browser console.</p>
       <div class="form">
         <label for="simBase">URL sink</label><input id="simBase" placeholder="http://PC-IP:14990">
@@ -1290,7 +1292,11 @@ async function loadSim() {
   try {
     const d = await api('/api/sim');
     if (!$('simSc').options.length) $('simSc').append(...d.scenarios.map(s => el('option', {value: s.id, textContent: s.name})));
+    if (!$('simFault').options.length) $('simFault').append(...d.faults.map(f => el('option', {value: f.id, textContent: f.name})));
     $('simEn').checked = d.enabled;
+    $('simFault').value = d.fault;
+    $('simFault').disabled = !d.enabled;
+    $('simStats').textContent = d.enabled ? 'Lines: ' + d.collisions + ' collisions, ' + d.damaged + ' damaged bytes, ' + d.overruns + ' lost in full buffers' : '';
     if (d.scenario) $('simSc').value = d.scenario;
     setLink($('simState'), d.enabled ? 'connected' : 'disconnected', !d.enabled ? 'off' : d.scenario ? 'running: ' + d.scenario : 'on, no scenario');
     prefillSimBase();
@@ -1305,6 +1311,7 @@ action('simRestart', async () => {
 });
 const simPost = (body, text) => api('/api/sim', body).then(() => { msg('simMsg', text, 'ok'); loadSim(); }).catch(e => msg('simMsg', e.message, 'err'));
 $('simEn').addEventListener('change', () => simPost({enabled: $('simEn').checked}, $('simEn').checked ? 'Simulation on' : 'Simulation off: CI-V and serial use the hardware again'));
+$('simFault').addEventListener('change', () => simPost({enabled: true, fault: $('simFault').value}, 'Line fault: ' + $('simFault').selectedOptions[0].textContent));
 action('simStart', () => simPost({enabled: true, scenario: $('simSc').value}, 'Scenario started'));
 action('simStop', () => simPost({enabled: true, scenario: ''}, 'Scenario stopped'));
 

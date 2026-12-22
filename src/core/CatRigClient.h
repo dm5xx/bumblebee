@@ -6,6 +6,7 @@
 
 #include "core/CatModels.h"
 #include "core/CatProtocol.h"
+#include "core/Confirmed.h"
 #include "core/ICatPort.h"
 #include "core/IRadioSource.h"
 #include "core/PollCycle.h"
@@ -80,11 +81,13 @@ class CatRigClient {
     bool known = false;
     uint32_t hz = 0;
     const char* mode = nullptr;
+    Confirmed<uint32_t> guard{kFrequencyStepHz};
   };
   Vfo vfo_[2];
   uint8_t rxVfo_ = 0;  // Kenwood IF / TS-990 CB: the VFO or band the operator works on
   uint8_t txVfo_ = 0;  // VFO or band that transmits
   bool split_ = false;
+  Confirmed<int> antennaGuard_;
   int8_t antenna_ = -1;  // 0 = ANT1, -1 = unknown
   RadioLink link_ = RadioLink::Disconnected;
   bool transmitting_ = false;

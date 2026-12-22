@@ -8,14 +8,15 @@
 #include "core/CatModels.h"
 #include "core/CatProtocol.h"
 #include "core/ICatPort.h"
-#include "sim/CivByteQueue.h"
+#include "sim/SimLine.h"
 
 namespace bumblebxx {
 
 // A Kenwood, Elecraft or Yaesu rig on a simulated RS-232 line, standing in for the serial hardware. Behaves like
 // the model in settings.cat.model (core/CatModels): answers the reads CatRigClient sends for that model (FA, FB, IF, MD /
 // MD0 / MD1 / OM0 / OM1, TX, TQ, FT, CB, TB, AN, AI), takes AI0/AI1/AI2 and then sends IF (Kenwood/Elecraft) or FA +
-// mode (Yaesu, TS-990S) after every change. No echo (RS-232). Scenarios (sim/Simulation) change its state.
+// mode (Yaesu, TS-990S) after every change. No echo (RS-232); timing and faults: sim/SimLine.
+// Scenarios (sim/Simulation) change its state.
 class VirtualCatRig : public ICatPort {
  public:
   struct Vfo {
@@ -23,14 +24,19 @@ class VirtualCatRig : public ICatPort {
     const char* mode;  // source mode name (LSB, USB, CW, ...); the model's code is looked up from it
   };
 
-  // model: the serial source setting (settings.cat.model), read on every request.
-  explicit VirtualCatRig(const CatModelId& model) : model_(model) {}
+  static constexpr uint8_t kBusyEvery = 4;  // SimFault::Busy: every 4th read gets "?;" (not now)
 
-  size_t read(uint8_t* buffer, size_t capacity) override { return out_.pop(buffer, capacity); }
+  // The settings of the serial source, read on every use.
+  VirtualCatRig(const CatModelId& model, const uint32_t& baud, const uint8_t& stopBits, SimLine::Clock clock)
+      : model_(model), line_(false, baud, &stopBits, clock) {}
+
+  size_t read(uint8_t* buffer, size_t capacity) override { return line_.hostRead(buffer, capacity); }
   void write(const uint8_t* data, size_t length) override;
   const char* description() const override { return "simulated CAT rig"; }
 
   void reset();
+  void setFault(SimFault fault) { line_.setFault(fault); }
+  const SimLine::Stats& lineStats() const { return line_.stats(); }
   // Sends the auto information after a scenario changed the state (only while AI is on).
   void announce();
   uint8_t antennaCount() const { return model().antennas; }
@@ -53,7 +59,8 @@ class VirtualCatRig : public ICatPort {
 
   const CatModelId& model_;
   cat::MessageParser parser_;
-  CivByteQueue out_;
+  SimLine line_;
+  uint8_t reads_ = 0;
   bool autoInfo_ = false;
   char modeA_ = '2';
   char modeB_ = '1';

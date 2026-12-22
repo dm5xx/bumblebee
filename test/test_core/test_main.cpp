@@ -38,7 +38,10 @@
 #include "core/TciProtocol.h"
 #include "core/TciRigState.h"
 #include "radio/FlexProtocol.h"
+#include "sim/VirtualCatPa.h"
 #include "sim/VirtualCatRig.h"
+#include "sim/VirtualIcomRig.h"
+#include "sim/VirtualPa.h"
 
 using namespace bumblebxx;
 
@@ -385,7 +388,7 @@ void test_poll_cycle() {
   TEST_ASSERT_EQUAL(-1, poll.next(1050, 100));  // and for the interval
   TEST_ASSERT_EQUAL(2, poll.next(1100, 100));   // 1 is not supported
 
-  // Refused: only the third time in a row counts; an answer in between starts the count again.
+  // Refused: once proves nothing.
   TEST_ASSERT_FALSE(poll.refused());
   TEST_ASSERT_FALSE(poll.refused());  // nothing pending: ignored
   TEST_ASSERT_EQUAL(0, poll.next(1200, 100));
@@ -401,7 +404,7 @@ void test_poll_cycle() {
     TEST_ASSERT_EQUAL(0, poll.next(now, 100));
     poll.answered();
     TEST_ASSERT_EQUAL(2, poll.next(now + 100, 100));
-    TEST_ASSERT_EQUAL(round == 2, poll.refused());
+    TEST_ASSERT_FALSE(poll.refused());  // it was answered once: supported, however often it is refused now
   }
   TEST_ASSERT_EQUAL(2, poll.pendingQuery());
   poll.drop(2);
@@ -429,13 +432,46 @@ void test_poll_cycle() {
   only.answered();
   TEST_ASSERT_EQUAL(1, only.next(100, 100));
 
-  // No answer within the interval: a miss while the rig is heard, nothing while it is silent.
-  TEST_ASSERT_FALSE(poll.timedOut(now + 50, 100, true));
-  TEST_ASSERT_FALSE(poll.timedOut(now + 100, 100, false));
+  // No answer: a miss while the rig is heard, nothing while it is silent. An answer has at least kAnswerTimeoutMs,
+  // even with a shorter interval.
+  PollCycle<1> silent;
+  constexpr uint32_t kWait = PollCycle<1>::kAnswerTimeoutMs;
+  silent.reset(0, 100, [](size_t) { return true; });
+  TEST_ASSERT_EQUAL(0, silent.next(0, 100));
+  TEST_ASSERT_FALSE(silent.timedOut(100, 100, true));
+  TEST_ASSERT_TRUE(silent.pending());
+  TEST_ASSERT_FALSE(silent.timedOut(kWait, 100, false));
+  TEST_ASSERT_FALSE(silent.pending());
+  uint32_t at2 = kWait;
   for (int miss = 1; miss <= 3; ++miss) {
-    now += 100;
-    TEST_ASSERT_EQUAL(0, poll.next(now, 100));
-    TEST_ASSERT_EQUAL(miss == 3, poll.timedOut(now + 100, 100, true));
+    TEST_ASSERT_EQUAL(0, silent.next(at2, 100));
+    at2 += kWait;
+    TEST_ASSERT_EQUAL(miss == 3, silent.timedOut(at2, 100, true));
+  }
+  // Dropped: asked again after kRetryMs, one more miss drops it at once; an answer makes it supported for good.
+  silent.drop(0);
+  TEST_ASSERT_EQUAL(-1, silent.next(at2, 100));
+  at2 += PollCycle<1>::kRetryMs;
+  TEST_ASSERT_EQUAL(0, silent.next(at2, 100));
+  TEST_ASSERT_TRUE(silent.refused());
+  silent.drop(0);
+  at2 += PollCycle<1>::kRetryMs;
+  TEST_ASSERT_EQUAL(0, silent.next(at2, 100));
+  silent.answered();
+  for (int miss = 0; miss < 10; ++miss) {
+    at2 += 100;
+    TEST_ASSERT_EQUAL(0, silent.next(at2, 100));
+    TEST_ASSERT_FALSE(silent.refused());
+  }
+
+  // A value that needs a second reading goes first, but not twice in a row.
+  PollCycle<3> again;
+  again.reset(0, 100, [](size_t) { return true; });
+  const int rechecks[] = {0, 0, 1, 0, 2};
+  for (int i = 0; i < 5; ++i) {
+    TEST_ASSERT_EQUAL(rechecks[i], again.next(i * 100, 100));
+    again.answered();
+    again.recheck(0);
   }
 }
 
@@ -554,6 +590,9 @@ void test_civ_rig_client_main_sub_follow_selection() {
   // The operator switches to the sub receiver: Main and Sub keep their frequencies, at once and after new polls.
   port.receive({0xFE, 0xFE, 0xE0, 0x98, 0x07, 0xD2, 0x01, 0xFD});
   client.loop(20);
+  TEST_ASSERT_TRUE(client.state().slices[0].tx);  // one reading may be a damaged byte: nothing changes yet
+  port.receive({0xFE, 0xFE, 0xE0, 0x98, 0x07, 0xD2, 0x01, 0xFD});
+  client.loop(20);
   TEST_ASSERT_EQUAL_UINT32(14074000, client.state().slices[0].frequencyHz);
   TEST_ASSERT_EQUAL_UINT32(7074000, client.state().slices[1].frequencyHz);
   // Tuning the (selected) sub receiver arrives as transceive 00.
@@ -565,7 +604,10 @@ void test_civ_rig_client_main_sub_follow_selection() {
   TEST_ASSERT_TRUE(client.state().slices[0].tx);
   TEST_ASSERT_FALSE(client.state().slices[1].tx);
 
-  // An antenna index beyond the model is ignored.
+  // An antenna change has to be read twice; an index beyond the model is ignored.
+  port.receive({0xFE, 0xFE, 0xE0, 0x98, 0x12, 0x00, 0x00, 0xFD});
+  client.loop(35);
+  TEST_ASSERT_EQUAL_STRING("ANT4", client.state().slices[0].rxAntenna.c_str());
   port.receive({0xFE, 0xFE, 0xE0, 0x98, 0x12, 0x00, 0x00, 0xFD});
   port.receive({0xFE, 0xFE, 0xE0, 0x98, 0x12, 0x04, 0x00, 0xFD});
   client.loop(40);
@@ -1642,6 +1684,8 @@ void test_cat_client_yaesu() {
   TEST_ASSERT_TRUE(s.rxAntennaList.empty());  // FTDX10: no antenna query
   // IF (auto information) also carries VFO A and the mode.
   catStep(client, port, 950, "IF000014100000+000000300000;");
+  TEST_ASSERT_EQUAL_UINT32(14250000, client.state().slices[0].frequencyHz);  // a jump has to be read twice
+  catStep(client, port, 960, "FA014100000;");
   TEST_ASSERT_EQUAL_UINT32(14100000, client.state().slices[0].frequencyHz);
   TEST_ASSERT_EQUAL_STRING("CW-U", client.state().slices[0].mode.c_str());
 }
@@ -1803,9 +1847,18 @@ void test_cat_info_transmit() {
   TEST_ASSERT_EQUAL(28, cat::formatInfo(out, sizeof(out), catModel(CatModelId::Ftdx10), 7074000, '2', true));
 }
 
+// Clock of the simulated lines (sim/SimLine), in microseconds.
+uint32_t simUs = 0;
+uint32_t simClock() { return simUs; }
+constexpr uint32_t kSimBaud = 9600;
+constexpr uint8_t kSimStopBits = 2;
+
 // Runs client and virtual rig against each other until nowMs.
 void runCat(CatRigClient& client, VirtualCatRig& rig, uint32_t& nowMs, uint32_t untilMs) {
-  for (; nowMs <= untilMs; nowMs += 20) client.loop(nowMs);
+  for (; nowMs <= untilMs; nowMs += 5) {
+    simUs = nowMs * 1000;
+    client.loop(nowMs);
+  }
 }
 
 // Every model profile: the client reads what the simulated rig of the same model reports.
@@ -1813,7 +1866,7 @@ void test_virtual_cat_rig_all_models() {
   for (size_t i = 0; i < catModelCount(); ++i) {
     const CatModel& model = catModelAt(i);
     CatModelId id = model.id;
-    VirtualCatRig rig(id);
+    VirtualCatRig rig(id, kSimBaud, kSimStopBits, simClock);
     rig.antenna = model.antennas > 1 ? 1 : 0;
     CatRigClient client;
     CatLinkConfig config;
@@ -1852,19 +1905,259 @@ void test_virtual_cat_rig_all_models() {
 // With auto information on, the rig reports a change at once (IF on Kenwood/Elecraft, FA + mode on Yaesu).
 void test_virtual_cat_rig_auto_info() {
   for (CatModelId id : {CatModelId::Ts590sg, CatModelId::Ftdx10, CatModelId::K3}) {
-    VirtualCatRig rig(id);
+    VirtualCatRig rig(id, kSimBaud, kSimStopBits, simClock);
     const uint8_t on[] = {'A', 'I', '1', ';'};
     rig.write(on, sizeof(on));
     TEST_ASSERT_TRUE(rig.autoInfo());
     rig.a.hz = 21074000;
     rig.announce();
     uint8_t buffer[64];
+    TEST_ASSERT_EQUAL(0, rig.read(buffer, sizeof(buffer)));  // the bytes are still on the line
+    simUs += 200000;
     const std::string sent(reinterpret_cast<char*>(buffer), rig.read(buffer, sizeof(buffer)));
     TEST_ASSERT_TRUE_MESSAGE(sent.find("21074000") != std::string::npos, sent.c_str());
     const uint8_t off[] = {'A', 'I', '0', ';'};
     rig.write(off, sizeof(off));
     rig.announce();
+    simUs += 200000;
     TEST_ASSERT_EQUAL(0, rig.read(buffer, sizeof(buffer)));
+  }
+}
+
+// Real client against the simulated Icom rig, with real line times. Counts the frequency changes the client reports.
+struct CivBench {
+  CivModelId model;
+  uint8_t address = 0x98;
+  uint32_t baud;
+  VirtualIcomRig rig;
+  CivRigClient client;
+  uint32_t now = 0;
+
+  CivBench(CivModelId id, uint32_t lineBaud, uint16_t pollMs, SimFault fault)
+      : model(id), baud(lineBaud), rig(model, address, baud, simClock) {
+    simUs = 0;
+    rig.reset();
+    rig.setFault(fault);
+    const CivModel& m = civModel(id);
+    CivLinkConfig config;
+    config.rigAddress = address;
+    config.pollIntervalMs = pollMs;
+    config.mainSub = m.mainSub;
+    config.antennas = m.antennas;
+    client.configure(config, 0);
+    client.setPort(&rig, 0);
+  }
+  template <typename Check>
+  void run(uint32_t ms, Check check) {
+    for (const uint32_t end = now + ms; now < end; now += 5) {
+      simUs = now * 1000;
+      rig.loop(now);
+      client.loop(now);
+      check();
+    }
+  }
+  void run(uint32_t ms) {
+    run(ms, [] {});
+  }
+};
+
+// Bytes take their time, the own bytes come back, and an overlapping frame destroys both.
+void test_sim_line_timing() {
+  const uint32_t baud = 9600;
+  SimLine line(true, baud, nullptr, simClock);
+  simUs = 0;
+  line.reset();
+  uint8_t request[] = {0xFE, 0xFE, 0x94, 0xE0, 0x03, 0xFD};
+  uint8_t in[64];
+  TEST_ASSERT_EQUAL(1041, line.byteTimeUs());
+  TEST_ASSERT_EQUAL(sizeof(request), line.hostWrite(request, sizeof(request)));
+  const uint8_t reply[] = {0xFE, 0xFE, 0xE0, 0x94, 0xFB, 0xFD};
+  line.deviceWrite(reply, sizeof(reply));
+  TEST_ASSERT_EQUAL(0, line.hostRead(in, sizeof(in)));
+  simUs = 3 * 1041;
+  TEST_ASSERT_EQUAL(3, line.hostRead(in, sizeof(in)));  // half of the echo
+  simUs = 6 * 1041 + SimLine::kReplyDelayUs;
+  TEST_ASSERT_EQUAL(3, line.hostRead(in, sizeof(in)));  // the rest, the answer has not started
+  simUs += 2 * 1041;
+  TEST_ASSERT_EQUAL(2, line.hostRead(in, sizeof(in)));
+  // The firmware talks into the answer: both are destroyed, the device jams and repeats.
+  uint8_t again[] = {0xFE, 0xFE, 0x94, 0xE0, 0x04, 0xFD};
+  line.hostWrite(again, sizeof(again));
+  TEST_ASSERT_EQUAL(1, line.stats().collisions);
+  TEST_ASSERT_EQUAL_HEX8(0x94 & 0xFB, again[2]);
+  simUs += 100000;
+  const size_t n = line.hostRead(in, sizeof(in));
+  TEST_ASSERT_EQUAL(6 + 5 + 6, n);
+  TEST_ASSERT_EQUAL_HEX8(0xFC, in[6]);
+  TEST_ASSERT_EQUAL_MEMORY(reply, in + n - sizeof(reply), sizeof(reply));
+  // Nobody reads for a long time: what does not fit the receive buffer is lost.
+  for (int i = 0; i < 60; ++i) {
+    line.deviceWrite(reply, sizeof(reply));
+    simUs += 20000;
+  }
+  line.hostRead(in, 1);
+  TEST_ASSERT_EQUAL(60 * 6 - SimLine::kRxBuffer, line.stats().overruns);
+}
+
+// Every CI-V model at the slowest and a usual baud rate, also with the shortest poll interval: everything is read.
+void test_sim_civ_all_models_and_speeds() {
+  for (size_t i = 0; i < civModelCount(); ++i) {
+    const CivModel& m = civModelAt(i);
+    for (const uint32_t baud : {4800u, 19200u}) {
+      for (const uint16_t poll : {50, 200}) {
+        for (const SimFault fault : {SimFault::None, SimFault::NoEcho, SimFault::SlowRig}) {
+          CivBench bench(m.id, baud, poll, fault);
+          bench.rig.antenna = m.antennas > 1 ? 1 : 0;
+          bench.rig.transmitting = true;
+          bench.run(8000);
+          char what[80];
+          snprintf(what, sizeof(what), "%s %u Bd poll %u fault %d", m.key, static_cast<unsigned>(baud), poll,
+                   static_cast<int>(fault));
+          const RadioState& s = bench.client.state();
+          TEST_ASSERT_TRUE_MESSAGE(s.connected(), what);
+          TEST_ASSERT_EQUAL_UINT32_MESSAGE(14074000, s.slices[0].frequencyHz, what);
+          TEST_ASSERT_TRUE_MESSAGE(s.transmitting, what);
+          if (m.mainSub) TEST_ASSERT_EQUAL_UINT32_MESSAGE(7074000, s.slices[1].frequencyHz, what);
+          if (m.antennas > 1) TEST_ASSERT_EQUAL_STRING_MESSAGE("ANT2", s.slices[0].rxAntenna.c_str(), what);
+          TEST_ASSERT_EQUAL_MESSAGE(0, bench.rig.lineStats().collisions, what);
+        }
+      }
+    }
+  }
+}
+
+// An hour of dial turning with collisions: the PTT state must stay readable (hotswitch protect depends on it).
+void test_sim_civ_busy_bus_keeps_ptt() {
+  for (const uint32_t baud : {4800u, 19200u}) {
+    CivBench bench(CivModelId::Ic7610, baud, 200, SimFault::Busy);
+    bench.run(3600000);
+    TEST_ASSERT_TRUE(bench.rig.lineStats().collisions > 100);
+    TEST_ASSERT_TRUE(bench.client.state().connected());
+    bench.rig.transmitting = true;
+    bench.run(5000);
+    TEST_ASSERT_TRUE(bench.client.state().transmitting);
+    TEST_ASSERT_EQUAL_UINT32(7074000, bench.client.state().slices[1].frequencyHz);
+    TEST_ASSERT_EQUAL_STRING("ANT1", bench.client.state().slices[0].rxAntenna.c_str());
+  }
+}
+
+// CI-V has no checksum: a damaged digit is a valid wrong frequency. A deviation of 1 kHz or more must be gone within
+// the debounce time of the rules (kRuleDebounceMs in main.cpp: 500 ms).
+void test_sim_civ_noise() {
+  CivBench bench(CivModelId::Ic7610, 19200, 200, SimFault::Noise);
+  uint32_t wrongSince = 0, longest = 0;
+  bench.run(3600000, [&] {
+    const SliceState& main = bench.client.state().slices[0];
+    const bool wrong = main.open && (main.frequencyHz >= 14075000 || main.frequencyHz <= 14073000);
+    if (!wrong) wrongSince = 0;
+    else if (wrongSince == 0) wrongSince = bench.now;
+    else if (bench.now - wrongSince > longest) longest = bench.now - wrongSince;
+  });
+  char what[60];
+  snprintf(what, sizeof(what), "wrong frequency for %u ms", static_cast<unsigned>(longest));
+  TEST_ASSERT_TRUE_MESSAGE(bench.rig.lineStats().damaged > 1000, "no noise");
+  TEST_ASSERT_TRUE_MESSAGE(longest < 500, what);
+  bench.rig.transmitting = true;
+  bench.run(5000);
+  TEST_ASSERT_TRUE(bench.client.state().transmitting);
+}
+
+// Settings that do not fit and a rig that is off: never connected, never a frequency.
+void test_sim_civ_wrong_settings() {
+  for (const SimFault fault : {SimFault::WrongBaud, SimFault::WrongAddress, SimFault::Standby}) {
+    CivBench bench(CivModelId::Ic7300, 19200, 200, fault);
+    bench.run(600000, [&] { TEST_ASSERT_FALSE(bench.client.state().connected()); });
+    bench.rig.setFault(SimFault::None);  // put right: connects without a restart
+    bench.run(5000);
+    TEST_ASSERT_TRUE(bench.client.state().connected());
+  }
+}
+
+// An older rig refuses the optional queries: Main works, the rest stays empty.
+void test_sim_civ_limited_rig() {
+  CivBench bench(CivModelId::Ic7800, 19200, 200, SimFault::Limited);
+  bench.run(120000);
+  const RadioState& s = bench.client.state();
+  TEST_ASSERT_TRUE(s.connected());
+  TEST_ASSERT_EQUAL_UINT32(14074000, s.slices[0].frequencyHz);
+  TEST_ASSERT_FALSE(s.slices[1].open);
+  TEST_ASSERT_TRUE(s.slices[0].rxAntenna.empty());
+}
+
+// The CAT rigs at the slowest rate, with every line fault that leaves them usable.
+void test_sim_cat_speeds_and_faults() {
+  for (size_t i = 0; i < catModelCount(); ++i) {
+    const CatModel& m = catModelAt(i);
+    for (const uint16_t poll : {50, 200}) {
+      for (const SimFault fault : {SimFault::None, SimFault::SlowRig, SimFault::Busy, SimFault::Noise}) {
+        const CatModelId id = m.id;
+        const uint32_t baud = 4800;
+        VirtualCatRig rig(id, baud, m.stopBits, simClock);
+        simUs = 0;
+        rig.reset();
+        rig.setFault(fault);
+        rig.antenna = m.antennas > 1 ? 1 : 0;
+        CatRigClient client;
+        CatLinkConfig config;
+        config.model = id;
+        config.pollIntervalMs = poll;
+        client.configure(config, 0);
+        client.setPort(&rig, 0);
+        uint32_t now = 0;
+        runCat(client, rig, now, 600000);
+        rig.transmitting = m.readsTransmit;
+        rig.setFault(fault == SimFault::Noise ? SimFault::None : fault);  // values are checked on a clean line
+        runCat(client, rig, now, 610000);
+        char what[80];
+        snprintf(what, sizeof(what), "%s poll %u fault %d", m.key, poll, static_cast<int>(fault));
+        const RadioState& s = client.state();
+        TEST_ASSERT_TRUE_MESSAGE(s.connected(), what);
+        TEST_ASSERT_EQUAL_UINT32_MESSAGE(14074000, s.slices[0].frequencyHz, what);
+        TEST_ASSERT_EQUAL_UINT32_MESSAGE(7074000, s.slices[1].frequencyHz, what);
+        TEST_ASSERT_EQUAL_STRING_MESSAGE("USB", s.slices[0].mode.c_str(), what);
+        TEST_ASSERT_EQUAL_MESSAGE(m.readsTransmit, s.transmitting, what);
+        if (m.antennas > 1) TEST_ASSERT_EQUAL_STRING_MESSAGE("ANT2", s.slices[0].rxAntenna.c_str(), what);
+      }
+    }
+  }
+}
+
+// CI-V bridge and simulated PA: listening and polling, a wrong setting shows as lost communication.
+void test_sim_civ_pa() {
+  const uint8_t address = 0x94;
+  const uint32_t baud = 4800;
+  VirtualPa pa(address, baud, simClock);
+  CivBridgeEngine bridge;
+  bridge.setPort(&pa);
+  RigValue value;
+  value.hasFrequency = true;
+  value.hz = 14074000;
+  strcpy(value.mode, "USB");
+  uint32_t now = 0;
+  const auto run = [&](uint32_t ms) {
+    for (const uint32_t end = now + ms; now < end; now += 5) {
+      simUs = now * 1000;
+      pa.loop(now);
+      bridge.run(value, address, 1000, now);
+    }
+  };
+  simUs = 0;
+  pa.reset();
+  TEST_ASSERT_TRUE(pa.communicationLost());
+  run(600000);
+  TEST_ASSERT_FALSE(pa.communicationLost());
+  TEST_ASSERT_EQUAL_UINT32(14074000, pa.frequencyHz());
+  TEST_ASSERT_EQUAL_STRING("USB", pa.mode());
+  TEST_ASSERT_TRUE_MESSAGE(pa.pollsAnswered() * 10 >= pa.pollsSent() * 9, "polls stay unanswered");
+  for (const SimFault fault : {SimFault::WrongBaud, SimFault::WrongAddress, SimFault::Standby}) {
+    pa.setFault(fault);
+    run(20000);
+    TEST_ASSERT_TRUE(pa.communicationLost());
+    pa.setFault(SimFault::None);
+    value.hz += 1000;
+    run(5000);
+    TEST_ASSERT_FALSE(pa.communicationLost());
+    TEST_ASSERT_EQUAL_UINT32(value.hz, pa.frequencyHz());
   }
 }
 
@@ -2662,6 +2955,14 @@ int main(int, char**) {
   RUN_TEST(test_cat_info_transmit);
   RUN_TEST(test_virtual_cat_rig_all_models);
   RUN_TEST(test_virtual_cat_rig_auto_info);
+  RUN_TEST(test_sim_line_timing);
+  RUN_TEST(test_sim_civ_all_models_and_speeds);
+  RUN_TEST(test_sim_civ_busy_bus_keeps_ptt);
+  RUN_TEST(test_sim_civ_noise);
+  RUN_TEST(test_sim_civ_wrong_settings);
+  RUN_TEST(test_sim_civ_limited_rig);
+  RUN_TEST(test_sim_cat_speeds_and_faults);
+  RUN_TEST(test_sim_civ_pa);
   RUN_TEST(test_beacon_fingerprint);
   RUN_TEST(test_beacon_source_tag);
   RUN_TEST(test_beacon_scheduler);

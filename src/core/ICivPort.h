@@ -17,6 +17,9 @@ class ICivPort {
   virtual const char* description() const = 0;
 };
 
+// A frame that stopped in the middle blocks the bus for this long at most (4800 baud: 2 ms per byte).
+constexpr uint32_t kCivTornFrameMs = 20;
+
 // Something that talks over a CI-V port which can be exchanged at run time (no port = nullptr).
 class ICivPortUser {
  public:

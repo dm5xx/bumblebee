@@ -42,13 +42,14 @@ void CivBridgeEngine::run(const RigValue& source, uint8_t address, uint32_t inte
   const bool lastModeKnown = rig_.modeKnown();
   const uint8_t lastMode = rig_.mode();
   update(override_.select(source), address);
-  const bool changed = rig_.hasFrequency() != hadFrequency || rig_.frequencyHz() != lastHz ||
+  changed_ = changed_ || rig_.hasFrequency() != hadFrequency || rig_.frequencyHz() != lastHz ||
                        rig_.modeKnown() != lastModeKnown || rig_.mode() != lastMode;
 
   uint8_t out[2 * civ::kMaxFrame];
   uint8_t buffer[64];
   // Bounded so a busy bus cannot hold up loop().
   for (size_t total = 0, count; total < 256 && (count = port_->read(buffer, sizeof(buffer))) > 0; total += count) {
+    lastByteMs_ = nowMs;
     for (size_t i = 0; i < count; ++i) {
       if (!parser_.push(buffer[i])) continue;
       const civ::Frame& request = parser_.frame();
@@ -59,6 +60,10 @@ void CivBridgeEngine::run(const RigValue& source, uint8_t address, uint32_t inte
     }
   }
 
+  // Never talk into a running frame (one-wire bus); the change is sent when it is over.
+  if (parser_.receiving() && nowMs - lastByteMs_ < kCivTornFrameMs) return;
+  const bool changed = changed_;
+  changed_ = false;
   if (rig_.hasFrequency() && schedule_.due(changed, nowMs, intervalMs)) send(out, rig_.announce(out, sizeof(out)));
 }
 

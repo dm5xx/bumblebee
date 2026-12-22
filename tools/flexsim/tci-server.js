@@ -11,6 +11,7 @@
 
 const crypto = require('crypto');
 const http = require('http');
+const { NetFault } = require('./net-fault');
 
 const TCI_PORT = 50001;
 const PROFILES = ['thetis', 'expertsdr3'];
@@ -46,7 +47,8 @@ function unframe(data) {
 
 // Same interface as SimFlexRadio where RandomActivity uses it: slices[i] = VFO A of receiver i + 1.
 class SimTciServer {
-  constructor({ port = TCI_PORT, host = '0.0.0.0', log = () => {} } = {}) {
+  constructor({ port = TCI_PORT, host = '0.0.0.0', log = () => {}, fault = new NetFault() } = {}) {
+    this.fault = fault;
     this.port = port;
     this.host = host;
     this.log = log;
@@ -98,8 +100,9 @@ class SimTciServer {
     const key = req.headers['sec-websocket-key'];
     if (!key) { socket.destroy(); return; }
     const accept = crypto.createHash('sha1').update(key + WS_GUID).digest('base64');
-    socket.write(`HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: ${accept}\r\n\r\n`);
+    this.fault.write(socket, `HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: ${accept}\r\n\r\n`);
     socket.setNoDelay(true);
+    this.fault.opened(socket);
     const client = { socket, address: `${socket.remoteAddress.replace(/^::ffff:/, '')}:${socket.remotePort}` };
     this.clients.add(client);
     this.log(`TCI: client ${client.address} connected`);
@@ -118,7 +121,7 @@ class SimTciServer {
 
   received(client, { opcode, payload }) {
     if (opcode === OP.close) { client.socket.end(frame(OP.close, payload)); return; }
-    if (opcode === OP.ping) { client.socket.write(frame(OP.pong, payload)); return; }
+    if (opcode === OP.ping) { this.fault.write(client.socket, frame(OP.pong, payload)); return; }
     if (opcode !== OP.text) return;
     for (const command of payload.toString('latin1').split(';')) {
       const [name, rest = ''] = command.trim().toLowerCase().split(':');
@@ -175,7 +178,7 @@ class SimTciServer {
     return this.profile === 'thetis' ? [...this.slices.map((_, rx) => `rx_enable:${rx},${!this.transmitting}`), trx] : [trx];
   }
 
-  send(client, command) { if (!client.socket.destroyed) client.socket.write(frame(OP.text, Buffer.from(command + ';', 'latin1'))); }
+  send(client, command) { if (!client.socket.destroyed) this.fault.write(client.socket, frame(OP.text, Buffer.from(command + ';', 'latin1'))); }
   publish(...commands) { for (const client of this.clients) for (const command of commands) this.send(client, command); }
 
   // Another profile or receiver count needs a new greeting: the clients are dropped and connect again.

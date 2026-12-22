@@ -46,6 +46,12 @@ them (knowledge base entry `proto/tci.md`). A real Thetis or ExpertSDR3 on the s
 - Random frequency, mode and PTT as for the Flex radios. Commands that would set something are ignored and counted:
   the counter must stay 0, Bumblebxx only reads.
 
+## Network faults (GUI header, `net-fault.js`)
+
+One selection for all Flex and TCI connections, off after every start: messages in pieces of 1-7 bytes, 800 ms delay,
+connection open but silent (Bumblebxx must give up after 30 s and connect again), reset 20 s after connecting. The
+serial counterpart is Settings > Simulation > Line fault of the simulation firmware.
+
 ## Contest loggers (GUI, `logger-sender.js`)
 
 Two loggers, each one station of the Bumblebxx logger source (slots 1 and 2). Packet layouts follow the knowledge

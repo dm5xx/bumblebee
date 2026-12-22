@@ -20,6 +20,7 @@ const { spawn } = require('child_process');
 const { SimFlexRadio } = require('./flex-radio');
 const { RandomActivity, randomFrequency, pick } = require('./activity');
 const { UrlSink } = require('./url-sink');
+const { NetFault, FAULTS } = require('./net-fault');
 const { SimTciServer, TCI_PORT, PROFILES, MODES: TCI_MODES } = require('./tci-server');
 const { SimLogger, sanitizeLogger, APPS, ROLES } = require('./logger-sender');
 
@@ -99,12 +100,13 @@ class Simulator {
     this.bands = bands;
     this.configFile = configFile;
     this.log = log;
+    this.fault = new NetFault();
     this.radios = [];
     for (let i = 0; i < RADIO_COUNT; ++i) {
-      const radio = new SimFlexRadio({ id: i + 1, port: portFor(i), log });
+      const radio = new SimFlexRadio({ id: i + 1, port: portFor(i), log, fault: this.fault });
       this.radios.push({ radio, activity: new RandomActivity(radio, bands), config: defaultRadio(i) });
     }
-    const tci = new SimTciServer({ port: tciPort, log });
+    const tci = new SimTciServer({ port: tciPort, log, fault: this.fault });
     this.tci = { radio: tci, activity: new RandomActivity(tci, bands), config: defaultTci() };
     this.loggers = Array.from({ length: LOGGER_COUNT }, (_, i) => new SimLogger({ id: i + 1, bands, log }));
   }
@@ -205,6 +207,8 @@ class Simulator {
       bands: this.bands,
       modes: KNOWN_MODES,
       radios: this.radios.map(e => ({ config: e.config, live: e.radio.snapshot() })),
+      faults: FAULTS,
+      fault: this.fault.mode,
       tciModes: TCI_MODES,
       tciProfiles: PROFILES,
       tci: { config: this.tci.config, live: this.tci.radio.snapshot() },
@@ -251,6 +255,11 @@ function createGuiServer(sim) {
         json(200, sim.state());
       } else if (req.method === 'POST' && url.pathname === '/api/sink/clear' && sim.sink) {
         sim.sink.clear();
+        json(200, sim.state());
+      } else if (req.method === 'POST' && url.pathname === '/api/fault') {
+        const { fault } = await readBody(req);
+        if (!FAULTS.some(f => f.id === fault)) return json(400, { error: 'unknown fault' });
+        sim.fault.set(fault);
         json(200, sim.state());
       } else if (req.method === 'POST' && url.pathname === '/api/tci') {
         await sim.applyTci(await readBody(req));

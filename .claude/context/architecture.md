@@ -110,8 +110,12 @@ that pays for the two extra network sources (Flex + logger + TCI = 3 instead of 
   have only channel Main (`IRadioSource::channelCount` -> `RadioHub::ruleChannelCount`). POST /api/connection refuses
   a model without Sub while rules use Sub; the UI reloads the rules after a model change.
 - CI-V: `CivRigClient` polls 03, 04, [07 D2, 25 01, 26 01 if mainSub], [12 if antennas], 1C 00 round robin (pollMs) and takes transceive frames; a
-  query answered NG or missed 3x IN A ROW while the rig answers others is dropped until the link is lost (3 s
-  silence); one answer resets the count. `core/PollCycle.h` is that round-robin skeleton, shared with CatRigClient
+  query that was never answered and got NG or no answer 3x IN A ROW while the rig answers others is dropped and tried
+  again every 30 s; one that was answered once is never dropped (collisions and noise cost answers too: before
+  2026-12-22 a busy bus switched PTT, Sub or antenna off for good). An answer has 300 ms even when pollMs is shorter
+  (4800 baud). CI-V and CAT have no checksum: a frequency jump > 5 kHz, a Main/Sub switch and an antenna change count
+  only after two equal readings (`core/Confirmed.h`, the second one is read next), so a band change arrives one or two
+  poll slots later. CI-V source and bridge never talk into a running frame (`FrameParser::receiving`). `core/PollCycle.h` is that round-robin skeleton, shared with CatRigClient
   ("?" / E / O replies count like NG). The query that carries the transmit state has priority (user decision
   2026-12-22): it takes every second slot (CI-V 1C 00; CAT `IF;` on Kenwood/Elecraft, `TX;` on Yaesu), so PTT is
   seen within 2 x pollMs (400 ms at the default 200 ms, below the 500 ms debounce of the rule engine) and the other
@@ -162,7 +166,12 @@ that pays for the two extra network sources (Flex + logger + TCI = 3 instead of 
   `catHardware` and `VirtualCatRig` (model = settings.cat.model, answers every read CatRigClient sends, AI0/1/2 ->
   IF or FA+mode on change, no echo) / `VirtualCatPa` (takes FA/mode/IF, polls FA and the mode read). Scenarios drive
   the Icom rig; `mirrorToCat()` copies main/sub -> VFO A/B, mode name, antenna step, PTT, silence to the CAT rig.
-  `sim/VirtualCatRig.cpp` is also built in env:native (`-DBUMBLEBXX_SIMULATION=1`): round trip with all 16 models. Scenarios: bands, tune, vfo, antenna, mode, ptt,
+  All four devices sit on a `sim/SimLine`: byte times of the set baud rate and stop bits, answer delay, 256-byte receive
+  buffer; on CI-V also echo, collisions (wired AND), jammer and repetition. Line faults (`fault` of /api/sim: slow,
+  noise, busy, noecho, baud, address, standby, limited) work with or without a scenario. The PAs show "COMMUNICATION
+  LOST" in the log. SimLine and `sim/Virtual*` are also built in env:native (`-DBUMBLEBXX_SIMULATION=1`): real clients and bridge
+  against them for up to an hour of simulated time. ASSUMED, to be measured on real devices: answer delay (5 ms), the
+  PA's time to "lost" (5 s), its poll interval (2 s). Scenarios: bands, tune, vfo, antenna, mode, ptt,
   linkloss, random. RAM only, off after reboot. `/api/sim` (SimulationApi) is registered only in that build. `POST /api/sim-restart` forces
   HeapGuard critical (`HeapGuard::forceCritical`) to run the real planned low-memory restart (button + load/restart.js).
 - Simulation ruleset (UI only, sim build): Settings > Simulation generates one rule per band (`bands` of /api/rules)

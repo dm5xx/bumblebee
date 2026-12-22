@@ -38,6 +38,8 @@ class CivBridgeEngine {
   RigOverride override_;
   BridgeSchedule schedule_;
   civ::FrameParser parser_;
+  uint32_t lastByteMs_ = 0;
+  bool changed_ = false;  // a change that waits for a free bus
   uint32_t framesSent_ = 0;
   uint32_t pollsAnswered_ = 0;
   // Last mode name and its CI-V code: the table lookup runs only when the name changes.

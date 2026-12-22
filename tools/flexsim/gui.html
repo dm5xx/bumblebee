@@ -72,6 +72,7 @@ button.d.on{background:var(--red);border-color:var(--red);color:var(--text)}
     <text x="344" y="86" text-anchor="end" font-family="Arial,sans-serif" font-weight="700" font-size="16" letter-spacing="6">FLEXSIM</text>
   </svg></h1>
   <span class="l" id="addresses"></span>
+  <label class="l">Network fault (Flex, TCI) <select id="fault"></select></label>
   <span id="live" class="b disconnected">offline</span>
 </header>
 <main>
@@ -383,7 +384,17 @@ function renderSink() {
   }));
 }
 
+function renderFault() {
+  const select = $('#fault');
+  if (!select.options.length) state.faults.forEach(f => select.add(new Option(f.name, f.id)));
+  if (document.activeElement !== select) select.value = state.fault;
+}
+$('#fault').addEventListener('change', async e => {
+  try { state = await api('POST', '/api/fault', { fault: e.target.value }); showError(''); } catch (err) { showError(err.message); }
+});
+
 function render(force) {
+  renderFault();
   renderSink();
   renderTci(force);
   renderLoggers(force);

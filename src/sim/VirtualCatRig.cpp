@@ -9,15 +9,24 @@ namespace bumblebxx {
 
 void VirtualCatRig::reset() {
   parser_ = cat::MessageParser{};
-  out_.clear();
+  line_.reset();
   autoInfo_ = false;
   modeA_ = '2';
   modeB_ = '1';
 }
 
 void VirtualCatRig::write(const uint8_t* data, size_t length) {
-  for (size_t i = 0; i < length; ++i) {
-    if (parser_.push(data[i])) handle(parser_.text());
+  if (silent) return;
+  uint8_t bytes[64];
+  for (size_t done = 0; done < length;) {
+    const size_t part = length - done < sizeof(bytes) ? length - done : sizeof(bytes);
+    memcpy(bytes, data + done, part);
+    done += part;
+    const size_t arrived = line_.hostWrite(bytes, part);
+    if (line_.fault() == SimFault::Standby) continue;
+    for (size_t i = 0; i < arrived; ++i) {
+      if (parser_.push(bytes[i])) handle(parser_.text());
+    }
   }
 }
 
@@ -28,7 +37,8 @@ char VirtualCatRig::modeCode(const Vfo& vfo, char& last) const {
 }
 
 void VirtualCatRig::reply(const char* text, size_t length) {
-  if (!silent && length > 0) out_.push(reinterpret_cast<const uint8_t*>(text), length);
+  if (silent || line_.fault() == SimFault::Standby) return;
+  line_.deviceWrite(reinterpret_cast<const uint8_t*>(text), length);
 }
 
 void VirtualCatRig::replyText(const char* text) { reply(text, strlen(text)); }
@@ -57,6 +67,11 @@ void VirtualCatRig::handle(std::string_view r) {
   if (r == "AI0" || r == "AI1" || r == "AI2") {
     autoInfo_ = r != "AI0";
     return;
+  }
+  if (line_.fault() == SimFault::Busy && ++reads_ % kBusyEvery == 0) return replyText("?;");
+  if (line_.fault() == SimFault::Limited && r != "FA" && r != "FB" && r != "IF" && r.substr(0, 2) != "MD" &&
+      r.substr(0, 2) != "OM") {
+    return replyText("?;");
   }
   if (r == "FA" || r == "FB") {
     const Vfo& vfo = r == "FA" ? a : b;

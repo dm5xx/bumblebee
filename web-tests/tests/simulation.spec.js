@@ -50,6 +50,21 @@ test.describe('simulation firmware', () => {
     await expect(page.locator('#simState')).toHaveText('on, no scenario');
   });
 
+  test('a line fault is applied at once and ends with the simulation', async ({ app, dev }) => {
+    const { page } = app;
+    await openTab(page, 'settings');
+    await expect(page.locator('#simFault')).toBeDisabled();
+    await page.locator('#simEn').check();
+    Object.assign(dev.sim, { collisions: 3, damaged: 12, overruns: 0 });
+    await page.locator('#simFault').selectOption('noise');
+    await expect(page.locator('#simMsg')).toContainText('Line fault: Interference');
+    expect(dev.lastBody('/api/sim')).toEqual({ enabled: true, fault: 'noise' });
+    await expect(page.locator('#simStats')).toHaveText('Lines: 3 collisions, 12 damaged bytes, 0 lost in full buffers');
+    await page.locator('#simEn').uncheck();
+    await expect(page.locator('#simFault')).toHaveValue('none');
+    await expect(page.locator('#simFault')).toBeDisabled();
+  });
+
   test('both bridges run on the simulated amplifiers while the simulation is on (source Flex)', async ({ app, dev }) => {
     const { page } = app;
     Object.assign(dev.bridge, { enabled: true, reason: 'no CI-V interface (hardware not configured yet)' });

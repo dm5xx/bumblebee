@@ -82,6 +82,7 @@ const tciRadio = () => ({
 const SOURCES = fw.sources.map(s => s.key);
 const RUNS = ['', 'run', 'sp'], ROLES = ['', 'R', 'M', 'R1', 'R2', 'R+'];
 const BAUDS = [4800, 9600, 19200, 38400, 57600, 115200];
+const SIM_FAULTS = [{ id: 'none', name: 'None (clean line, real baud rate timing)' }, { id: 'noise', name: 'Interference (1 % of the bytes damaged or lost)' }];
 const SCENARIOS = [{ id: 'bands', name: 'Band change (next band every 3 s)' }, { id: 'tune', name: 'Tuning (5 kHz steps every 0.5 s)' }];
 
 // options.simulation: the device runs the simulation firmware (env wt32_eth01_sim) and has /api/sim.
@@ -161,7 +162,7 @@ function makeDevice(options = {}) {
     beaconSent: 0,
 
     // /api/sim (simulation firmware only)
-    sim: { enabled: false, scenario: '', scenarios: SCENARIOS },
+    sim: { enabled: false, scenario: '', scenarios: SCENARIOS, fault: 'none', faults: SIM_FAULTS, collisions: 0, damaged: 0, overruns: 0 },
 
     // /api/update (web/FirmwareUpdateApi.cpp). updateRebootPolls: GET answers that still say "done" before the
     // mock "restarts" into the uploaded firmware; updateBusy: chunks answered 503 (device still writing).
@@ -522,6 +523,8 @@ function makeDevice(options = {}) {
     handlers['POST /api/sim'] = body => {
       if (typeof body.enabled !== 'boolean') return fail('Expected "enabled": true or false');
       if (body.scenario && !dev.sim.scenarios.some(s => s.id === body.scenario)) return fail('Unknown scenario');
+      if (body.enabled && body.fault !== undefined && !dev.sim.faults.some(f => f.id === body.fault)) return fail('Unknown fault');
+      dev.sim.fault = !body.enabled ? 'none' : body.fault !== undefined ? body.fault : dev.sim.fault;
       dev.sim.enabled = body.enabled;
       if (!body.enabled || body.scenario !== undefined) dev.sim.scenario = body.enabled ? body.scenario : '';
       // Simulation::setEnabled swaps both ports: sources and bridges get the simulated rigs/PAs (or the hardware back).

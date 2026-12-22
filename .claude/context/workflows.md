@@ -24,7 +24,9 @@
 - `mock/device.js`: REST + WebSocket mock; `mock/serial.js`: Web Serial mock; `mock/firmware.js`: parses the C++ sources.
 - `mock/firmware.js` `body()` blanks comments and literals before matching braces (an apostrophe in a C++ comment once broke it); `lib/mongoose/` may only be grepped (reading it with sed/cat is blocked).
 - `tests/contract.spec.js` fails when mock responses, routes, request bodies or serial commands drift from the firmware.
-- env:native builds `sim/VirtualCatRig.cpp` with `-DBUMBLEBXX_SIMULATION=1`; it must stay free of Arduino/Settings.h (takes `const CatModelId&`).
+- env:native builds `sim/SimLine.cpp` and `sim/Virtual*.cpp` with `-DBUMBLEBXX_SIMULATION=1`; they must stay free of Arduino/Settings.h (they
+  take references to the single settings and a clock).
+- Do not run firmware builds next to `npm test`: under load 3 UI tests timed out (2026-12-22), alone all pass.
 - `mock/firmware.js` reads `src/web/{RestApi,ConnectionApi,BridgeApi,JsonRoutes}.cpp` as one text (handlers matched as `void \w+Api::name(`); a new API class must be added to that list.
 - Memory facts (2026-12-04): the embedded UI (`kIndexHtmlGz`, 19.5 KB) is in flash, not DRAM (build RAM figure unchanged with a 51-byte page); nm types are misleading here. `std::string` <= 15 chars needs no heap (SSO); only antenna lists use `AntennaList` (FixedString<95>).
 - `sim-ruleset.spec.js` can time out once under full parallel load; it passes alone (flaky timing, not a firmware bug).

@@ -4,6 +4,7 @@
 #include <cstdint>
 
 #include "core/CivProtocol.h"
+#include "core/Confirmed.h"
 #include "core/ICivPort.h"
 #include "core/IRadioSource.h"
 #include "core/PollCycle.h"
@@ -67,6 +68,7 @@ class CivRigClient {
 
   PollCycle<kQueryCount> poll_;
   uint32_t lastHeardMs_ = 0;
+  uint32_t lastByteMs_ = 0;
   bool heard_ = false;
   uint32_t framesReceived_ = 0;
 
@@ -75,10 +77,15 @@ class CivRigClient {
     bool known = false;
     uint32_t hz = 0;
     const char* mode = nullptr;
+    Confirmed<uint32_t> guard{kFrequencyStepHz};
   };
+  // Takes a frequency from an answer; a jump has to be read twice.
+  void takeFrequency(Receiver& target, const uint8_t* data, size_t length, Query query);
   Receiver selected_, other_;
   bool selectionKnown_ = false;
   bool subSelected_ = false;
+  Confirmed<int> selectionGuard_;
+  Confirmed<int> antennaGuard_;
   int8_t antenna_ = -1;  // 0 = ANT1 .. 3 = ANT4, -1 = unknown
   RadioLink link_ = RadioLink::Disconnected;
   bool transmitting_ = false;

@@ -6,6 +6,7 @@
 'use strict';
 
 const net = require('net');
+const { NetFault } = require('./net-fault');
 
 const API_VERSION = '1.4.0.0';  // as in web-tests/load/fake-flex.js
 const LETTERS = 'ABCDEFGH';
@@ -20,7 +21,8 @@ function randomHandle() {
 }
 
 class SimFlexRadio {
-  constructor({ id, port, host = '0.0.0.0', log = () => {} }) {
+  constructor({ id, port, host = '0.0.0.0', log = () => {}, fault = new NetFault() }) {
+    this.fault = fault;
     this.id = id;
     this.port = port;
     this.host = host;
@@ -79,6 +81,7 @@ class SimFlexRadio {
     this.clients.add(client);
     this.log(`Flex ${this.id}: client ${client.address} connected`);
     socket.setNoDelay(true);
+    this.fault.opened(socket);
     let pending = '';
     socket.on('data', data => {
       pending += data.toString('latin1');
@@ -116,7 +119,7 @@ class SimFlexRadio {
   }
 
   write(client, line) {
-    if (!client.socket.destroyed) client.socket.write(line + '\n');
+    if (!client.socket.destroyed) this.fault.write(client.socket, line + '\n');
   }
 
   sliceStatus(client, index) {

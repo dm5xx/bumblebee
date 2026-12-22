@@ -26,6 +26,18 @@ constexpr ScenarioInfo kScenarios[kScenarioCount] = {
     {"random", "Random mix (every 2 s)"},
 };
 
+constexpr SimFaultInfo kFaults[] = {
+    {SimFault::None, "none", "None (clean line, real baud rate timing)"},
+    {SimFault::SlowRig, "slow", "Rig answers late (150 ms)"},
+    {SimFault::Noise, "noise", "Interference (1 % of the bytes damaged or lost)"},
+    {SimFault::Busy, "busy", "Busy rig (CI-V: dial turned all the time, collisions; CAT: \"?;\" now and then)"},
+    {SimFault::NoEcho, "noecho", "CI-V interface without echo"},
+    {SimFault::WrongBaud, "baud", "Baud rate does not match"},
+    {SimFault::WrongAddress, "address", "CI-V address does not match"},
+    {SimFault::Standby, "standby", "Rig and amplifier switched off"},
+    {SimFault::Limited, "limited", "Older rig (refuses optional queries)"},
+};
+
 constexpr uint8_t kModes[] = {0x00, 0x01, 0x03, 0x04, 0x02, 0x05};  // LSB USB CW RTTY AM FM
 constexpr uint32_t kTuneStepHz = 5000;
 
@@ -38,6 +50,60 @@ const ScenarioInfo* Simulation::scenarios(size_t& count) {
   return kScenarios;
 }
 
+const SimFaultInfo* Simulation::faults(size_t& count) {
+  count = sizeof(kFaults) / sizeof(kFaults[0]);
+  return kFaults;
+}
+
+uint32_t Simulation::clockUs() { return micros(); }
+
+void Simulation::applyFault(SimFault fault) {
+  fault_ = fault;
+  rig_.setFault(fault);
+  pa_.setFault(fault);
+  catRig_.setFault(fault);
+  catPa_.setFault(fault);
+}
+
+bool Simulation::setFault(const char* id) {
+  for (const SimFaultInfo& info : kFaults) {
+    if (id == nullptr || strcmp(info.id, id) != 0) continue;
+    if (info.fault != fault_) BB_LOG("Simulation line fault: %s", id);
+    applyFault(info.fault);
+    return true;
+  }
+  return false;
+}
+
+const char* Simulation::fault() const {
+  for (const SimFaultInfo& info : kFaults) {
+    if (info.fault == fault_) return info.id;
+  }
+  return "";
+}
+
+SimLine::Stats Simulation::lineStats() const {
+  SimLine::Stats sum;
+  for (const SimLine::Stats* s : {&rig_.lineStats(), &pa_.lineStats(), &catRig_.lineStats(), &catPa_.lineStats()}) {
+    sum.collisions += s->collisions;
+    sum.damaged += s->damaged;
+    sum.overruns += s->overruns;
+  }
+  return sum;
+}
+
+void Simulation::logPa(const char* name, const Shown& now, Shown& last) {
+  if (now.lost != last.lost) BB_LOG("%s: %s", name, now.lost ? "COMMUNICATION LOST" : "receives data");
+  if (now.hz != last.hz) BB_LOG("%s: %lu Hz", name, static_cast<unsigned long>(now.hz));
+  if (now.mode != last.mode) BB_LOG("%s: mode %s", name, now.mode != nullptr ? now.mode : "?");
+  last = now;
+}
+
+void Simulation::logPas() {
+  logPa("Sim PA", {pa_.frequencyHz(), pa_.mode(), pa_.communicationLost()}, civPaShown_);
+  logPa("Sim serial PA", {catPa_.frequencyHz(), catPa_.mode(), catPa_.communicationLost()}, catPaShown_);
+}
+
 void Simulation::setEnabled(bool enabled) {
   if (enabled == enabled_) return;
   enabled_ = enabled;
@@ -47,6 +113,8 @@ void Simulation::setEnabled(bool enabled) {
   pa_.reset();
   catRig_.reset();
   catPa_.reset();
+  if (!enabled) applyFault(SimFault::None);
+  civPaShown_ = catPaShown_ = Shown();
   mirrorToCat();
   if (civ_.source != nullptr) civ_.source->setPort(enabled ? static_cast<ICivPort*>(&rig_) : civ_.hardware);
   civ_.bridge.setPort(enabled ? static_cast<ICivPort*>(&pa_) : civ_.hardware);
@@ -162,10 +230,12 @@ void Simulation::mirrorToCat() {
 void Simulation::loop() {
   if (!enabled_) return;
   const uint32_t now = millis();
+  rig_.loop(now);
   pa_.loop(now);
   catPa_.loop(now);
   if (scenario_ >= 0) step(static_cast<uint8_t>(scenario_), now);
   mirrorToCat();
+  logPas();
 }
 
 }  // namespace bumblebxx
