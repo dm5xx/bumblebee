@@ -59,6 +59,14 @@ void HttpRequest::sendText(int code, const char* text) { send(code, "text/plain"
 
 // Serializes straight into the connection's send buffer: no temporary copy of the body on the heap.
 void HttpRequest::sendJson(const JsonDocument& doc, int code, const char* extraHeaders, bool pretty) {
+  // Out of memory while the answer was built: ArduinoJson leaves members out. A page that saved such an answer
+  // (rules, backup) would lose what is missing, so no part of it leaves.
+  if (doc.overflowed()) {
+    static const char kBusy[] = "{\"ok\":false,\"error\":\"Not enough free memory right now, try again\"}";
+    BB_LOG("HTTP reply dropped: out of memory while building it");
+    send(503, "application/json", kBusy, sizeof(kBusy) - 1);
+    return;
+  }
   const size_t length = pretty ? measureJsonPretty(doc) : measureJson(doc);
   const size_t head = connection_->send.len;
   sendHead(code, "application/json", length, extraHeaders);
@@ -125,6 +133,15 @@ void HttpServer::handleEvent(mg_connection* connection, int event, void* eventDa
       break;
 
     case MG_EV_READ:
+      // Only the first piece of a request counts: one that trickles in byte by byte would otherwise never time out
+      // and is not replaceable either, and six of them lock out the UI. The whole request has the idle time to
+      // arrive (30 s; a chunk of an update or a backup takes well under a second).
+      if (connection->is_accepted &&
+          (connection->is_websocket || connection->recv.len <= static_cast<size_t>(*static_cast<long*>(eventData)))) {
+        touch(connection);
+      }
+      break;
+
     case MG_EV_WRITE:
       if (connection->is_accepted) touch(connection);
       break;

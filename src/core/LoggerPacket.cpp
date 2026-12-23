@@ -99,6 +99,10 @@ void assignDecoded(FixedString<N>& out, std::string_view text) {
       }
     }
     if (!decoded) buffer[length++] = text[i++];
+    // Control characters (and NUL) become a space: a learned station name is saved and has to pass the settings
+    // validation at the next boot, and the texts go to the UI.
+    char& last = buffer[length - 1];
+    if (static_cast<unsigned char>(last) < 0x20 || last == 0x7F) last = ' ';
   }
   out.assign(std::string_view(buffer, length));
 }

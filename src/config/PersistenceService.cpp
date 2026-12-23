@@ -7,6 +7,9 @@
 namespace bumblebxx {
 
 void PersistenceService::loop() {
+  // Between the factory reset and its reboot (500 ms) a learned logger station or a POST would write the old
+  // settings back, login included.
+  if (resetDone_) return;
   if (factoryResetPending_) {
     factoryResetPending_ = false;
     settingsDirty_ = rulesDirty_ = false;
@@ -49,6 +52,7 @@ void PersistenceService::factoryReset() {
     root.close();
     if (path.isEmpty() || !LittleFS.remove(path)) break;
   }
+  resetDone_ = true;
   system_.scheduleReboot(500);
 }
 

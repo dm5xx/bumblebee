@@ -127,7 +127,7 @@ void ConnectionApi::postConnection(HttpRequest& request, JsonVariantConst body) 
   LoggerSettings logger;
   TciSettings tci;
   String error;
-  if (!readFlexRequest(body, flex, error) || !readCivRequest(body["civ"], deps_.settings.civ, civ, error) ||
+  if (!readFlexRequest(body, deps_.settings.flex, flex, error) || !readCivRequest(body["civ"], deps_.settings.civ, civ, error) ||
       !readCatRequest(body["serial"], deps_.settings.cat, cat, error) ||
       !readLoggerRequest(body["logger"], deps_.settings.logger, logger, error) ||
       !readTciRequest(body["tci"], deps_.settings.tci, tci, error)) {

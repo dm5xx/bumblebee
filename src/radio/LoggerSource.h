@@ -7,6 +7,7 @@
 #include "core/IRadioSource.h"
 #include "core/ISystem.h"
 #include "core/LoggerStations.h"
+#include "core/RetryGate.h"
 #include "mongoose.h"
 
 namespace bumblebxx {
@@ -54,7 +55,7 @@ class LoggerSource : public IRadioSource {
   IRadioListener* listener_ = nullptr;
   mg_connection* connection_ = nullptr;
   uint16_t listeningPort_ = 0;
-  uint32_t nextOpenMs_ = 0;
+  RetryGate openRetry_;  // after a failed listen
   uint32_t dropped_ = 0;  // datagrams that are not RadioInfo or too large
   RadioLink link_ = RadioLink::Connecting;
   bool published_ = false;

@@ -63,6 +63,9 @@ class FirmwareUpload {
   // Writes the buffered chunk; true when the update just became Done.
   bool loop(uint32_t nowMs);
 
+  // The running firmware is still on trial (first minute after an update): no new upload may start.
+  void setOnTrial(bool onTrial) { onTrial_ = onTrial; }
+
   State state() const { return state_; }
   // An upload is running (also while its last chunk is written).
   bool busy() const { return state_ == State::Receiving; }
@@ -85,6 +88,7 @@ class FirmwareUpload {
   size_t size_ = 0;
   size_t received_ = 0;
   bool begun_ = false;
+  bool onTrial_ = false;
   uint32_t lastChunkMs_ = 0;
   std::unique_ptr<uint8_t[]> buffer_;
   size_t pending_ = 0;

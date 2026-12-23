@@ -51,6 +51,8 @@ void CivRigClient::reset(uint32_t nowMs) {
   heard_ = false;
   selected_ = other_ = Receiver();
   selectionKnown_ = subSelected_ = false;
+  jump_[0] = jump_[1] = Jump();
+  selectionDue_ = false;
   antenna_ = -1;
   selectionGuard_.reset();
   antennaGuard_.reset();
@@ -115,6 +117,31 @@ void CivRigClient::takeFrequency(Receiver& target, const uint8_t* data, size_t l
   }
 }
 
+// When the operator selects the other receiver, 03 and 25 01 tell the swapped frequencies at once, but the selection
+// is only read once per round: taken as they come, Main showed the Sub frequency for up to a round and fired Main's
+// rules. So a jump of either receiver waits until the selection was read after it. If the operator switched, the
+// receivers are swapped first and the frequency is no jump any more; if not, it is a band change and is taken (read
+// twice, as every jump).
+bool CivRigClient::heldForSelection(size_t receiver, const Receiver& target, const uint8_t* data, size_t length) {
+  uint32_t hz = 0;
+  if (!config_.mainSub || !poll_.supported(Selection) || !target.known || !civ::decodeFrequency(data, length, hz)) {
+    return false;
+  }
+  const auto near = [](uint32_t a, uint32_t b) { return (a > b ? a - b : b - a) <= kFrequencyStepHz; };
+  Jump& jump = jump_[receiver];
+  if (near(hz, target.hz)) {
+    jump.seen = false;
+    return false;
+  }
+  // The selection was read after this very jump: take it.
+  if (!selectionDue_ && jump.seen && near(hz, jump.hz)) return false;
+  jump.seen = true;
+  jump.hz = hz;
+  selectionDue_ = true;
+  poll_.recheck(Selection);
+  return true;
+}
+
 void CivRigClient::handle(const civ::Frame& frame, uint32_t nowMs) {
   // Own frames come back as echo on the one-wire bus.
   if (frame.from != config_.rigAddress) return;
@@ -140,7 +167,7 @@ void CivRigClient::handle(const civ::Frame& frame, uint32_t nowMs) {
       return;
     case civ::kSendFrequency:
     case civ::kReadFrequency:
-      takeFrequency(selected_, b + 1, n - 1, Frequency);
+      if (!heldForSelection(0, selected_, b + 1, n - 1)) takeFrequency(selected_, b + 1, n - 1, Frequency);
       answered = b[0] == civ::kReadFrequency;
       answer = Frequency;
       break;
@@ -154,9 +181,16 @@ void CivRigClient::handle(const civ::Frame& frame, uint32_t nowMs) {
       // Read reply: 07 D2 <00 = main | else sub> (Hamlib icom_get_vfo).
       if (n < 3 || b[1] != civ::kMainSubSelection) return;
       if (selectionGuard_.accept(true, subSelected_, b[2] != 0x00)) {
-        if (selectionKnown_ && subSelected_ != (b[2] != 0x00)) std::swap(selected_, other_);  // the operator switched
+        if (selectionKnown_ && subSelected_ != (b[2] != 0x00)) {
+          std::swap(selected_, other_);  // the operator switched
+          jump_[0] = jump_[1] = Jump();   // what was held were the swapped receivers
+        }
         subSelected_ = b[2] != 0x00;
         selectionKnown_ = true;
+        if (selectionDue_) {
+          selectionDue_ = false;
+          poll_.recheck(Frequency);
+        }
       } else {
         poll_.recheck(Selection);
       }
@@ -166,7 +200,7 @@ void CivRigClient::handle(const civ::Frame& frame, uint32_t nowMs) {
     case civ::kVfoFrequency:
       // Only 01 (the other receiver) is ever asked for: another number is a damaged byte.
       if (n < 2 || b[1] != 0x01) return;
-      takeFrequency(other_, b + 2, n - 2, OtherFrequency);
+      if (!heldForSelection(1, other_, b + 2, n - 2)) takeFrequency(other_, b + 2, n - 2, OtherFrequency);
       answered = true;
       answer = OtherFrequency;
       break;
@@ -209,7 +243,10 @@ void CivRigClient::markUnsupported(Query query) {
     poll_.drop(OtherMode);
     other_ = Receiver();
   }
-  if (query == Selection) selectionKnown_ = subSelected_ = false;
+  if (query == Selection) {
+    selectionKnown_ = subSelected_ = false;
+    selectionDue_ = false;
+  }
   if (query == Antenna) antenna_ = -1;
   if (query == Transmit) transmitting_ = false;
 }

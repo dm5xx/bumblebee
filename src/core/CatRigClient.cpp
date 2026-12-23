@@ -92,9 +92,16 @@ void CatRigClient::reset(uint32_t nowMs) {
   heard_ = false;
   vfo_[0] = vfo_[1] = Vfo();
   rxVfo_ = txVfo_ = 0;
-  split_ = false;
+  split_ = memory_ = false;
   antenna_ = -1;
   antennaGuard_.reset();
+}
+
+// Without frequency and transmit state there is no rig (as CivRigClient::markUnsupported): a rig that refuses them
+// for a moment, as right after power-on, would leave PTT and split unknown until the retry 30 s later.
+void CatRigClient::giveUp(size_t query) {
+  if (query == FreqA || static_cast<int>(query) == transmitQuery()) return;
+  poll_.drop(query);
 }
 
 void CatRigClient::send(std::string_view text) {
@@ -119,7 +126,7 @@ bool CatRigClient::loop(uint32_t nowMs) {
   if (heard_ && nowMs - lastHeardMs_ > kSilenceTimeoutMs) reset(nowMs);
 
   const uint32_t interval = pollInterval();
-  if (poll_.timedOut(nowMs, interval, heard_)) poll_.drop(poll_.pendingQuery());
+  if (poll_.timedOut(nowMs, interval, heard_)) giveUp(poll_.pendingQuery());
   if (transmitting_ && nowMs - lastTransmitMs_ >= kTransmitExpiryMs) {
     const int asked = transmitQuery();
     if (asked >= 0 && poll_.misses(static_cast<size_t>(asked)) >= kMaxMisses) {
@@ -147,7 +154,7 @@ void CatRigClient::handle(std::string_view message, uint32_t nowMs) {
   if (isError(message)) {
     // One refusal proves nothing: "?" also means "not now" and E/O are transmission errors. Only a query refused
     // kMaxMisses times in a row is given up.
-    if (poll_.refused()) poll_.drop(poll_.pendingQuery());
+    if (poll_.refused()) giveUp(poll_.pendingQuery());
     return;
   }
   if (answersPending) poll_.answered();
@@ -157,8 +164,11 @@ void CatRigClient::handle(std::string_view message, uint32_t nowMs) {
 bool CatRigClient::decode(std::string_view m) {
   const CatModel& model = *model_;
   const uint8_t digits = cat::frequencyDigits(model.family);
-  auto setFrequency = [&](uint8_t index, std::string_view text) {
+  // exact: the text is the frequency alone (FA/FB). Another length is another rig family or two messages run
+  // together after a lost ';', never a frequency.
+  auto setFrequency = [&](uint8_t index, std::string_view text, bool exact = false) {
     uint32_t hz = 0;
+    if (exact && text.size() != digits) return false;
     if (!cat::parseDigits(text, digits, hz)) return false;
     Vfo& vfo = vfo_[index];
     if (!vfo.guard.accept(vfo.known, vfo.hz, hz)) {
@@ -176,8 +186,9 @@ bool CatRigClient::decode(std::string_view m) {
     return true;
   };
 
-  if (startsWith(m, "FA")) return setFrequency(0, m.substr(2));
-  if (startsWith(m, "FB")) return setFrequency(1, m.substr(2));
+  // In memory mode IF tells the frequency in use; FA is VFO A and would move the channel to another band.
+  if (startsWith(m, "FA")) return !memory_ && setFrequency(0, m.substr(2), true);
+  if (startsWith(m, "FB")) return setFrequency(1, m.substr(2), true);
 
   switch (model.dialect) {
     case CatDialect::KenwoodIf:
@@ -186,6 +197,7 @@ bool CatRigClient::decode(std::string_view m) {
         transmitting_ = m[28] == '1';
         lastTransmitMs_ = lastHeardMs_;
         rxVfo_ = m[30] == '1' ? 1 : 0;
+        memory_ = m[30] == '2';
         split_ = m[32] == '1';
         txVfo_ = split_ ? static_cast<uint8_t>(1 - rxVfo_) : rxVfo_;
         setMode(rxVfo_, m[29]);

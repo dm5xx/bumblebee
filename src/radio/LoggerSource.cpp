@@ -37,7 +37,7 @@ void LoggerSource::loop() {
 bool LoggerSource::ensureListener(uint32_t nowMs) {
   if (connection_ != nullptr && listeningPort_ == settings_.port) return true;
   closeListener();
-  if (static_cast<int32_t>(nowMs - nextOpenMs_) < 0) return false;
+  if (openRetry_.waiting(nowMs, kRetryMs)) return false;
   const std::string url = "udp://0.0.0.0:" + std::to_string(settings_.port);
   connection_ = mg_listen(&manager_, url.c_str(), &LoggerSource::onEvent, this);
   // Mongoose gives a socket a 512 byte receive buffer and enlarges it only when it is full. It never is, as each
@@ -47,7 +47,7 @@ bool LoggerSource::ensureListener(uint32_t nowMs) {
     connection_ = nullptr;
   }
   if (connection_ == nullptr) {
-    nextOpenMs_ = nowMs + kRetryMs;
+    openRetry_.fail(nowMs);
     BB_LOG("Logger: cannot listen on %s", url.c_str());
     return false;
   }
@@ -74,9 +74,11 @@ void LoggerSource::onEvent(mg_connection* connection, int event, void*) {
     self->onDatagram(reinterpret_cast<const char*>(connection->recv.buf), connection->recv.len, from);
     connection->recv.len = 0;
   } else if (event == MG_EV_ERROR || event == MG_EV_CLOSE) {
+    // Only an error waits before the next attempt: Mongoose also closes a UDP socket on an empty datagram, and
+    // that must not make the logger deaf for kRetryMs each time (loop() opens it again on the next pass).
+    if (event == MG_EV_ERROR) self->openRetry_.fail(millis());
     self->connection_ = nullptr;
     self->listeningPort_ = 0;
-    self->nextOpenMs_ = millis() + kRetryMs;
   }
 }
 

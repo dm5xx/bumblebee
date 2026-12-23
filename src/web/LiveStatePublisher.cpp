@@ -52,7 +52,9 @@ void LiveStatePublisher::loop() {
   // A skipped client catches up with the next message (uptime changes every second).
   for (mg_connection* c = manager_.conns; c != nullptr; c = c->next) {
     if (!c->is_websocket || !c->is_accepted || c->is_closing || c->send.len > kMaxQueuedBytes) continue;
-    mg_ws_send(c, message_.data(), message_.size(), WEBSOCKET_OP_TEXT);
+    // Out of memory after the frame header was queued: mg_ws_send() then returns the header length and the header
+    // stays in the buffer without its text, which would garble everything that follows. End that connection.
+    if (mg_ws_send(c, message_.data(), message_.size(), WEBSOCKET_OP_TEXT) < message_.size()) c->is_closing = 1;
   }
 }
 

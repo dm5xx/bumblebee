@@ -20,6 +20,7 @@
 #include "core/FirmwareUpload.h"
 #include "core/HeapGuard.h"
 #include "core/RestartMemo.h"
+#include "core/RetryGate.h"
 #include "core/CivProtocol.h"
 #include "core/CivRigClient.h"
 #include "core/CivRigEmulator.h"
@@ -1706,7 +1707,7 @@ void test_cat_client_drops_refused_query() {
   CatRigClient client = catClient(port, CatModelId::Ftdx10);
   std::string sent;
   for (uint32_t t = 0; t <= 6000; t += 100) {
-    sent += catStep(client, port, t, lastWas(sent, "FT;") ? "?;" : "FA014250000;");
+    sent += catStep(client, port, t, lastWas(sent, "FT;") ? "?;" : lastWas(sent, "TX;") ? "TX0;" : "FA014250000;");
   }
   TEST_ASSERT_EQUAL(CatRigClient::kMaxMisses, countOf(sent, "FT;"));
 
@@ -1715,8 +1716,8 @@ void test_cat_client_drops_refused_query() {
   CatRigClient busy = catClient(busyPort, CatModelId::Ftdx10);
   std::string asked;
   size_t answers = 0;
-  for (uint32_t t = 0; t <= 6000; t += 100) {
-    std::string reply = "FA014250000;";
+  for (uint32_t t = 0; t <= 20000; t += 100) {  // below the 30 s after which a dropped query is tried again
+    std::string reply = lastWas(asked, "TX;") ? "TX0;" : "FA014250000;";
     if (lastWas(asked, "FT;")) reply = ++answers % 3 == 0 ? "FT0;" : "?;";
     asked += catStep(busy, busyPort, t, reply);
   }
@@ -3125,6 +3126,207 @@ void test_connection_policy_replaceable() {
   TEST_ASSERT_FALSE(P::replaceable(false, 0, 10, P::kIdleTimeoutMs));          // unsent reply
 }
 
+// ---- Review 2026-12-23 ----------------------------------------------------------------------------------------------
+
+// A deadline left at 0 (or long past) compared with int32_t(now - deadline) < 0 blocked from day 24.86 to 49.7 of
+// uptime: the beacon went silent and the logger port was not reopened.
+void test_retry_gate_any_uptime() {
+  RetryGate gate;
+  for (const uint32_t now : {0u, 1000u, 0x7FFFFFFFu, 0x80000001u, 0xFFFFFFFFu}) TEST_ASSERT_FALSE(gate.waiting(now, 5000));
+  gate.fail(0xFFFFFF00u);  // just before millis() rolls over
+  TEST_ASSERT_TRUE(gate.waiting(0xFFFFFF00u, 5000));
+  TEST_ASSERT_TRUE(gate.waiting(0x00000100u, 5000));  // 512 ms later
+  TEST_ASSERT_FALSE(gate.waiting(0xFFFFFF00u + 5000u, 5000));
+  gate.fail(1000);  // a failure long ago does not block either
+  TEST_ASSERT_FALSE(gate.waiting(1000u + 0x80000001u, 5000));
+  gate.fail(2000);
+  gate.clear();
+  TEST_ASSERT_FALSE(gate.waiting(2001, 5000));
+}
+
+// Arduino's Update has no guard of its own: an upload while the running image is still on trial would overwrite the
+// only confirmed image, and one after "done" the slot that boots next.
+void test_firmware_upload_refused_on_trial_and_when_done() {
+  const std::vector<uint8_t> image = fakeImage(20000, "BUMBLEBXX-FIRMWARE:0.4.0:simulation");
+  uint32_t now = 0;
+  FakeFirmwareWriter writer;
+  FirmwareUpload upload(writer);
+  upload.setOnTrial(true);
+  TEST_ASSERT_EQUAL(409, upload.accept(0, image.size(), image.data(), FirmwareUpload::kMaxChunk, now).status);
+  TEST_ASSERT_FALSE(upload.busy());
+  TEST_ASSERT_FALSE(upload.holdsBuffer());
+  upload.setOnTrial(false);
+  sendImage(upload, image, FirmwareUpload::kMaxChunk, now);
+  TEST_ASSERT_TRUE(upload.state() == FirmwareUpload::State::Done);
+  writer.begun = 0;
+  TEST_ASSERT_EQUAL(409, upload.accept(0, image.size(), image.data(), FirmwareUpload::kMaxChunk, now).status);
+  upload.loop(now + 10);
+  TEST_ASSERT_TRUE(upload.state() == FirmwareUpload::State::Done);
+  TEST_ASSERT_EQUAL(0, writer.begun);
+  // A failed upload can be started again.
+  FakeFirmwareWriter bad;
+  bad.failWrite = true;
+  FirmwareUpload retry(bad);
+  TEST_ASSERT_TRUE(retry.accept(0, image.size(), image.data(), FirmwareUpload::kMaxChunk, now).ok());
+  retry.loop(now);
+  TEST_ASSERT_TRUE(retry.state() == FirmwareUpload::State::Failed);
+  bad.failWrite = false;
+  TEST_ASSERT_TRUE(retry.accept(0, image.size(), image.data(), FirmwareUpload::kMaxChunk, now).ok());
+}
+
+// After a low-memory restart the rule the source switched on last counts, not the channel that reports last.
+void test_rule_engine_resume_order_of_channels() {
+  const auto make = [](uint32_t from, uint32_t to, const char* url) {
+    Rule r;
+    r.minHz = from;
+    r.maxHz = to;
+    r.url = url;
+    r.channelMask = channelBit(0) | channelBit(1);
+    return r;
+  };
+  const RuleList rules = {make(14000000, 14350000, "http://h/20"), make(7000000, 7200000, "http://h/40")};
+  for (const bool restingLast : {false, true}) {
+    RecordingTrigger trigger;
+    RuleEngine engine(trigger, 500);
+    engine.setRules(rules, 0);
+    // Before the restart: slice A rests in 20 m, slice B switched 40 m on last.
+    trigger.assumeOn(SwitchJob{1, -1, "http://h/40", "", SourceId::Flex});
+    engine.resumeActive(0, 0, 120000);
+    engine.resumeActive(1, 1, 120000);
+    if (restingLast) {
+      engine.onFrequency(1, 7074000, 1000);
+      engine.onFrequency(0, 14074000, 1100);
+    } else {
+      engine.onFrequency(0, 14074000, 1000);
+      engine.onFrequency(1, 7074000, 1100);
+    }
+    engine.tick(2000);
+    TEST_ASSERT_EQUAL(0, trigger.fired.size());
+    // Slice B follows to 20 m: the device is on 40 m, so 20 m has to be switched on.
+    engine.onFrequency(1, 14074000, 3000);
+    engine.tick(3600);
+    TEST_ASSERT_EQUAL_MESSAGE(1, trigger.fired.size(), restingLast ? "resting channel last" : "resting channel first");
+    TEST_ASSERT_EQUAL_STRING("http://h/20", trigger.fired[0].c_str());
+  }
+}
+
+// Frequency and transmit state are what the rules and hotswitch protect live on: a rig that refuses them for a
+// moment (right after power-on) must not make the client blind for 30 s.
+void test_cat_client_keeps_frequency_and_transmit_queries() {
+  const auto lastWas = [](const std::string& sent, const char* query) {
+    return sent.size() >= 3 && sent.substr(sent.size() - 3) == query;
+  };
+  char info[64];
+  TEST_ASSERT_TRUE(cat::formatInfo(info, sizeof(info), *findCatModel("ts590sg"), 14074000, '2', false) > 0);
+  for (const char* refused : {"IF;", "FA;"}) {
+    FakeCatPort port;
+    CatRigClient client = catClient(port, CatModelId::Ts590sg);
+    std::string sent;
+    for (uint32_t t = 0; t <= 6000; t += 100) {
+      const char* reply = lastWas(sent, refused) ? "?;" : lastWas(sent, "IF;") ? info :
+                          lastWas(sent, "FA;") ? "FA00014074000;" : "FB00007074000;";
+      sent += catStep(client, port, t, reply);
+    }
+    TEST_ASSERT_TRUE_MESSAGE(countOf(sent, refused) > 2 * CatRigClient::kMaxMisses, refused);
+  }
+}
+
+void test_cat_frequency_length_and_range() {
+  // Yaesu has nine digits: 1296.2 MHz cannot be told, and no IF with shifted fields may leave.
+  char out[64];
+  TEST_ASSERT_EQUAL_size_t(0, cat::formatInfo(out, sizeof(out), *findCatModel("ftdx10"), 1296200000u, '2', false));
+  TEST_ASSERT_TRUE(cat::formatInfo(out, sizeof(out), *findCatModel("ftdx10"), 432200000u, '2', false) > 0);
+  TEST_ASSERT_TRUE(cat::formatInfo(out, sizeof(out), *findCatModel("ts590sg"), 1296200000u, '2', false) > 0);
+  // An FA answer of the wrong length (other rig family, or two messages run together) is no frequency.
+  FakeCatPort port;
+  CatRigClient client = catClient(port, CatModelId::Ftdx10);
+  catStep(client, port, 0, "FA014250000;");
+  TEST_ASSERT_EQUAL_UINT32(14250000, client.state().slices[0].frequencyHz);
+  catStep(client, port, 100, "FA00014074000;");
+  catStep(client, port, 200, "FA00014074000;");
+  TEST_ASSERT_EQUAL_UINT32(14250000, client.state().slices[0].frequencyHz);
+  catStep(client, port, 300, "FA0142510;");
+  catStep(client, port, 400, "FA0142510;");
+  TEST_ASSERT_EQUAL_UINT32(14250000, client.state().slices[0].frequencyHz);
+}
+
+// Kenwood IF [30] = 2 is memory mode: the IF frequency is the memory channel's, FA is VFO A and must not replace it
+// (while transmitting the IF frequency is not read, so FA alone would move the channel to another band).
+void test_cat_client_kenwood_memory_mode() {
+  char info[64];
+  const CatModel& model = *findCatModel("ts590sg");
+  const auto infoOf = [&](uint32_t hz, bool tx, char vfo) {
+    TEST_ASSERT_TRUE(cat::formatInfo(info, sizeof(info), model, hz, '2', tx) > 0);
+    info[30] = vfo;
+    return std::string(info);
+  };
+  FakeCatPort port;
+  CatRigClient client = catClient(port, CatModelId::Ts590sg);
+  uint32_t t = 0;
+  catStep(client, port, t += 100, infoOf(7100000, false, '2'));
+  TEST_ASSERT_EQUAL_UINT32(7100000, client.state().slices[0].frequencyHz);
+  for (int i = 0; i < 6; ++i) {
+    catStep(client, port, t += 100, infoOf(7100000, true, '2'));
+    catStep(client, port, t += 100, "FA00014074000;");
+    catStep(client, port, t += 100, "FA00014074000;");
+    TEST_ASSERT_EQUAL_UINT32(7100000, client.state().slices[0].frequencyHz);
+  }
+  TEST_ASSERT_TRUE(client.state().transmitting);
+  // Back on VFO A: FA counts again.
+  catStep(client, port, t += 100, infoOf(14074000, false, '0'));
+  catStep(client, port, t += 100, infoOf(14074000, false, '0'));
+  catStep(client, port, t += 100, "FA00014075000;");
+  TEST_ASSERT_EQUAL_UINT32(14075000, client.state().slices[0].frequencyHz);
+}
+
+// A station name with a control character was learned and saved, and the next boot threw the whole logger section
+// away (settings validation); with a NUL the name was cut and both slots filled up.
+void test_logger_packet_control_characters() {
+  TEST_ASSERT_EQUAL_STRING("A B", parsed(radioInfo("A\tB", 1, 1, 1402500, "True")).station.c_str());
+  TEST_ASSERT_EQUAL_STRING("A B", parsed(radioInfo(std::string("A\0B", 3), 1, 1, 1402500, "True")).station.c_str());
+  TEST_ASSERT_EQUAL_STRING("R N", parsed(radioInfo("R\x7F" "N", 1, 1, 1402500, "True")).station.c_str());
+  LoggerStations stations;
+  const std::string name("A\0B", 3);
+  TEST_ASSERT_TRUE(stations.onPacket(parsed(radioInfo(name, 1, 1, 1402500, "True")), 0xC0A80105, 1000) ==
+                   LoggerStations::Result::Learned);
+  TEST_ASSERT_TRUE(stations.onPacket(parsed(radioInfo(name, 1, 1, 1402600, "True")), 0xC0A80105, 1100) ==
+                   LoggerStations::Result::Updated);
+  TEST_ASSERT_TRUE(stations.slot(1).id.empty());
+}
+
+// The operator selects the other receiver: 03 then tells the sub receiver's frequency. Main and Sub must keep their
+// frequencies at every moment of the poll round (Main showed the Sub frequency for up to 3 s and fired its rules).
+void test_sim_civ_selection_switch_keeps_main_and_sub() {
+  for (const uint16_t pollMs : {50, 200, 500}) {
+    CivBench bench(CivModelId::Ic7610, 19200, pollMs, SimFault::None);
+    bench.run(10000);
+    TEST_ASSERT_EQUAL_UINT32(14074000, bench.client.state().slices[0].frequencyHz);
+    TEST_ASSERT_EQUAL_UINT32(7074000, bench.client.state().slices[1].frequencyHz);
+    uint32_t wrong = 0;
+    for (uint32_t phase = 0; phase < 8; ++phase) {
+      bench.run(3000 + phase * (pollMs / 4 + 5));  // another moment of the poll round each time
+      bench.rig.subSelected = !bench.rig.subSelected;
+      bench.run(6000, [&] {
+        const RadioState& s = bench.client.state();
+        if (s.slices[0].open && s.slices[0].frequencyHz != 14074000) wrong += 5;
+        if (s.slices[1].open && s.slices[1].frequencyHz != 7074000) wrong += 5;
+      });
+    }
+    char what[60];
+    snprintf(what, sizeof(what), "poll %u ms: wrong for %u ms", static_cast<unsigned>(pollMs), static_cast<unsigned>(wrong));
+    TEST_ASSERT_EQUAL_MESSAGE(0, wrong, what);
+    // A real band change of the selected receiver still arrives: within a poll round (12 slots, the rig announces
+    // nothing here) plus the readings of the selection and the two of the frequency.
+    bench.rig.subSelected = false;
+    bench.run(6000);
+    bench.rig.main.hz = 21074000;
+    uint32_t took = 0;
+    for (; took < 60000 && bench.client.state().slices[0].frequencyHz != 21074000; took += 5) bench.run(5);
+    snprintf(what, sizeof(what), "poll %u ms: band change took %u ms", static_cast<unsigned>(pollMs), static_cast<unsigned>(took));
+    TEST_ASSERT_TRUE_MESSAGE(took <= 18u * pollMs + 1000u, what);
+  }
+}
+
 int main(int, char**) {
   UNITY_BEGIN();
   RUN_TEST(test_band_plan);
@@ -3235,5 +3437,13 @@ int main(int, char**) {
   RUN_TEST(test_slow_poll_takes_announced_band_change_soon);
   RUN_TEST(test_unconfirmed_transmit_expires);
   RUN_TEST(test_connection_policy_replaceable);
+  RUN_TEST(test_retry_gate_any_uptime);
+  RUN_TEST(test_firmware_upload_refused_on_trial_and_when_done);
+  RUN_TEST(test_rule_engine_resume_order_of_channels);
+  RUN_TEST(test_cat_client_keeps_frequency_and_transmit_queries);
+  RUN_TEST(test_cat_frequency_length_and_range);
+  RUN_TEST(test_cat_client_kenwood_memory_mode);
+  RUN_TEST(test_logger_packet_control_characters);
+  RUN_TEST(test_sim_civ_selection_switch_keeps_main_and_sub);
   return UNITY_END();
 }

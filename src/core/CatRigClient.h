@@ -63,6 +63,8 @@ class CatRigClient {
   bool decode(std::string_view message);
   void send(std::string_view text);
   bool wanted(Query query) const;
+  // Stops polling a query the rig refuses or never answers; frequency and transmit state are never given up.
+  void giveUp(size_t query);
   const char* queryText(Query query) const;
   uint32_t pollInterval() const;
   // The query that carries the transmit state: IF on Kenwood/Elecraft, TX on Yaesu; kNoPriority on the TS-990S.
@@ -92,6 +94,7 @@ class CatRigClient {
   uint8_t rxVfo_ = 0;  // Kenwood IF / TS-990 CB: the VFO or band the operator works on
   uint8_t txVfo_ = 0;  // VFO or band that transmits
   bool split_ = false;
+  bool memory_ = false;  // Kenwood IF [30] = 2: the IF frequency is a memory channel's, FA (VFO A) does not count
   Confirmed<int> antennaGuard_;
   int8_t antenna_ = -1;  // 0 = ANT1, -1 = unknown
   RadioLink link_ = RadioLink::Disconnected;

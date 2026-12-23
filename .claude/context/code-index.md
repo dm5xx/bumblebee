@@ -58,15 +58,15 @@ Types and public methods per header, line counts, constants and UI functions. Op
 
 ### src/config/
 
-- JsonFile.cpp (93)
+- JsonFile.cpp (101)
 - **JsonFile.h (16)**
   functions: `readJsonFile, writeJsonFile`
 - LittleFsSettingsRepository.cpp (155)
 - **LittleFsSettingsRepository.h (18)**
   - **LittleFsSettingsRepository**  
     `LittleFsSettingsRepository, load, save`
-- PersistenceService.cpp (55)
-- **PersistenceService.h (63)**
+- PersistenceService.cpp (59)
+- **PersistenceService.h (64)**
   - **ISaveScheduler**  
     `~ISaveScheduler, requestSettingsSave, requestRulesSave, requestFactoryReset`
   - **ISaveStatus** - The request that changed settings or rules was answered before the flash write, so a failed write is reported in the live state instead.  
@@ -97,7 +97,7 @@ Types and public methods per header, line counts, constants and UI functions. Op
     `sourceOn`
   - **ISettingsRepository**  
     `~ISettingsRepository, load, save`
-- SettingsRequests.cpp (124)
+- SettingsRequests.cpp (126)
 - **SettingsRequests.h (27)**
   functions: `applyNetworkRequest, applyAuthRequest, readFlexRequest, readTciRequest, readCivRequest, readCatRequest, readLoggerRequest`
 - SettingsValidator.cpp (287)
@@ -133,13 +133,13 @@ Types and public methods per header, line counts, constants and UI functions. Op
   - **CatAntennaQuery** - Antenna read command and answer layout (Hamlib kenwood_get_ant, newcat; command references).
   - **CatModel**
   functions: `catModelCount, catModelAt, catModel, findCatModel, catFamilyKey`
-- CatProtocol.cpp (216)
+- CatProtocol.cpp (217)
 - **CatProtocol.h (51)**
   - **MessageParser** - Collects one ASCII CAT message up to its ';' (CR/LF and other control characters are ignored).  
     `push, text`
   functions: `modeName, modeCode, frequencyDigits, parseDigits, formatFrequency, formatInfo, formatAntenna, parseAntenna`
-- CatRigClient.cpp (268)
-- **CatRigClient.h (102)**
+- CatRigClient.cpp (280)
+- **CatRigClient.h (105)**
   - **CatLinkConfig**
   - **CatRigClient** - Controller side of serial CAT (Kenwood, Elecraft, Yaesu ASCII): polls one rig round robin and takes the messages it sends by itself (auto information); reports a RadioState with slice 0 = VFO A / M...  
     `configure, config, setPort, port, loop, state, messagesReceived`
@@ -167,8 +167,8 @@ Types and public methods per header, line counts, constants and UI functions. Op
   - **FrameParser** - Splits a byte stream into frames. Bytes outside a frame, jammer codes and frames longer than kMaxBody are dropped.  
     `push, frame, receiving`
   functions: `buildFrame, encodeFrequency, decodeFrequency, modeName, modeCode`
-- CivRigClient.cpp (251)
-- **CivRigClient.h (99)**
+- CivRigClient.cpp (288)
+- **CivRigClient.h (109)**
   - **CivLinkConfig**
   - **CivRigClient** - Controller side of CI-V: polls one Icom rig and takes its transceive messages; reports a RadioState (slice 0 = main, slice 1 = sub). Always: operating frequency/mode (03/04) and transmit state (1C ...  
     `configure, config, setPort, port, loop, state, framesReceived`
@@ -186,14 +186,14 @@ Types and public methods per header, line counts, constants and UI functions. Op
 - **FireHistory.h (34)**
   - **FireHistory** - The most recent URL calls made by rules, plus the latest result per URL. RAM only.  
     `record, recent, lastFor, sequence`
-- FirmwareUpload.cpp (128)
-- **FirmwareUpload.h (95)**
+- FirmwareUpload.cpp (134)
+- **FirmwareUpload.h (99)**
   - **FirmwareMarkerScanner** - Finds kFirmwareMarker in a byte stream that arrives in pieces and reads the text after it ("0.3.0:normal").  
     `reset, feed, found, info`
   - **IFirmwareWriter** - Writes a new firmware into the update partition (implemented with Arduino's Update on the device).  
     `~IFirmwareWriter, maxSize, begin, write, finish, abort, error`
   - **FirmwareUpload** - Firmware upload from the web UI in chunks (POST /api/update?offset=&size=, raw body): the request handler only checks and buffers a chunk, loop() writes it to flash (no flash writes in request hand...  
-    `FirmwareUpload, accept, loop, state, busy, received, maxSize, size, error, uploadedInfo, holdsBuffer`
+    `FirmwareUpload, accept, loop, setOnTrial, state, busy, received, maxSize, size, error, uploadedInfo, holdsBuffer`
 - **FixedString.h (52)**
   - **FixedString**  
     `FixedString, clear, c_str, size, empty, view`
@@ -252,7 +252,7 @@ Types and public methods per header, line counts, constants and UI functions. Op
     `ok`
   - **IFireLog**  
     `~IFireLog, lastResult, busy, switchFault, history`
-- LoggerPacket.cpp (150)
+- LoggerPacket.cpp (154)
 - **LoggerPacket.h (39)**
   - **LoggerRadioInfo** - The fields of one N1MM-format <RadioInfo> datagram that drive rules (N1MM Logger+, DXLog.net, OpsLog; ~/knowledge/proto/logger-udp-n1mm-dxlog.md).
   functions: `parseLoggerRadioInfo`
@@ -272,10 +272,13 @@ Types and public methods per header, line counts, constants and UI functions. Op
 - **RestartMemo.h (33)**
   - **RestartMemo** - What a planned low-memory restart hands to the next boot (kept in RTC memory, see app/LowMemoryRestart): the active rule per channel, so the same rule does not fire again after the restart (user de...
   functions: `rulesFingerprint, sealRestartMemo, restartMemoValid`
+- **RetryGate.h (30)**
+  - **RetryGate** - Wait after a failure before the next attempt. Safe at every uptime: a gate that never failed is open, and a failure long ago does not block (a deadline in a uint32_t, left at 0 and compared with in...  
+    `clear`
 - **Rule.h (71)**
   - **Rule** - A frequency range [minHz, maxHz] (inclusive) mapped to a URL, for the channels in channelMask (core/Channels.h; bit 0 = Flex slice A; stored as "sliceMask") tuned to rxAntenna / txAntenna (empty = ...  
     `contains, appliesTo, hasTagCondition`
-- RuleEngine.cpp (198)
+- RuleEngine.cpp (202)
 - **RuleEngine.h (97)**
   - **RuleEngine** - Per channel (core/Channels.h): fires a rule's URL when the channel's frequency and antennas settle in a rule other than its active one. Matching no rule keeps the active rule, so returning to it do...  
     `RuleEngine, setRules, setPlaceholders, placeholders, expandUrl, onChannelLost, onSourceLost, tick, setHotSwitchProtect, setTransmitting, hotSwitchProtect, holding, resumeActive, settling`
@@ -318,17 +321,17 @@ Types and public methods per header, line counts, constants and UI functions. Op
 - **EthernetManager.h (37)**
   - **EthernetManager** - Wired Ethernet of the WT32-ETH01 (LAN8720 PHY) with DHCP or a static address. WiFi and Bluetooth stay off.  
     `EthernetManager, begin, loop, state, ipAddress, macAddress, linkDescription, dnsServer`
-- HttpUrlTrigger.cpp (209)
+- HttpUrlTrigger.cpp (212)
 - **HttpUrlTrigger.h (71)**
   - **HttpUrlTrigger** - Non-blocking HTTP GET over Mongoose (DNS included), with an overall timeout. Only the status code is evaluated; the connection is closed once the headers arrived. One request at a time, the others ...  
     `HttpUrlTrigger, fire, switchTo, switchedOnRule, assumeOn, renumberRules, loop, lastResult, busy, switchFault, history`
 - **Mongoose.h (6)**
-- NetworkServices.cpp (56)
-- **NetworkServices.h (39)**
+- NetworkServices.cpp (74)
+- **NetworkServices.h (47)**
   - **NetworkServices** - Owns the Mongoose event manager that runs every connection (web server, Flex, URL calls) in loop(), plus the mDNS responder for <hostname>.local.  
     `NetworkServices, begin, loop, manager`
-- UdpBeacon.cpp (143)
-- **UdpBeacon.h (62)**
+- UdpBeacon.cpp (144)
+- **UdpBeacon.h (64)**
   - **UdpBeacon** - UDP status beacon: sends the status of the open slices as JSON to settings.address:port (default the limited broadcast 255.255.255.255:14555) when it changed and then stayed unchanged for cooldownS...  
     `settings_, loop, beaconEnabled, beaconSent`
 
@@ -351,8 +354,8 @@ Types and public methods per header, line counts, constants and UI functions. Op
 - **FlexRadioSource.h (125)**
   - **FlexRadioSource** - Connects to a FlexRadio via the SmartSDR TCP API and reports slices A-D. Uses a Mongoose TCP connection and reconnects with backoff when the link drops.  
     `FlexRadioSource, setEndpoint, name, tag, begin, loop, state, setListener, describe, receivedBytes, receivedLines`
-- LoggerSource.cpp (119)
-- **LoggerSource.h (63)**
+- LoggerSource.cpp (121)
+- **LoggerSource.h (64)**
   - **LoggerSource** - Contest logger as source (user decisions 2026-12-22): listens on UDP settings.port (default 12060) for N1MM-format <RadioInfo> datagrams (N1MM Logger+, DXLog.net, OpsLog), sent to Bumblebxx's addre...  
     `settings_, ~LoggerSource, name, tag, channelCount, begin, loop, state, setListener, describe, stations`
 - TciRadioSource.cpp (223)
@@ -424,11 +427,11 @@ Types and public methods per header, line counts, constants and UI functions. Op
   - **ConnectionApiDependencies**
   - **ConnectionApi** - GET/POST /api/connection: which sources are on and their settings (FlexRadio, Icom CI-V, serial CAT, contest logger, TCI) on the Connect page. GET ...?models=0 leaves out the rig model tables, whic...  
     `ConnectionApi, begin`
-- FirmwareUpdateApi.cpp (88)
+- FirmwareUpdateApi.cpp (89)
 - **FirmwareUpdateApi.h (36)**
   - **FirmwareUpdateApi** - Firmware update from the web UI (Settings > Firmware update): GET  /api/update -> {running, partition, pendingVerify, rolledBack, maxSize, maxChunk, state, received, size, uploaded, error} POST /ap...  
     `server_, begin, loop`
-- HttpServer.cpp (266)
+- HttpServer.cpp (283)
 - **HttpServer.h (95)**
   - **HttpRequest** - One HTTP request inside a Mongoose MG_EV_HTTP_MSG event, with response helpers.  
     `HttpRequest, connection, message, body, headerEquals, query, send, sendText, sendJson, sendOk, sendError`
@@ -438,7 +441,7 @@ Types and public methods per header, line counts, constants and UI functions. Op
 - **JsonRoutes.h (27)**
   - **JsonRoutes** - Registers /api routes on the HTTP server; POST handlers get the parsed JSON body. Shared by the REST API classes.  
     `JsonRoutes, get, post, server`
-- LiveStatePublisher.cpp (59)
+- LiveStatePublisher.cpp (61)
 - **LiveStatePublisher.h (41)**
   - **LiveStatePublisher** - Pushes the live state to WebSocket clients on /ws whenever it changes. Skips a client whose send buffer is still full from the previous message. While the heap is low (IHealthStatus::shedding) it p...  
     `LiveStatePublisher, begin, loop, clientCount`
@@ -455,7 +458,7 @@ Types and public methods per header, line counts, constants and UI functions. Op
 
 ### test/test_core/
 
-- test_main.cpp (3239)
+- test_main.cpp (3449)
 
 ### tools/
 
@@ -505,6 +508,7 @@ Types and public methods per header, line counts, constants and UI functions. Op
 - kDefaultRig = 0x94  (src/core/CivProtocol.h)
 - kDeviceQueue = 6  (src/sim/SimLine.h)
 - kDialStepMs = 30  (src/sim/VirtualIcomRig.h)
+- kDnsCheckMs = 5000  (src/net/NetworkServices.h)
 - kEnd = 0xFD  (src/core/CivProtocol.h)
 - kEsp32ImageMagic = 0xE9  (src/core/FirmwareUpload.h)
 - kFrequencyBytes = 5  (src/core/CivProtocol.h)
@@ -544,7 +548,7 @@ Types and public methods per header, line counts, constants and UI functions. Op
 - kMaxMisses = PollCycle<1>::kMaxMisses  (src/core/CatRigClient.h)
 - kMaxMisses = PollCycle<1>::kMaxMisses  (src/core/CivRigClient.h)
 - kMaxMode = 15  (src/core/BridgeCommand.h)
-- kMaxPacket = 768  (src/net/UdpBeacon.h)
+- kMaxPacket = 1024  (src/net/UdpBeacon.h)
 - kMaxPlaceholderName = 10  (src/core/Placeholder.h)
 - kMaxPlaceholderValue = 100  (src/core/Placeholder.h)
 - kMaxPlaceholders = 20  (src/core/Placeholder.h)
@@ -559,6 +563,7 @@ Types and public methods per header, line counts, constants and UI functions. Op
 - kMaxRules = 32  (src/core/Rule.h)
 - kMaxUrlLength = 200  (src/core/Rule.h)
 - kMaxUrls = 48  (src/core/FireHistory.h)
+- kMdnsRetryMs = 30000  (src/net/NetworkServices.h)
 - kMinRetryDelayMs = 2000  (src/radio/FlexRadioSource.h)
 - kMinRetryDelayMs = 2000  (src/radio/TciRadioSource.h)
 - kMinShare = 4  (src/core/UrlQueue.h)

@@ -327,7 +327,9 @@ function makeDevice(options = {}) {
         const sub = 1 << fw.channels.civ[1].bit, onSub = dev.rules.filter(r => r.sliceMask & sub).length;
         if (onSub) return fail(onSub + (onSub === 1 ? ' rule uses' : ' rules use') + ' Sub, which the ' + model.name + ' does not have. Remove Sub from the rules first.');
       }
-      dev.connection.host = body.host; dev.connection.port = body.port;
+      // SettingsRequests readFlexRequest: fields missing from the body keep their value.
+      if (body.host !== undefined) dev.connection.host = String(body.host).trim();
+      if (body.port !== undefined) dev.connection.port = body.port;
       if (body.civ) dev.connection.civ = { ...dev.connection.civ, ...body.civ, model: key };
       dev.connection.serial = serial;
       dev.connection.logger = { port: logPort, stations: logStations };
@@ -482,6 +484,9 @@ function makeDevice(options = {}) {
       if (Number.isNaN(offset) || Number.isNaN(size)) return fail('Expected ?offset=<n>&size=<total>');
       if (data.length === 0 || data.length > fw.update.maxChunk) return fail('A chunk must have 1-' + fw.update.maxChunk + ' bytes');
       if (offset === 0) {
+        // No new upload over the slot that boots next, or over the only confirmed image during the trial.
+        if (u.state === 'done') return { __error: 'The update is complete: the device restarts', __status: 409 };
+        if (u.pendingVerify) return { __error: 'The running firmware is still on trial (first minute after an update): try again in a minute', __status: 409 };
         Object.assign(u, { state: 'idle', received: 0, error: '', uploaded: '' });
         dev.updateChunks = [];
         if (!u.maxSize) return { __error: 'This device has no update partition: flash it once over USB with the update layout', __status: 409 };

@@ -49,6 +49,12 @@ FirmwareUpload::Answer FirmwareUpload::accept(size_t offset, size_t size, const 
                                               uint32_t nowMs) {
   if (length == 0 || length > kMaxChunk) return {400, "A chunk must have 1-" + std::to_string(kMaxChunk) + " bytes"};
   if (offset == 0) {
+    // Arduino's Update has no guard of its own (it does not use esp_ota_begin): a new upload now would overwrite
+    // the slot that boots next, or the only confirmed image while the running one is still on trial.
+    if (state_ == State::Done) return {409, "The update is complete: the device restarts"};
+    if (onTrial_) {
+      return {409, "The running firmware is still on trial (first minute after an update): try again in a minute"};
+    }
     if (state_ == State::Receiving && begun_) writer_.abort();
     state_ = State::Idle;
     begun_ = false;

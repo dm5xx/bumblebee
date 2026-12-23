@@ -126,6 +126,14 @@ test.describe('responses: mock vs firmware JSON', () => {
     expect(dev.respond('/api/update', 'POST', { size: '100', data: image }).json.error).toMatch(/offset/);
     dev.update.maxSize = 0;
     expect(post(0, 100, image).status).toBe(409);
+    // No new upload while the running firmware is on trial, nor after one is complete.
+    const trial = makeDevice();
+    trial.update.pendingVerify = true;
+    expect(trial.respond('/api/update', 'POST', { offset: '0', size: '100', data: image })).toMatchObject({ status: 409, json: { error: expect.stringMatching(/on trial/) } });
+    trial.update.pendingVerify = false;
+    expect(trial.respond('/api/update', 'POST', { offset: '0', size: '100', data: image }).status).toBe(200);
+    expect(trial.update.state).toBe('done');
+    expect(trial.respond('/api/update', 'POST', { offset: '0', size: '100', data: image })).toMatchObject({ status: 409, json: { error: 'The update is complete: the device restarts' } });
   });
 
   test('CI-V source: state and rules carry the same fields as with Flex', () => {
@@ -200,6 +208,10 @@ test.describe('responses: mock vs firmware JSON', () => {
     expect(post({ sources: { tci: true }, tci: { host: '192.168.1.60', port: 50001 } }).json).toEqual({ ok: true, reboot: true });
     expect(Object.keys(dev.radios)).toEqual(['flex', 'tci']);
     expect(post({ sources: { tci: true } }).json.reboot).toBe(false);
+    // Without host and port the Flex address stays (readFlexRequest takes the current values as default).
+    dev.respond('/api/connection', 'POST', { host: '192.168.0.118', port: 4992 });
+    expect(dev.respond('/api/connection', 'POST', { sources: { tci: true } }).json.ok).toBe(true);
+    expect(get(dev, '/api/connection')).toMatchObject({ host: '192.168.0.118', port: 4992 });
     expect(post({ sources: { tci: 'yes' } }).json.error).toBe('Expected "sources":{"flex":true or false, ...}');
     expect(post({ tci: { port: 0 } }).json.error).toBe('TCI: Port must be 1-65535');
     expect(dev.rules).toHaveLength(2);

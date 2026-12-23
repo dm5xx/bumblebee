@@ -59,12 +59,13 @@ void UdpBeacon::check(SourceId id, const IRadioSource& source, uint32_t now) {
   const RadioState& state = source.state();
   const uint32_t fingerprint = beaconFingerprint(state, channelsOf(id).count, fields(), tag);
   if (!scheduler.due(true, fingerprint, now, config.cooldownS * 1000UL, config.heartbeatS * 1000UL)) return;
-  if (static_cast<int32_t>(now - nextSendMs_) < 0) return;
+  RetryGate& retry = sendRetry_[static_cast<size_t>(id)];
+  if (retry.waiting(now, kSendRetryMs)) return;
   if (!network_.isConnected() || !ensureConnection(now)) return;  // retried on the next pass
   if (send(id, state, tag)) {
     scheduler.sent(fingerprint, now);
   } else {
-    nextSendMs_ = now + kSendRetryMs;
+    retry.fail(now);
   }
 }
 
@@ -73,10 +74,10 @@ bool UdpBeacon::ensureConnection(uint32_t nowMs) {
       std::string("udp://") + settings_.beacon.address.c_str() + ":" + std::to_string(settings_.beacon.port);
   if (connection_ != nullptr && target == target_) return true;
   closeConnection();
-  if (static_cast<int32_t>(nowMs - nextOpenMs_) < 0) return false;
+  if (openRetry_.waiting(nowMs, kRetryMs)) return false;
   connection_ = mg_connect(&manager_, target.c_str(), &UdpBeacon::onEvent, this);
   if (connection_ == nullptr) {
-    nextOpenMs_ = nowMs + kRetryMs;
+    openRetry_.fail(nowMs);
     BB_LOG("Beacon: cannot open %s", target.c_str());
     return false;
   }
@@ -98,9 +99,9 @@ void UdpBeacon::onEvent(mg_connection* connection, int event, void*) {
   if (event == MG_EV_READ) {
     connection->recv.len = 0;  // answers to the beacon are of no interest and must not pile up
   } else if (event == MG_EV_ERROR || event == MG_EV_CLOSE) {
+    if (event == MG_EV_ERROR) self->openRetry_.fail(millis());  // a plain close (empty datagram) reopens at once
     self->connection_ = nullptr;
     self->target_.clear();
-    self->nextOpenMs_ = millis() + kRetryMs;
   }
 }
 

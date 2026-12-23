@@ -90,7 +90,7 @@ void SerialConfigService::setNetwork(const JsonDocument& request) {
 void SerialConfigService::setFlex(const JsonDocument& request) {
   FlexSettings flex;
   String error;
-  if (!readFlexRequest(request.as<JsonVariantConst>(), flex, error)) {
+  if (!readFlexRequest(request.as<JsonVariantConst>(), settings_.flex, flex, error)) {
     sendError(error.c_str());
     return;
   }

@@ -6,6 +6,7 @@
 #include "app/SourceSet.h"
 #include "config/Settings.h"
 #include "core/ISystem.h"
+#include "core/RetryGate.h"
 #include "core/UdpBeacon.h"
 #include "mongoose.h"
 
@@ -33,7 +34,8 @@ class UdpBeacon : public IBeaconStatus {
   static constexpr uint32_t kRetryMs = 5000;
   static constexpr uint32_t kSendRetryMs = 1000;
   static constexpr uint32_t kCheckIntervalMs = 100;
-  static constexpr size_t kMaxPacket = 768;
+  // Six logger channels with every field, a 63 character hostname and long mode names come to about 810 bytes.
+  static constexpr size_t kMaxPacket = 1024;
 
   BeaconFields fields() const;
   std::string sourceTag(SourceId id) const;
@@ -52,8 +54,8 @@ class UdpBeacon : public IBeaconStatus {
   BeaconScheduler schedulers_[kSourceCount];
   mg_connection* connection_ = nullptr;
   std::string target_;
-  uint32_t nextOpenMs_ = 0;
-  uint32_t nextSendMs_ = 0;  // after a failed send
+  RetryGate openRetry_;
+  RetryGate sendRetry_[kSourceCount];  // after a failed send, per source: one that fails must not hold up the others
   uint32_t lastCheckMs_ = 0;
   bool checked_ = false;
   uint32_t sent_ = 0;

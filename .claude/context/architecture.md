@@ -241,6 +241,31 @@ USB side: `SerialConfigService` (line-based JSON at 115200 baud) for `tools/seri
   the UI) makes the bootloader go back to the previous slot; `rolledBack` stays true until the next good update.
   While shedding (stage 1) chunks get 503 like every POST > 1 KB; the page retries up to 40 x 500 ms.
 
+## Review 2026-12-23 (rules that came out of it)
+- Waits after a failure use `core/RetryGate` (failed flag + time of the failure), never a deadline in a `uint32_t`
+  that starts at 0: `int32_t(now - deadline) < 0` reads as "in the future" from day 24.86 to 49.7 of uptime (beacon
+  silent, logger port not reopened). Logger and beacon wait only after `MG_EV_ERROR`; a plain close (Mongoose closes a
+  UDP socket on an empty datagram) reopens on the next pass.
+- mDNS: Mongoose does not clear `mgr->mdns` when the listener closes; `NetworkServices` clears it in its own handler
+  and reopens the listener in `loop()` (30 s wait after a failed start). The DNS server is compared every 5 s; a
+  changed one also ends the open resolver connection (`dns4.c`), which would keep asking the old server.
+- Main/Sub CI-V rigs: a frequency jump of either receiver (03 or 25 01) is held until the selection (07 D2) was read
+  after it (`CivRigClient::heldForSelection`); the operator switching receivers swaps them first, so Main never shows
+  the Sub frequency. Costs one selection reading on a real band change of such a rig.
+- Serial CAT: FA/FB must have exactly the family's digits; Kenwood IF [30] = 2 (memory) makes FA not count; the
+  frequency query and the transmit query (IF or TX) are never dropped. Yaesu IF is not built above 999.999999 MHz.
+- Firmware upload: offset 0 answers 409 after "done" and while the running image is on trial (`setOnTrial` from
+  `FirmwareValidation::pendingVerify`): Arduino's `Update` has no such guard of its own.
+- JSON: `writeJsonFile` and `HttpRequest::sendJson` refuse a document with `overflowed()` (file kept / 503); the temp
+  file is read back before the rename (core 2.0.17 `File::close()` drops the flush error).
+- HTTP: only the first piece of a request refreshes the idle time, so a trickled request ends after 30 s. A live
+  frame that cannot be queued in full closes its connection.
+- `POST /api/connection` and serial `setFlex`: host/port missing from the request keep their value.
+- `HttpUrlTrigger`: the second attempt and the ON after an OFF wait for the network link.
+- After a low-memory restart `RuleEngine` takes the rule the source switched on last (`switchedOnRule`), not the
+  channel that reports last. Logger texts: control characters become spaces. Nothing is saved between a factory reset
+  and its reboot.
+
 ## Persistence
 
 LittleFS: `/settings.json` (`Settings`: hostname (default `BUMBLEBXX_HOSTNAME` from platformio.ini, "bbxx";

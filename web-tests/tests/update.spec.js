@@ -131,6 +131,19 @@ test.describe('firmware update card', () => {
     await expect(page.locator('#fwBar')).toBeHidden();
   });
 
+  test('an upload during the trial of the running firmware is refused with the reason', async ({ app }) => {
+    const { page, dev } = app;
+    dev.update.pendingVerify = true;
+    await openTab(page, 'settings');
+    await expect(info(page)).toContainText('on trial');
+    await choose(page, fakeFirmware());
+    page.once('dialog', d => d.accept());
+    await page.locator('#fwInstall').click();
+    await expect(message(page)).toContainText('still on trial');
+    await expect(page.locator('#fwInstall')).toBeEnabled();
+    expect(dev.update.state).toBe('idle');
+  });
+
   test('shows an error the device finds after the last chunk', async ({ app }) => {
     const { page, dev } = app;
     dev.updateWriteError = 'Flash write failed';

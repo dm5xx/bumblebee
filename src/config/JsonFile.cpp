@@ -63,6 +63,12 @@ bool fileMatches(const char* path, const JsonDocument& doc) {
 }  // namespace
 
 bool writeJsonFile(const char* path, const JsonDocument& doc) {
+  // Out of memory while the document was built: ArduinoJson leaves members out without another sign. Such a
+  // document has a valid size and would replace the good file with one that lacks settings or rules.
+  if (doc.overflowed()) {
+    BB_LOG("%s not written: out of memory while collecting its content", path);
+    return false;
+  }
   if (fileMatches(path, doc)) {
     BB_LOG("%s unchanged, not written", path);
     return true;
@@ -77,7 +83,9 @@ bool writeJsonFile(const char* path, const JsonDocument& doc) {
   const size_t expected = measureJson(doc);
   const size_t written = serializeJson(doc, file);
   file.close();
-  if (written != expected) {
+  // close() does not report a failed last flush (core 2.0.17 ignores the fclose result), so the byte count alone
+  // proves nothing: read the file back before it replaces the good one.
+  if (written != expected || !fileMatches(tempPath.c_str(), doc)) {
     BB_LOG("Writing %s failed: %u of %u bytes", tempPath.c_str(), static_cast<unsigned>(written),
            static_cast<unsigned>(expected));
     LittleFS.remove(tempPath);

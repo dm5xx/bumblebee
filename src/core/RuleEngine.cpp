@@ -163,7 +163,11 @@ void RuleEngine::evaluate(size_t channel, uint32_t nowMs) {
     if (same) {
       state.active = match;
       state.pending = kNoRule;
-      sources_[static_cast<size_t>(sourceOfChannel(channel))].on = match;
+      // What the source switched on last (assumeOn() ran before the resume), not the channel that reports last:
+      // another channel of the source may rest in a different rule.
+      const SourceId source = sourceOfChannel(channel);
+      const int on = trigger_.switchedOnRule(source);
+      sources_[static_cast<size_t>(source)].on = on != kNoRule ? on : match;
       return;
     }
   }

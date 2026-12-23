@@ -56,6 +56,7 @@ class PersistenceService : public ISaveScheduler, public ISaveStatus {
   bool settingsDirty_ = false;
   bool rulesDirty_ = false;
   bool factoryResetPending_ = false;
+  bool resetDone_ = false;  // the files are deleted and the reboot is on its way: nothing is saved any more
   bool settingsFailed_ = false;
   bool rulesFailed_ = false;
 };

@@ -35,10 +35,12 @@ bool applyAuthRequest(JsonVariantConst request, Settings& settings, String& erro
   return true;
 }
 
-bool readFlexRequest(JsonVariantConst request, FlexSettings& out, String& error) {
-  String host = request["host"] | "";
+bool readFlexRequest(JsonVariantConst request, const FlexSettings& current, FlexSettings& out, String& error) {
+  // Fields missing from the request keep their value (as every other source): a client that only switches a
+  // source on must not erase the radio's address.
+  String host = request["host"] | current.host.c_str();
   host.trim();
-  const long port = request["port"] | 4992L;
+  const long port = request["port"] | static_cast<long>(current.port);
   if (!validateFlexEndpoint(host, port, error)) return false;
 
   out.host = host;

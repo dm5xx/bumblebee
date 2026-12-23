@@ -85,6 +85,16 @@ class CivRigClient {
   };
   // Takes a frequency from an answer; a jump has to be read twice.
   void takeFrequency(Receiver& target, const uint8_t* data, size_t length, Query query);
+  // Main/Sub rigs: 03 follows the receiver the operator selected and 25 01 the other one, so a jump of either may
+  // mean that the operator switched receivers. True while such a jump waits for the selection (07 D2) to be read
+  // after it.
+  bool heldForSelection(size_t receiver, const Receiver& target, const uint8_t* data, size_t length);
+  struct Jump {
+    bool seen = false;
+    uint32_t hz = 0;
+  };
+  Jump jump_[2];              // the held jump of the selected [0] and the other [1] receiver
+  bool selectionDue_ = false;  // a jump waits for the selection
   Receiver selected_, other_;
   bool selectionKnown_ = false;
   bool subSelected_ = false;

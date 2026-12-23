@@ -43,6 +43,9 @@ void HttpUrlTrigger::loop() {
     if (millis() - startedMs_ >= timeoutMs_) finish(0, "timeout");
     return;
   }
+  // The second attempt and the ON after an OFF wait for the network: tried while the link is down they end as
+  // "network not connected" at once, and the rule engine would take a rule as on that never was switched.
+  if ((retryWaiting_ || next_.valid) && !network_.isConnected()) return;
   if (retryWaiting_) {
     if (millis() - retryFromMs_ < kRetryDelayMs) return;
     retryWaiting_ = false;

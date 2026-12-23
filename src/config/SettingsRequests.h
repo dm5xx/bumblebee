@@ -17,7 +17,7 @@ bool applyAuthRequest(JsonVariantConst request, Settings& settings, String& erro
 
 // The sources of POST /api/connection, one reader each. Fields missing in the request keep their current value,
 // except the FlexRadio address: a missing host means "disabled", a missing port 4992.
-bool readFlexRequest(JsonVariantConst request, FlexSettings& out, String& error);
+bool readFlexRequest(JsonVariantConst request, const FlexSettings& current, FlexSettings& out, String& error);
 // TCI server address; missing fields keep their current value, an empty host means "not connected".
 bool readTciRequest(JsonVariantConst request, const TciSettings& current, TciSettings& out, String& error);
 bool readCivRequest(JsonVariantConst request, const CivSettings& current, CivSettings& out, String& error);

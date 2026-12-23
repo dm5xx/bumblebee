@@ -160,6 +160,7 @@ size_t formatInfo(char* out, size_t capacity, const CatModel& model, uint32_t hz
   const char tx = transmitting ? '1' : '0';
   int n = 0;
   if (model.family == CatFamily::Yaesu) {
+    if (hz > 999999999u) return 0;  // nine digits: a longer number would shift every field behind it
     // FTDX10 CAT reference: IF P1(3 memory) P2(9 VFO-A Hz) P3(+0000 clarifier) P4 P5 P6(mode) P7(0 VFO) P8 P9(00) P10.
     n = snprintf(out, capacity, "IF000%09lu+000000%c00000;", f, mode);
   } else if (model.family == CatFamily::Elecraft) {

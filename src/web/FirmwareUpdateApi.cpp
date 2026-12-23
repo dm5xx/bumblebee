@@ -72,6 +72,7 @@ void FirmwareUpdateApi::postUpdate(HttpRequest& request) {
     return;
   }
   const mg_str body = request.body();
+  upload_.setOnTrial(validation_.pendingVerify());
   const FirmwareUpload::Answer answer =
       upload_.accept(offset, size, reinterpret_cast<const uint8_t*>(body.buf), body.len, millis());
   if (!answer.ok()) {
