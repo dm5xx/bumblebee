@@ -5,6 +5,7 @@
 #include "config/SettingsValidator.h"
 #include "core/RuleValidator.h"
 #include "util/Log.h"
+#include "web/TrialGuard.h"
 
 namespace bumblebxx {
 
@@ -182,6 +183,7 @@ void RestApi::postFactoryReset(HttpRequest& request, JsonVariantConst body) {
     request.sendError("Confirmation missing");
     return;
   }
+  if (refusedOnTrial(request, deps_.system)) return;
   request.sendOk(true);
   deps_.saver.requestFactoryReset();
 }
@@ -211,6 +213,7 @@ void RestApi::getSettings(HttpRequest& request) {
 }
 
 void RestApi::postNetwork(HttpRequest& request, JsonVariantConst body) {
+  if (refusedOnTrial(request, deps_.system)) return;  // saving restarts the device
   String error;
   if (!applyNetworkRequest(body, deps_.settings, error)) {
     request.sendError(error.c_str());
@@ -249,6 +252,7 @@ void RestApi::setHotSwitchProtect(bool enabled) {
 }
 
 void RestApi::postReboot(HttpRequest& request, JsonVariantConst) {
+  if (refusedOnTrial(request, deps_.system)) return;
   request.sendOk(true);
   deps_.system.scheduleReboot(1000);
 }

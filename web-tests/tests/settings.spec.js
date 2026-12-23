@@ -288,6 +288,20 @@ test.describe('system', () => {
     expect(dev.callsTo('/api/reboot', 'POST')).toHaveLength(1);
   });
 
+  // User decision 2026-12-23: a restart in the first minute after an update would bring the previous firmware back.
+  test('Reboot is refused while a new firmware is on trial, with the reason', async ({ app, dev }) => {
+    const { page } = app;
+    dev.update.pendingVerify = true;
+    page.once('dialog', d => d.accept());
+    await page.locator('#reboot').click();
+    await expect(page.locator('#sysMsg')).toHaveText(fw.trialRestartError);
+    await expect(page.locator('#sysMsg')).toHaveClass(/err/);
+    dev.update.pendingVerify = false;
+    page.once('dialog', d => d.accept());
+    await page.locator('#reboot').click();
+    await expect(page.locator('#sysMsg')).toHaveText('Rebooting...');
+  });
+
   test('Factory reset needs the word RESET', async ({ app, dev }) => {
     const { page } = app;
     let message = '';

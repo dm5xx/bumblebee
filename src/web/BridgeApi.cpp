@@ -7,6 +7,7 @@
 #include "core/CatModels.h"
 #include "core/CivModels.h"
 #include "util/Log.h"
+#include "web/TrialGuard.h"
 
 namespace bumblebxx {
 
@@ -130,6 +131,7 @@ void BridgeApi::postSerialBridge(HttpRequest& request, JsonVariantConst body) {
   if (!readSource(request, body, SourceId::Cat, source)) return;
   const bool enabled = body["enabled"].as<bool>();
   const bool enabledChanged = enabled != settings.enabled;
+  if (enabledChanged && refusedOnTrial(request, deps_.system)) return;  // switching on or off restarts
   settings.enabled = enabled;
   settings.source = source;
   settings.model = model->id;
@@ -162,6 +164,7 @@ void BridgeApi::postBridge(HttpRequest& request, JsonVariantConst body) {
   if (!readSource(request, body, SourceId::Civ, source)) return;
   const bool enabled = body["enabled"].as<bool>();
   const bool enabledChanged = enabled != settings.enabled;
+  if (enabledChanged && refusedOnTrial(request, deps_.system)) return;  // switching on or off restarts
   settings.enabled = enabled;
   settings.source = source;
   settings.model = model->id;

@@ -5,7 +5,7 @@ Types and public methods per header, line counts, constants and UI functions. Op
 
 ### src/
 
-- main.cpp (225)
+- main.cpp (226)
 
 ### src/app/
 
@@ -24,10 +24,10 @@ Types and public methods per header, line counts, constants and UI functions. Op
 - FirmwareInfo.cpp (24)
 - **FirmwareInfo.h (11)**
   functions: `firmwareId, firmwareInfo`
-- FirmwareValidation.cpp (35)
-- **FirmwareValidation.h (36)**
+- FirmwareValidation.cpp (56)
+- **FirmwareValidation.h (43)**
   - **FirmwareValidation** - Rollback after a web update (user decision 2026-12-04): a new firmware starts as "pending verify" and counts as good once it has run kValidAfterMs with Ethernet connected and the web server listeni...  
-    `FirmwareValidation, begin, loop, pendingVerify, rolledBack, partition`
+    `FirmwareValidation, begin, loop, pendingVerify, restartRollsBack, rolledBack, partition`
 - HealthMonitor.cpp (65)
 - **HealthMonitor.h (53)**
   - **HealthMonitor** - Watches the heap (core/HeapGuard): sheds web load when it runs low and restarts at a quiet moment when it stays critical. Also measures the CPU load and knows why the chip last reset.  
@@ -53,8 +53,9 @@ Types and public methods per header, line counts, constants and UI functions. Op
 - **SourceSet.h (67)**
   - **SourceSet** - Owns the radio sources that are switched on in the settings. Only those are created (once, in setup()): a source that is off takes no RAM, no socket and no loop time. Switching one on or off goes t...  
     `settings_, create, flexEndpoint, tciEndpoint, flex, tci, civ, cat, logger`
-- **SystemControl.h (29)**
-  - **SystemControl** - Reboots from loop() so pending HTTP or serial replies can still be sent.
+- **SystemControl.h (35)**
+  - **SystemControl** - Reboots from loop() so pending HTTP or serial replies can still be sent.  
+    `setTrial, rebootAllowed`
 
 ### src/config/
 
@@ -231,11 +232,11 @@ Types and public methods per header, line counts, constants and UI functions. Op
   - **IRadioSource** - A rig that reports frequency and mode per slice (FlexRadio today; TCI, CI-V, BCD later report a single slice A). Several sources run in parallel through app/RadioHub; slice i of a source is rule ch...  
     `~IRadioSource, name, tag, providesExactFrequency, channelCount, begin, loop, state, setListener, describe`
   functions: `radioLinkName`
-- **ISystem.h (53)**
+- **ISystem.h (55)**
   - **INetworkStatus**  
     `~INetworkStatus, state, isConnected, ipAddress, macAddress, linkDescription, dnsServer`
   - **ISystemControl**  
-    `~ISystemControl, scheduleReboot`
+    `~ISystemControl, scheduleReboot, rebootAllowed`
   - **IHealthStatus** - Memory state for the parts that shed load (core/HeapGuard).  
     `~IHealthStatus, shedding, lowMemoryRestart`
   - **IQuietCheck** - Whether a restart now would disturb the user.  
@@ -417,12 +418,12 @@ Types and public methods per header, line counts, constants and UI functions. Op
 - **BeaconApi.h (28)**
   - **BeaconApi** - GET/POST /api/beacon: settings of the UDP status beacon (net/UdpBeacon). Applied live, no reboot.  
     `routes_, begin`
-- BridgeApi.cpp (183)
+- BridgeApi.cpp (186)
 - **BridgeApi.h (45)**
   - **BridgeApiDependencies**
   - **BridgeApi** - Bridge settings and status: GET/POST /api/bridge (CI-V), GET/POST /api/serial-bridge, and the URL command GET /api/bridge/set (no login) for every running bridge.  
     `BridgeApi, begin`
-- ConnectionApi.cpp (175)
+- ConnectionApi.cpp (181)
 - **ConnectionApi.h (48)**
   - **ConnectionApiDependencies**
   - **ConnectionApi** - GET/POST /api/connection: which sources are on and their settings (FlexRadio, Icom CI-V, serial CAT, contest logger, TCI) on the Connect page. GET ...?models=0 leaves out the rig model tables, whic...  
@@ -445,7 +446,7 @@ Types and public methods per header, line counts, constants and UI functions. Op
 - **LiveStatePublisher.h (41)**
   - **LiveStatePublisher** - Pushes the live state to WebSocket clients on /ws whenever it changes. Skips a client whose send buffer is still full from the previous message. While the heap is low (IHealthStatus::shedding) it p...  
     `LiveStatePublisher, begin, loop, clientCount`
-- RestApi.cpp (256)
+- RestApi.cpp (260)
 - **RestApi.h (70)**
   - **RestApiDependencies**
   - **RestApi** - JSON endpoints under /api used by the web UI: state, rules, fires, backup, device settings. The connection (web/ConnectionApi) and the bridges (web/BridgeApi) have their own classes.  
@@ -455,6 +456,7 @@ Types and public methods per header, line counts, constants and UI functions. Op
   - **StateJsonBuilder** - Live state shown in the web UI: radios (every source that is on), band, active rule, last fired URL. fireSeq changes with every rule call; the UI then fetches /api/fires.  
     `saves_, write, setLoggerStations`
   functions: `networkStateName, writeDeviceInfo, writeSystemInfo, writeBandPlan, writeFireResult, writeFireHistory, writeSourceView, writeLoggerStations`
+- **TrialGuard.h (22)**
 
 ### test/test_core/
 
@@ -593,6 +595,7 @@ Types and public methods per header, line counts, constants and UI functions. Op
 - kReplyDelayUs = 5000  (src/sim/SimLine.h)
 - kResumeWindowMs = 120000  (src/app/LowMemoryRestart.h)
 - kRetryDelayMs = 1000  (src/net/HttpUrlTrigger.h)
+- kRetryMs = 10000  (src/app/FirmwareValidation.h)
 - kRetryMs = 30000  (src/core/PollCycle.h)
 - kRetryMs = 5000  (src/net/UdpBeacon.h)
 - kRetryMs = 5000  (src/radio/LoggerSource.h)

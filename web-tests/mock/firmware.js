@@ -340,4 +340,6 @@ module.exports = {
     error: (restApi.match(/"(Not a Bumblebxx backup[^"]*)"/) || [])[1],
   },
   factoryResetWord: (restApi.match(/body\["confirm"\] != "(\w+)"/) || [])[1],
+  // Requests that restart the device are refused with this text while a new firmware is on trial (web/TrialGuard.h).
+  trialRestartError: (read('src/web/TrialGuard.h').match(/kTrialRestartError\[\] = "([^"]+)"/) || [])[1],
 };

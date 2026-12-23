@@ -65,7 +65,7 @@ CatBridge catBridge(radios, settings.serialBridge);
 // Firmware update from the web UI into the second app partition, confirmed after a minute (rollback otherwise).
 OtaFirmwareWriter firmwareWriter;
 FirmwareUpload firmwareUpload(firmwareWriter);
-FirmwareValidation firmwareValidation(ethernet);
+FirmwareValidation firmwareValidation(ethernet);  // setup() hands it to systemControl (restart guard)
 
 QuietCheck quietCheck(radios, ruleEngine, urlTrigger, persistence, firmwareUpload);
 LowMemoryRestart lowMemoryRestart(ruleEngine, urlTrigger);
@@ -165,6 +165,7 @@ void setup() {
   ruleEngine.setHotSwitchProtect(settings.hotSwitchProtect);
   health.begin(lowMemoryRestart.resumeAfterBoot(millis()));
   firmwareValidation.begin();
+  systemControl.setTrial(&firmwareValidation);
   BB_LOG("%u rules, %u placeholders loaded, hotswitch protect %s", static_cast<unsigned>(rules.size()),
          static_cast<unsigned>(placeholders.size()), settings.hotSwitchProtect ? "on" : "off");
 

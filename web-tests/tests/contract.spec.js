@@ -136,6 +136,40 @@ test.describe('responses: mock vs firmware JSON', () => {
     expect(trial.respond('/api/update', 'POST', { offset: '0', size: '100', data: image })).toMatchObject({ status: 409, json: { error: 'The update is complete: the device restarts' } });
   });
 
+  // User decision 2026-12-23: a restart in the first minute after an update would bring the previous firmware back.
+  test('requests that restart the device are refused while a new firmware is on trial', () => {
+    expect(fw.trialRestartError).toMatch(/still on trial/);
+    const refused = { status: 409, json: { error: fw.trialRestartError } };
+    const dev = makeDevice();
+    dev.update.pendingVerify = true;
+    const bridge = { ...get(dev, '/api/bridge') };
+    const serialBridge = { ...get(dev, '/api/serial-bridge') };
+    expect(dev.respond('/api/reboot', 'POST', {})).toMatchObject(refused);
+    expect(dev.respond('/api/network', 'POST', { hostname: 'bee2' })).toMatchObject(refused);
+    expect(dev.respond('/api/factory-reset', 'POST', { confirm: fw.factoryResetWord })).toMatchObject(refused);
+    expect(dev.respond('/api/factory-reset', 'POST', {}).json.error).toBe('Confirmation missing');
+    const tciOn = get(dev, '/api/connection').sources.find(s => s.key === 'tci').enabled;
+    expect(dev.respond('/api/connection', 'POST', { sources: { tci: !tciOn } })).toMatchObject(refused);
+    expect(dev.respond('/api/bridge', 'POST', { ...bridge, enabled: !bridge.enabled })).toMatchObject(refused);
+    // A refused request changes nothing, also not the fields that would have been taken live.
+    const otherInterval = bridge.intervalS === 7 ? 8 : 7;
+    expect(dev.respond('/api/bridge', 'POST', { ...bridge, enabled: !bridge.enabled, intervalS: otherInterval })).toMatchObject(refused);
+    expect(get(dev, '/api/bridge')).toMatchObject({ enabled: bridge.enabled, intervalS: bridge.intervalS });
+    // Wrong values are named first, as in the firmware (validation runs before the guard).
+    expect(dev.respond('/api/bridge', 'POST', { ...bridge, enabled: !bridge.enabled, baud: 1234 }).json.error).toMatch(/^Baud rate must be/);
+    expect(dev.respond('/api/bridge', 'POST', { ...bridge, baud: 1234 }).status).toBe(400);
+    expect(dev.respond('/api/serial-bridge', 'POST', { ...serialBridge, enabled: !serialBridge.enabled })).toMatchObject(refused);
+    // What does not restart is taken as always.
+    expect(dev.respond('/api/connection', 'POST', {}).status).toBe(200);
+    expect(dev.respond('/api/bridge', 'POST', bridge).status).toBe(200);
+    expect(get(dev, '/api/bridge').enabled).toBe(bridge.enabled);
+    // The firmware has the same guard in every handler that restarts.
+    for (const [file, count] of [['src/web/RestApi.cpp', 3], ['src/web/BridgeApi.cpp', 2], ['src/web/ConnectionApi.cpp', 1]])
+      expect((fs.readFileSync(path.join(root, file), 'utf8').match(/refusedOnTrial\(request, deps_\.system\)/g) || []).length, file).toBe(count);
+    dev.update.pendingVerify = false;
+    expect(dev.respond('/api/reboot', 'POST', {})).toMatchObject({ status: 200, json: { ok: true, reboot: true } });
+  });
+
   test('CI-V source: state and rules carry the same fields as with Flex', () => {
     const dev = fullDevice();
     dev.useSource('civ');

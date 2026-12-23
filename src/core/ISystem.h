@@ -24,6 +24,8 @@ class ISystemControl {
  public:
   virtual ~ISystemControl() = default;
   virtual void scheduleReboot(uint32_t delayMs) = 0;
+  // False while a restart would make the bootloader go back to the previous firmware (a new one is on trial).
+  virtual bool rebootAllowed() const { return true; }
 };
 
 // Memory state for the parts that shed load (core/HeapGuard).

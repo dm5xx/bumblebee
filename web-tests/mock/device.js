@@ -263,6 +263,8 @@ function makeDevice(options = {}) {
   const bridgeSource = (body, own) => body.source === undefined || (SOURCES.includes(body.source) && body.source !== own);
   const ok = (rebooting = false) => ({ ok: true, reboot: rebooting });
   const fail = message => ({ __error: message });
+  // web/TrialGuard.h: no restart while a new firmware is on trial (it would bring the previous one back).
+  const onTrial = () => (dev.update.pendingVerify ? { __error: fw.trialRestartError, __status: 409 } : null);
 
   // One handler per firmware route. Keep the response shapes in line with src/web/RestApi.cpp; the contract
   // tests compare them with the C++ sources.
@@ -327,6 +329,8 @@ function makeDevice(options = {}) {
         const sub = 1 << fw.channels.civ[1].bit, onSub = dev.rules.filter(r => r.sliceMask & sub).length;
         if (onSub) return fail(onSub + (onSub === 1 ? ' rule uses' : ' rules use') + ' Sub, which the ' + model.name + ' does not have. Remove Sub from the rules first.');
       }
+      // Switching a source on or off restarts: refused before anything is taken over (ConnectionApi + TrialGuard).
+      if (!SOURCES.every(k => wanted[k] === on(k)) && onTrial()) return onTrial();
       // SettingsRequests readFlexRequest: fields missing from the body keep their value.
       if (body.host !== undefined) dev.connection.host = String(body.host).trim();
       if (body.port !== undefined) dev.connection.port = body.port;
@@ -345,12 +349,14 @@ function makeDevice(options = {}) {
     'POST /api/bridge': body => {
       if (typeof body.enabled !== 'boolean') return fail('Expected "enabled": true or false');
       if (!(body.address >= 1 && body.address <= 0xEF)) return fail('CI-V address must be 01-EF (hex)');
+      if (!BAUDS.includes(body.baud)) return fail('Baud rate must be 4800, 9600, 19200, 38400, 57600 or 115200');
       if (!(body.intervalS >= 1 && body.intervalS <= 60)) return fail('Repeat interval must be 1-60 s');
       const model = body.model === undefined ? dev.bridge.model : body.model;
       if (!fw.civModels.some(m => m.key === model)) return fail('Unknown rig model');
       if (!bridgeSource(body, 'civ')) return fail('Unknown source for this bridge');
       // Firmware (web/BridgeApi.cpp): switching the bridge on or off saves and reboots (engine created at boot only).
       const reboot = body.enabled !== dev.bridge.enabled;
+      if (reboot && onTrial()) return onTrial();
       Object.assign(dev.bridge, { enabled: body.enabled, source: body.source || dev.bridge.source, model, address: body.address, baud: body.baud, intervalS: body.intervalS });
       dev.bridge.reason = !body.enabled ? 'off' : on('civ') ? 'not available while the CI-V source is on' : dev.bridge.reason;
       return ok(reboot);
@@ -366,6 +372,7 @@ function makeDevice(options = {}) {
       if (!(body.intervalS >= 1 && body.intervalS <= 60)) return fail('Repeat interval must be 1-60 s');
       if (!bridgeSource(body, 'serial')) return fail('Unknown source for this bridge');
       const reboot = body.enabled !== dev.serialBridge.enabled;
+      if (reboot && onTrial()) return onTrial();
       Object.assign(dev.serialBridge, { enabled: body.enabled, source: body.source || dev.serialBridge.source, model: model.key, baud: body.baud, stopBits: body.stopBits, intervalS: body.intervalS });
       dev.serialBridge.reason = !body.enabled ? 'off' : on('serial') ? 'not available while the serial CAT source is on' : dev.serialBridge.reason;
       return ok(reboot);
@@ -419,6 +426,7 @@ function makeDevice(options = {}) {
     'GET /api/settings': () => ({ ...dev.settings }),
     // Hostname as config/SettingsValidator.cpp validateHostname (optional: missing keeps the current name).
     'POST /api/network': body => {
+      if (onTrial()) return onTrial();
       if (body.hostname !== undefined) {
         const name = String(body.hostname).trim();
         if (!/^[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?$/.test(name)) return fail(HOSTNAME_ERROR);
@@ -464,8 +472,8 @@ function makeDevice(options = {}) {
       dev.settings.authUser = user;
       return ok();
     },
-    'POST /api/reboot': () => ok(true),
-    'POST /api/factory-reset': body => (body.confirm === fw.factoryResetWord ? ok(true) : fail('Confirmation missing')),
+    'POST /api/reboot': () => onTrial() || ok(true),
+    'POST /api/factory-reset': body => (body.confirm !== fw.factoryResetWord ? fail('Confirmation missing') : onTrial() || ok(true)),
     'GET /api/backup': () => ({
       type: fw.backup.type, version: fw.backup.version, firmware: dev.settings.version,
       flex: { host: dev.connection.host, port: dev.connection.port }, tci: { ...dev.connection.tci },

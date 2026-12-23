@@ -256,6 +256,13 @@ USB side: `SerialConfigService` (line-based JSON at 115200 baud) for `tools/seri
   frequency query and the transmit query (IF or TX) are never dropped. Yaesu IF is not built above 999.999999 MHz.
 - Firmware upload: offset 0 answers 409 after "done" and while the running image is on trial (`setOnTrial` from
   `FirmwareValidation::pendingVerify`): Arduino's `Update` has no such guard of its own.
+- Restart guard (user decision 2026-12-23): while a new image is on trial every web request that restarts the device
+  answers 409 with `kTrialRestartError` (`web/TrialGuard.h` `refusedOnTrial`): /api/reboot, /api/network,
+  /api/factory-reset, /api/connection when a source is switched, /api/bridge and /api/serial-bridge when switched
+  on or off. `ISystemControl::rebootAllowed` <- `FirmwareValidation::restartRollsBack` (not when the confirmation
+  itself failed: it stays pending, is retried every 10 s, and the restart is the way back). Confirmed counts only
+  when the running partition reads ESP_OTA_IMG_VALID afterwards (`confirmRunningImage`). Not guarded: the USB
+  setup commands, the low-memory restart and its trigger in the simulation build (`POST /api/sim-restart`).
 - JSON: `writeJsonFile` and `HttpRequest::sendJson` refuse a document with `overflowed()` (file kept / 503); the temp
   file is read back before the rename (core 2.0.17 `File::close()` drops the flush error).
 - HTTP: only the first piece of a request refreshes the idle time, so a trickled request ends after 30 s. A live

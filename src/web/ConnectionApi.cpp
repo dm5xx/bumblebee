@@ -9,6 +9,7 @@
 #include "core/CatModels.h"
 #include "core/CivModels.h"
 #include "util/Log.h"
+#include "web/TrialGuard.h"
 
 namespace bumblebxx {
 
@@ -149,6 +150,11 @@ void ConnectionApi::postConnection(HttpRequest& request, JsonVariantConst body) 
       return;
     }
   }
+
+  // Switching a source on or off restarts the device: not while a new firmware is on trial.
+  bool willSwitch = false;
+  for (size_t i = 0; i < kSourceCount; ++i) willSwitch = willSwitch || sources[i] != deps_.settings.sources[i];
+  if (willSwitch && refusedOnTrial(request, deps_.system)) return;
 
   deps_.settings.flex = flex;
   deps_.settings.civ = civ;

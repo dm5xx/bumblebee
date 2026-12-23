@@ -2,6 +2,7 @@
 
 #include <Arduino.h>
 
+#include "app/FirmwareValidation.h"
 #include "core/ISystem.h"
 
 namespace bumblebxx {
@@ -14,6 +15,10 @@ class SystemControl : public ISystemControl {
     rebootPending_ = true;
   }
 
+  // The firmware trial decides whether a restart asked for over the web is taken (web/TrialGuard.h).
+  void setTrial(const FirmwareValidation* trial) { trial_ = trial; }
+  bool rebootAllowed() const override { return trial_ == nullptr || !trial_->restartRollsBack(); }
+
   void loop() {
     if (rebootPending_ && static_cast<int32_t>(millis() - rebootAtMs_) >= 0) {
       Serial.flush();
@@ -22,6 +27,7 @@ class SystemControl : public ISystemControl {
   }
 
  private:
+  const FirmwareValidation* trial_ = nullptr;
   bool rebootPending_ = false;
   uint32_t rebootAtMs_ = 0;
 };

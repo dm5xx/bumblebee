@@ -13,6 +13,7 @@ namespace bumblebxx {
 class FirmwareValidation {
  public:
   static constexpr uint32_t kValidAfterMs = 60000;
+  static constexpr uint32_t kRetryMs = 10000;  // a confirmation that could not be written is tried again
 
   explicit FirmwareValidation(const INetworkStatus& network) : network_(network) {}
 
@@ -22,6 +23,9 @@ class FirmwareValidation {
 
   // This firmware came by a web update and is not confirmed yet.
   bool pendingVerify() const { return pending_; }
+  // A restart now would bring the previous firmware back although this one may still be confirmed. Not when the
+  // confirmation itself failed: then the restart is the way back.
+  bool restartRollsBack() const { return pending_ && !confirmFailed_; }
   // The last web update did not start correctly; the bootloader went back to this firmware.
   bool rolledBack() const { return rolledBack_; }
   const char* partition() const { return partition_; }
@@ -29,6 +33,9 @@ class FirmwareValidation {
  private:
   const INetworkStatus& network_;
   bool pending_ = false;
+  bool confirmFailed_ = false;
+  bool tried_ = false;
+  uint32_t triedMs_ = 0;
   bool rolledBack_ = false;
   const char* partition_ = "";
 };
